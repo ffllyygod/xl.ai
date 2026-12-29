@@ -32,6 +32,6 @@ Open http://127.0.0.1:5173/ for the current React app. The existing xl-ai-local 
 
 ## Clean base
 
-The legacy Flask app was tagged `archive/legacy-flask`, checked on GitHub, then removed from main. It relied on the retired Assistants API and ran model-written Python inside the server process. The client went from 111 source files to the 8 the page really uses, and lint now passes for the whole client. The product is named xl.ai throughout. The local account database moved to ~/.local/share/xl-ai, so accounts from the earlier local edition need to be created again.
+The legacy Flask app was tagged `archive/legacy-flask`, checked on GitHub, then removed from main. It relied on the retired Assistants API and ran model-written Python inside the server process. The client went from 111 source files to the 7 the page really uses, and lint now passes for the whole client. The product is named xl.ai throughout. The local account database moved to ~/.local/share/xl-ai, so accounts from the earlier local edition need to be created again.
 
 **Interview question: why delete working-looking code?** It could not run without a service that no longer exists, and nobody could tell which code was live. A verified tag keeps it recoverable without that cost.
