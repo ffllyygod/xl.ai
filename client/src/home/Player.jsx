@@ -57,7 +57,10 @@ export default function Player({ recording }) {
     if (seen) play([], example)
     return () => clearTimeout(timer.current)
   }, [seen, example, play])
-  useEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight }, [turns])
+  useEffect(() => { // The latest question stays in view, with its answer below.
+    const box = log.current, latest = box?.querySelector('article:last-of-type')
+    if (latest) box.scrollTop += turns.length > 1 ? latest.getBoundingClientRect().top - box.getBoundingClientRect().top : -box.scrollTop
+  }, [turns])
 
   const choose = index => {
     setTurns([])

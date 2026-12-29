@@ -126,6 +126,8 @@ test('results over time become lines in the order of time', () => {
 })
 
 test('other results become bars of the figure they are sorted by', () => {
+  const spend = chartOf(table(['month', 'invoice_count', 'total_eur'], [false, true, true], [['2026-01', 5, 9], ['2026-02', 7, 3], ['2026-03', 6, 8]]))
+  assert.equal(spend.measures[spend.first].name, 'total eur')
   const bars = chartOf(table(['supplier', 'invoice_no', 'invoices', 'total'], [false, true, true, true], [['A', 7, 3, 90], ['B', 8, 9, 50], ['C', 2, 4, 10]]))
   assert.deepEqual([bars.kind, bars.measures.map(m => m.name), bars.first], ['bars', ['invoices', 'total'], 1])
   const pairs = chartOf(table(['supplier', 'item', 'n'], [false, false, true], [['A', 'x', 1], ['A', 'y', 2], ['B', 'x', 3]]))

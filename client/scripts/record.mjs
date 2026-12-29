@@ -10,7 +10,7 @@ const wanted = [
   { label: 'Contract against invoices', question: 'Which invoices were billed above the contract rate?' },
   { label: 'Spend over the year', question: 'How does monthly spend change over the year?' },
   { label: 'A contract term', question: 'How much notice do we have to give Brightwater Chemicals?' },
-  { label: 'An unclear question', question: 'Which supplier is the best?', replies: ['The lowest total spend', 'The fewest invoices paid late'] },
+  { label: 'An unclear question', question: 'Which supplier is the best?', replies: ['The lowest total spend'] },
   { label: 'Something not in the files', question: 'How many employees does Harrow Lane Manufacturing have?' },
 ]
 
