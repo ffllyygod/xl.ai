@@ -17,6 +17,8 @@ KEEP_WORKSPACES = "30 days"
 MAX_FILES = 20
 MAX_WORKSPACE_BYTES = 12 * 1024 * 1024
 PREVIEW = 50
+MAX_DEFINITIONS = 40
+MAX_REPORTS = 50
 
 
 class WorkspaceFull(Exception):
@@ -45,7 +47,10 @@ class Store:
         await self.add_file(workspace, Upload(name, len(content), pages=read_pages(name, content)), content, forget=False)
 
     async def add_file(self, workspace, upload, content, forget=True):
-        """Add a file, or replace the one with the same name. Everything about it changes together."""
+        """Add a file, or replace the one with the same name. Everything about it changes together.
+
+        Reports stay, because running them on next month's file is what they are for.
+        """
         found = passages(upload.pages)
         async with self.pool.connection() as db, db.transaction():
             # Updating the workspace row makes parallel uploads wait for each other, so the limits below hold.
@@ -87,11 +92,12 @@ class Store:
                                            (workspace, id))).fetchone()
 
     async def remove_file(self, workspace, id):
-        """Delete a file, what was read from it, and the conversations that may quote it."""
+        """Delete a file, what was read from it, and the conversations and reports that may quote it."""
         async with self.pool.connection() as db, db.transaction():
-            gone = await (await db.execute("DELETE FROM sources WHERE workspace_id = %s AND id = %s RETURNING id",
+            gone = await (await db.execute("DELETE FROM sources WHERE workspace_id = %s AND id = %s RETURNING name",
                                            (workspace, id))).fetchone()
             if gone:
+                await db.execute("DELETE FROM reports WHERE workspace_id = %s AND %s = ANY(files)", (workspace, gone["name"]))
                 await self._forget_all(db, workspace)
         return gone is not None
 
@@ -119,10 +125,61 @@ class Store:
     async def tables(self, workspace):
         """All rows of all tables, ready for the engine."""
         async with self.pool.connection() as db:
-            found = await (await db.execute("SELECT name, label, headers, types, csv FROM tables WHERE workspace_id = %s ORDER BY id",
-                                            (workspace,))).fetchall()
-        return [Table(t["name"], t["label"], t["headers"], t["types"], list(csv.reader(io.StringIO(t["csv"], newline=""))))
-                for t in found]
+            found = await (await db.execute(
+                "SELECT t.name, label, headers, types, csv, s.name AS file FROM tables t JOIN sources s ON s.id = t.source_id "
+                "WHERE t.workspace_id = %s ORDER BY t.id", (workspace,))).fetchall()
+        # The label of a sheet is "file, sheet". A workbook with one sheet is labelled like any other file.
+        return [Table(t["name"], t["label"], t["headers"], t["types"], list(csv.reader(io.StringIO(t["csv"], newline=""))),
+                      t["file"], t["label"][len(t["file"]) + 2:]) for t in found]
+
+    async def definitions(self, workspace):
+        async with self.pool.connection() as db:
+            return await (await db.execute("SELECT id::text, term, meaning FROM definitions WHERE workspace_id = %s ORDER BY lower(term)",
+                                           (workspace,))).fetchall()
+
+    async def define(self, workspace, term, meaning):
+        """Add a definition, or change the one for the same term."""
+        await self._insert(workspace, "definitions", MAX_DEFINITIONS, "lower(term) <> lower(%s)", (term,),
+                           "INSERT INTO definitions (workspace_id, term, meaning) VALUES (%s, %s, %s) "
+                           "ON CONFLICT (workspace_id, lower(term)) DO UPDATE SET term = excluded.term, meaning = excluded.meaning",
+                           (workspace, term, meaning))
+
+    async def remove_definition(self, workspace, id):
+        return await self._remove(workspace, "definitions", id)
+
+    async def reports(self, workspace):
+        async with self.pool.connection() as db:
+            return await (await db.execute("SELECT id::text, title, question, files, ran_at FROM reports WHERE workspace_id = %s "
+                                           "ORDER BY created_at DESC", (workspace,))).fetchall()
+
+    async def save_report(self, workspace, title, recipe):
+        await self._insert(workspace, "reports", MAX_REPORTS, "true", (),
+                           "INSERT INTO reports (workspace_id, title, question, sql, searches, definitions, files, ran_at) "
+                           "VALUES (%s, %s, %s, %s, %s, %s, %s, now())",
+                           (workspace, title, recipe["question"], recipe["sql"], recipe["searches"], Jsonb(recipe["definitions"]),
+                            recipe["files"]))
+
+    async def use_report(self, workspace, id):
+        async with self.pool.connection() as db:
+            return await (await db.execute("UPDATE reports SET ran_at = now() WHERE workspace_id = %s AND id = %s "
+                                           "RETURNING question, sql, searches, definitions", (workspace, id))).fetchone()
+
+    async def remove_report(self, workspace, id):
+        return await self._remove(workspace, "reports", id)
+
+    async def _insert(self, workspace, table, most, counted, values, sql, row):
+        async with self.pool.connection() as db, db.transaction():
+            # Updating the workspace row makes parallel requests wait, so the limit holds.
+            await db.execute("INSERT INTO workspaces (id) VALUES (%s) ON CONFLICT (id) DO UPDATE SET used_at = now()", (workspace,))
+            held = await (await db.execute(f"SELECT count(*) AS n FROM {table} WHERE workspace_id = %s AND {counted}",
+                                           (workspace, *values))).fetchone()
+            if held["n"] >= most:
+                raise WorkspaceFull(f"A workspace holds {most} {table}. Remove one first.")
+            await db.execute(sql, row)
+
+    async def _remove(self, workspace, table, id):
+        async with self.pool.connection() as db:
+            return (await db.execute(f"DELETE FROM {table} WHERE workspace_id = %s AND id = %s", (workspace, id))).rowcount > 0
 
     async def search(self, workspace, queries, limit=10):
         """Full-text search. Any word may match; results from several queries are merged by rank."""

@@ -143,11 +143,85 @@ class WorkspaceTests(unittest.TestCase):
         self.assertTrue(self.rows("SELECT 1 FROM checkpoints WHERE thread_id = %s", thread))
         for file in self.call(self.a, "GET").json()["files"]:
             self.assertEqual(self.call(self.a, "DELETE", f"/files/{file['id']}").status_code, 204)
-        for table in ("sources", "passages", "tables", "threads", "checkpoints", "checkpoint_blobs", "checkpoint_writes"):
+        for table in ("sources", "passages", "tables", "threads", "reports", "checkpoints", "checkpoint_blobs", "checkpoint_writes"):
             with self.subTest(table):
                 self.assertEqual(self.rows(f"SELECT 1 FROM {table} t WHERE t::text LIKE %s OR t::text LIKE %s", f"%{secret}%", f"%{thread}%"), [])
         for table in ("checkpoint_blobs", "checkpoint_writes"):  # These hold binary columns.
             self.assertEqual(self.rows(f"SELECT 1 FROM {table} WHERE position(%s::bytea IN blob) > 0", secret.encode()), [])
+
+    def save(self, who, events, title="Weekly"):
+        recipe = next(e for e in events if e["type"] == "recipe")
+        body = {"title": title, **{k: recipe[k] for k in ("question", "sql", "searches", "definitions", "files")}}
+        return self.call(who, "POST", "/reports", json=body).status_code
+
+    def run_report(self, who, id, plans=(), words=("Done.",)):
+        self.model.plans, self.model.words, self.model.calls = list(plans), words, []
+        text = self.call(who, "POST", f"/reports/{id}/ask", json={}).text
+        return [json.loads(line[6:]) for line in text.splitlines() if line.startswith("data: ")]
+
+    def test_a_report_follows_its_file(self):
+        self.add(self.a, "pay.csv", b"name,pay\nZoe,4242\n")
+        self.add(self.a, "other.csv", b"n\n1")
+        self.assertEqual(self.save(self.a, self.ask(self.a, "Pay?", None, [query("SELECT pay FROM pay")], ("4242",))), 204)
+        report, = self.call(self.a, "GET").json()["reports"]
+        self.assertEqual((report["title"], report["files"]), ("Weekly", ["pay.csv"]))
+        self.assertEqual(self.rows("SELECT 1 FROM reports t WHERE t::text LIKE %s", "%4242%"), [])
+
+        # Next month's file has the same name. The report stays and shows the new rows.
+        self.add(self.a, "pay.csv", b"name,pay\nZoe,5000\n")
+        events = self.run_report(self.a, report["id"], words=("5000",))
+        self.assertEqual(next(e for e in events if e["type"] == "rows")["rows"], [[5000]])
+        self.assertEqual((events[-1]["status"], self.model.calls), ("answered", []))
+
+        # Another account can neither run nor delete it.
+        self.add(self.b, "pay.csv", b"name,pay\nB,1\n")
+        self.assertEqual(self.run_report(self.b, report["id"])[0]["message"], "This report was removed.")
+        self.assertEqual(self.call(self.b, "DELETE", f"/reports/{report['id']}").status_code, 404)
+        self.assertEqual(self.call(self.b, "GET").json()["reports"], [])
+
+        files = {f["name"]: f["id"] for f in self.call(self.a, "GET").json()["files"]}
+        self.call(self.a, "DELETE", f"/files/{files['other.csv']}")
+        self.assertEqual(len(self.call(self.a, "GET").json()["reports"]), 1)
+        self.call(self.a, "DELETE", f"/files/{files['pay.csv']}")
+        self.assertEqual(self.call(self.a, "GET").json()["reports"], [])
+
+    def test_a_report_cannot_carry_a_harmful_query(self):
+        self.add(self.a, "pay.csv", b"name,pay\nZoe,4242\n")
+        for sql in ("SELECT * FROM read_csv('/etc/passwd')", "DROP TABLE pay", "SELECT * FROM reports"):
+            with self.subTest(sql):
+                body = {"title": "x", "question": "Pay?", "sql": sql, "searches": [], "definitions": [], "files": []}
+                self.assertEqual(self.call(self.a, "POST", "/reports", json=body).status_code, 204)
+                id = self.call(self.a, "GET").json()["reports"][0]["id"]
+                events = self.run_report(self.a, id, [Plan(action="cannot_answer", message="No.")])
+                self.assertNotIn("rows", [e["type"] for e in events])
+
+    def test_definitions(self):
+        self.add(self.a, "pay.csv", b"name,pay\nZoe,4242\nAda,90\n")
+        define = lambda who, meaning: self.call(who, "POST", "/definitions", json={"term": "High pay", "meaning": meaning}).status_code  # noqa: E731
+        self.assertEqual((define(self.a, "Above 100"), define(self.a, " "), define(self.a, "x" * 401)), (204, 422, 422))
+        plan = query("SELECT name FROM pay WHERE pay > 100")
+        plan.definitions = ["high pay"]
+        self.assertEqual(self.save(self.a, self.ask(self.a, "Who has high pay?", None, [plan], ("Zoe",))), 204)
+        report = self.call(self.a, "GET").json()["reports"][0]["id"]
+        self.run_report(self.a, report)
+        self.assertEqual(self.model.calls, [])
+
+        # A changed meaning makes the saved query outdated, so the question is planned again.
+        self.assertEqual(self.call(self.a, "POST", "/definitions", json={"term": "high PAY", "meaning": "Above 50"}).status_code, 204)
+        self.run_report(self.a, report, [query("SELECT name FROM pay WHERE pay > 50")])
+        self.assertEqual(self.model.calls[0]["definitions"], [{"term": "high PAY", "meaning": "Above 50"}])
+
+        found, = self.call(self.a, "GET").json()["definitions"]
+        self.assertEqual(self.call(self.b, "GET").json()["definitions"], [])
+        self.assertEqual([self.call(who, "DELETE", f"/definitions/{found['id']}").status_code for who in (self.b, self.a, self.a)], [404, 204, 404])
+        codes = [self.call(self.a, "POST", "/definitions", json={"term": f"t{i}", "meaning": "m"}).status_code for i in range(41)]
+        self.assertEqual(codes, [204] * 40 + [409])
+
+    def test_rows_are_shown_when_only_the_summary_fails(self):
+        self.add(self.a, "pay.csv", b"name,pay\nZoe,4242\n")
+        self.model.fail_answer = True
+        events = self.ask(self.a, "Pay?", None, [query("SELECT pay FROM pay")], ())
+        self.assertEqual(events[-1], {"type": "done", "status": "answered", "mode": "rows"})
 
     def test_limits_hold_and_replacing_is_not_adding(self):
         for i in range(20):

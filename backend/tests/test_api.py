@@ -27,14 +27,14 @@ class Scripted:
         self.plans, self.words, self.fail_answer = list(plans), words, fail_answer
         self.calls, self.answered_with, self.drafts = [], None, list(drafts)
 
-    async def plan(self, question, schema, failures, **known):
+    async def plan(self, question, schema, failures, sent, **known):
         self.calls.append({"question": question, "schema": schema, "failures": list(failures), **known})
         step = self.plans.pop(0)
         if isinstance(step, Exception):
             raise step
         return step
 
-    async def answer(self, question, evidence):
+    async def answer(self, question, evidence, sent=None):
         self.answered_with = evidence
         for word in self.drafts.pop(0) if self.drafts else self.words:
             yield word
@@ -46,13 +46,13 @@ def query(sql):
     return Plan(action="query", sql=sql)
 
 
-async def turn(graph, question, tables, model, search=None, thread="t"):
+async def turn(graph, question, tables, model, search=None, thread="t", definitions=(), report=None):
     with Engine(tables) as engine:
-        return [event async for event in ask(graph, thread, question, Context(engine, model, search))]
+        return [event async for event in ask(graph, thread, question, Context(engine, model, search, definitions=list(definitions)), report)]
 
 
-def run(question, tables, model, search=None):
-    return asyncio.run(turn(build(InMemorySaver()), question, tables, model, search))
+def run(question, tables, model, search=None, **more):
+    return asyncio.run(turn(build(InMemorySaver()), question, tables, model, search, **more))
 
 
 PAGE = {"name": "limits.pdf", "page": 3, "text": "North station: the limit is 17.5 degrees."}
@@ -70,11 +70,62 @@ def kinds(events):
     return [e["type"] for e in events]
 
 
+def recipe_of(events):
+    recipe = next(e for e in events if e["type"] == "recipe")
+    return {"sql": recipe["sql"], "searches": recipe["searches"], "used": recipe["definitions"]}
+
+
+class ReportTests(unittest.TestCase):
+    SQL = """SELECT "Station" FROM stations WHERE "Temperature" > 20"""
+    LIMIT = """WITH l(s, top) AS (VALUES ('North', CAST(17.5 AS DECIMAL(18,2)))) SELECT "Station", top FROM stations JOIN l ON s = "Station" """
+
+    def test_a_report_runs_its_query_on_new_rows_without_planning(self):
+        report = recipe_of(run("Which are warm?", [UNRELATED], Scripted(query(self.SQL), words=["East."])))
+        later = read_table("stations.csv", "Station,Temperature\nNorth,30\nEast,2\n")
+        model = Scripted(words=["North."])
+        events = run("Which are warm?", [later], model, report=report)
+        self.assertEqual(next(e for e in events if e["type"] == "rows")["rows"], [["North"]])
+        self.assertEqual((model.calls, events[-1]["status"]), ([], "answered"))
+
+    def test_a_query_that_no_longer_fits_is_planned_again(self):
+        report = recipe_of(run("Which are warm?", [UNRELATED], Scripted(query(self.SQL))))
+        later = read_table("stations.csv", "Station,Degrees\nNorth,30\n")
+        model = Scripted(query('SELECT "Station" FROM stations WHERE "Degrees" > 20'))
+        self.assertEqual(run("Which are warm?", [later], model, report=report)[-1]["status"], "answered")
+        self.assertIn("Temperature", model.calls[0]["failures"][0]["error"])
+
+    def test_a_changed_document_value_is_noticed(self):
+        words = ["North is above 17.5 [1]."]
+        report = recipe_of(run("Above the limit?", [UNRELATED], Scripted(search_for("limit"), query(self.LIMIT), words=words), find_page))
+        self.assertEqual(report["searches"], ["limit"])
+        model = Scripted(words=words)
+        self.assertEqual(run("Above the limit?", [UNRELATED], model, find_page, report=report)[-1]["status"], "answered")
+        self.assertEqual(model.calls, [])
+
+        async def changed(queries):
+            return [{**PAGE, "text": "North station: the limit is 16 degrees."}]
+        model = Scripted(query(self.LIMIT.replace("17.5", "16")), words=["North is above 16 [1]."])
+        events = run("Above the limit?", [UNRELATED], model, changed, report=report)
+        self.assertIn("in no passage: 17.5", model.calls[0]["failures"][0]["error"])
+        self.assertEqual([e["problems"] for e in events if e["type"] == "checked"], [[]])
+
+    def test_definitions_reach_the_plan_and_their_numbers_count(self):
+        warm = {"term": "Warm", "meaning": "Above 20.5 degrees"}
+        plan = query("""SELECT "Station" FROM stations WHERE "Temperature" > 20.5""")
+        plan.definitions = ["warm", "invented"]
+        model = Scripted(plan, words=["East is above 20.5."])
+        events = run("Which are warm?", [UNRELATED], model, definitions=[warm, {"term": "cold", "meaning": "Below 3"}])
+        self.assertEqual(len(model.calls[0]["definitions"]), 2)
+        self.assertEqual(next(e for e in events if e["type"] == "definitions")["used"], [warm])
+        self.assertEqual(model.answered_with["definitions"], [warm])
+        self.assertEqual(recipe_of(events)["used"], [warm])
+
+
 class GraphTests(unittest.TestCase):
     def test_answer_streams_with_its_evidence(self):
         model = Scripted(query('SELECT "Station" FROM stations WHERE "Temperature" > 20'), words=("East ", "is warm."))
         events = run("Which are warm?", [UNRELATED], model)
-        self.assertEqual(kinds(events), ["step", "step", "sql", "rows", "step", "token", "token", "step", "checked", "done"])
+        self.assertEqual(kinds(events), ["step", "step", "sql", "rows", "step", "token", "token", "step", "recipe", "checked", "done"])
         self.assertEqual(events[3]["rows"], [["East"]])
         self.assertEqual(events[-1]["status"], "answered")
 

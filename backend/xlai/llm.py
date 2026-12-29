@@ -28,6 +28,7 @@ class Plan(BaseModel):
     message: str = Field("", description="For clarify: one short question to the user. For cannot_answer: "
                          "which information is missing, in plain words for a business reader, without mentioning columns or "
                          "searches. For query: one sentence on the approach.")
+    definitions: list[str] = Field(default_factory=list, description="Terms from \"definitions\" that this step follows.")
 
 
 class PlanWithoutSearch(Plan):
@@ -55,6 +56,11 @@ Rules:
   Copy names and numbers exactly, include every matching page, and select the document value next to the table value.
 - Answer the question as asked. If a document also states a tolerance, limit or exception that the question does not
   mention, do not filter by it: "above the contract rate" means any amount above it.
+- "definitions" says what this company means by its own words. If the question uses such a term, follow its meaning
+  exactly, prefer it over the common reading and over clarify, and name the term in "definitions".
+- A table with "sheet_name" combines all sheets of a workbook that have the same columns. Order by sheet_number to keep
+  the order of the workbook.
+- Tables whose columns are listed only by name are shortened to save space. Use TRY_CAST where a type matters.
 - "earlier" holds previous turns. Use it to resolve short replies and words like "those" or "that supplier".
 - If the question ends with a reply that is really a new question, answer the new one.
 - Write one DuckDB SELECT using only the listed tables and columns. Put double quotes around names with spaces or capitals.
@@ -78,6 +84,7 @@ Rules:
   A price, rate or limit named from a document needs its number too, also when it appears in a row.
 - Copy numbers exactly. Add units or currency only if a column name states them.
 - If truncated is true, say the result shows only the first rows. If there are no rows, say nothing matched.
+- "definitions" are the company's own meanings that the query followed. Say so in a few words if it changes the result.
 - "earlier_question" is what the reader asked just before. If the question is a short follow-up such as "And Kestrel?",
   answer only the same thing for the new subject.
 - If "problems" is present, your previous draft failed a check. Write it again without those mistakes.
@@ -114,15 +121,18 @@ class Model:
         ) for name in names))
 
     async def plan(self, question, schema, failures, documents=(), passages=(), earlier=(), searched=(),
-                   can_search=True):
+                   can_search=True, definitions=(), sent=None):
+        """`sent` is called with the exact messages, so that the reader can see what left the workspace."""
         messages = [("system", PLAN_RULES), ("user", json.dumps({
-            "tables": schema, "documents": list(documents), "earlier": list(earlier), "searches_done": list(searched),
+            "tables": schema, "documents": list(documents), "definitions": list(definitions), "earlier": list(earlier), "searches_done": list(searched),
             "pages": list(passages), "question": question}, ensure_ascii=False))]
         if searched and not failures:
             messages.append(("user", "The searches are done and their results are in \"pages\". Now choose answer or "
                                      "query. Search again only for a document that is needed and missing there."))
         for failed in failures:
             messages.append(("user", "This SQL failed. Fix it.\n" + json.dumps(failed, ensure_ascii=False)))
+        if sent:
+            sent(messages)
         problem = None
         for chat in self.chats:
             try:
@@ -137,9 +147,11 @@ class Model:
             log.warning("plan failed on %s: %s", chat.model_name, type(problem).__name__)
         raise ModelUnavailable(type(problem).__name__) from problem
 
-    async def answer(self, question, evidence):
+    async def answer(self, question, evidence, sent=None):
         """Yield pieces of text. None means: discard what came so far, the answer starts again."""
         messages = [("system", ANSWER_RULES), ("user", json.dumps({"question": question, **evidence}, ensure_ascii=False))]
+        if sent:
+            sent(messages)
         problem = None
         for attempt, chat in enumerate(self.chats, 1):
             begun = False

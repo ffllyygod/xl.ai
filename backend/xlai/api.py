@@ -3,6 +3,7 @@ import asyncio
 import logging
 import os
 import random
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated
 from uuid import UUID, uuid4
@@ -13,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from . import exact
 from .auth import Login, LoginUnavailable, Member, NotSignedIn
@@ -33,14 +34,19 @@ DEMO = [read_table(name, (SAMPLES / name).read_text("utf-8")) for name in ("invo
 DOCUMENTS = [{"name": file.name, "pages": read_pages(file.name, file.read_bytes())}
              for file in sorted(SAMPLES.glob("*.pdf"))]
 DEMO_WORKSPACE = "demo"
+DEMO_DEFINITIONS = [
+    {"term": "large invoice", "meaning": "An invoice with a total of EUR 10,000 or more."},
+    {"term": "overcharge", "meaning": "The unit price above the contract rate, times the quantity. Nothing is taken off for tolerance."},
+]
 DOCUMENT_QUESTIONS = [
     "Which invoices were billed above the contract rate?",
     "How much notice do we have to give Brightwater Chemicals?",
 ]
 TABLE_QUESTIONS = [
-    "Which suppliers did we spend the most with?",
-    "Which invoices were paid more than 10 days late?",
     "How does monthly spend change over the year?",
+    "Which suppliers did we spend the most with?",
+    "Which suppliers sent us a large invoice?",
+    "Which invoices were paid more than 10 days late?",
     "What share of spend goes to each country?",
 ]
 EXACT_QUESTIONS = ["Total of total_eur", "Average of unit_price_eur", "Highest quantity", "Missing paid_date"]
@@ -49,6 +55,41 @@ EXACT_QUESTIONS = ["Total of total_eur", "Average of unit_price_eur", "Highest q
 class Question(BaseModel):
     question: str = Field(min_length=2, max_length=500)
     thread: UUID = Field(default_factory=uuid4)
+
+
+def _text(most):
+    return Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=most, pattern=r"^[^\x00]*$")]
+
+
+class Definition(BaseModel):
+    term: _text(60)
+    meaning: _text(400)
+
+
+class Report(BaseModel):
+    """The recipe that came with an answer, under a title. Its query is checked again on every run."""
+    title: _text(120)
+    question: _text(3000)
+    sql: str = Field(max_length=10_000, pattern=r"^[^\x00]*$")
+    searches: list[_text(300)] = Field(max_length=6)
+    definitions: list[Definition] = Field(max_length=40)
+    files: list[_text(120)] = Field(max_length=20)
+
+
+class Rerun(BaseModel):
+    thread: UUID = Field(default_factory=uuid4)
+
+
+@dataclass
+class Asked:
+    """One question with everything it may read."""
+    question: str
+    thread: str
+    workspace: str
+    tables: list
+    documents: list
+    definitions: list = field(default_factory=list)
+    report: dict | None = None
 
 
 class Services:
@@ -102,32 +143,33 @@ def create_app(model=None, counter=None, database=None, login=None):
 
     # ---- Answering, shared by the demo and private workspaces ----
 
-    async def model_events(question, thread, workspace, tables, documents):
+    async def model_events(asked):
         ready = await services.ready()
-        if ready.store and not await ready.store.use_thread(workspace, thread):
+        if ready.store and not await ready.store.use_thread(asked.workspace, asked.thread):
             yield {"type": "error", "message": "This conversation is not available. Start a new one."}
             return
 
         async def search(queries):
-            return await ready.store.search(workspace, queries)
+            return await ready.store.search(asked.workspace, queries)
 
-        engine = await asyncio.to_thread(Engine, tables)
+        engine = await asyncio.to_thread(Engine, asked.tables)
         try:
-            context = Context(engine, model, search if documents else None, documents)
-            async for event in ask(ready.graph, thread, question, context):
+            context = Context(engine, model, search if asked.documents else None, asked.documents, asked.definitions)
+            async for event in ask(ready.graph, asked.thread, asked.question, context, asked.report):
                 yield event
         finally:
             engine.db.close()
             if ready.store:
-                await ready.store.forget_if_removed(thread)
+                await ready.store.forget_if_removed(asked.thread)
 
-    async def events(question, thread, workspace, tables, documents):
-        started = False
+    async def events(asked):
+        started = rows = False
         try:
             if model is None:
                 raise ModelUnavailable("NotConfigured")
-            async for event in model_events(question, thread, workspace, tables, documents):
+            async for event in model_events(asked):
                 started = started or event["type"] == "token"
+                rows = rows or event["type"] == "rows"
                 yield event
             if services.store and random.random() < 0.05:
                 try:
@@ -141,19 +183,22 @@ def create_app(model=None, counter=None, database=None, login=None):
             log.error("database unavailable: %s", type(error).__name__)
         if started:
             yield {"type": "error", "message": "The answer stopped before it was finished and checked. Ask again."}
-        elif simple := exact.answer(tables, question):
+        elif rows:
+            yield {"type": "token", "text": "These are the rows for your question. The model did not respond, so there is no summary."}
+            yield {"type": "done", "status": "answered", "mode": "rows"}
+        elif simple := exact.answer(asked.tables, asked.question):
             yield {"type": "token", "text": simple["answer"]}
             yield {"type": "note", "text": simple["evidence"]}
             yield {"type": "done", "status": "answered", "mode": "exact"}
         else:
-            example = next((f", such as “Total of {h}”" for t in tables for h, k in zip(t.headers, t.types)
+            example = next((f", such as “Total of {h}”" for t in asked.tables for h, k in zip(t.headers, t.types)
                             if k.startswith("DECIMAL")), "")
             yield {"type": "error", "message": "Full answers are not available right now. Exact column "
                                                f"questions still work{example}."}
 
-    async def stream(*args):
+    async def stream(asked):
         async with watched() as mark:
-            async for event in events(*args):
+            async for event in events(asked):
                 if event["type"] != "token":
                     mark(event.get("id", event["type"]))
                 yield ServerSentEvent(event=event["type"], data=event)
@@ -169,7 +214,8 @@ def create_app(model=None, counter=None, database=None, login=None):
     def demo():
         tables = [_described(t.name, t.source, len(t.rows), t.headers, t.types, t.rows[:50]) for t in DEMO]
         suggested = [*(DOCUMENT_QUESTIONS if database else []), *TABLE_QUESTIONS] if model else EXACT_QUESTIONS
-        return {"tables": tables, "documents": DOCUMENTS, "questions": suggested, "model": model is not None}
+        return {"tables": tables, "documents": DOCUMENTS, "questions": suggested, "definitions": DEMO_DEFINITIONS,
+                "model": model is not None}
 
     @app.get("/api/demo/files/{name}")
     def demo_file(name: str):
@@ -185,7 +231,7 @@ def create_app(model=None, counter=None, database=None, login=None):
     @app.post("/api/ask", response_class=EventSourceResponse, dependencies=[Depends(visitor_allowed)])
     async def ask_demo(body: Question):
         documents = [{"name": d["name"], "pages": len(d["pages"])} for d in DOCUMENTS] if database else []
-        async for event in stream(body.question.strip(), str(body.thread), DEMO_WORKSPACE, DEMO, documents):
+        async for event in stream(Asked(body.question.strip(), str(body.thread), DEMO_WORKSPACE, DEMO, documents, DEMO_DEFINITIONS)):
             yield event
 
     # ---- Private workspaces. Every route on this router requires a login. ----
@@ -214,9 +260,9 @@ def create_app(model=None, counter=None, database=None, login=None):
     @private.get("")
     async def workspace(member: SignedIn):
         saved = await store()
-        files, tables, documents = await asyncio.gather(
-            saved.files(member.workspace), saved.table_list(member.workspace), saved.documents(member.workspace))
-        return {"files": files, "documents": documents, "admin": member.admin,
+        files, tables, documents, definitions, reports = await asyncio.gather(*(read(member.workspace) for read in (
+            saved.files, saved.table_list, saved.documents, saved.definitions, saved.reports)))
+        return {"files": files, "documents": documents, "definitions": definitions, "reports": reports, "admin": member.admin,
                 "tables": [_described(t["name"], t["label"], t["row_count"], t["headers"], t["types"], t["preview"]) for t in tables],
                 "limits": {"files": MAX_FILES, "bytes": MAX_WORKSPACE_BYTES, "file_bytes": MAX_BYTES},
                 "questions": questions(tables, documents)}
@@ -241,9 +287,7 @@ def create_app(model=None, counter=None, database=None, login=None):
             await (await store()).add_file(member.workspace, upload, content)
         except ValueError as error:
             raise HTTPException(422, str(error)) from None
-        except WorkspaceFull as error:
-            raise HTTPException(409, str(error)) from None
-        return {"name": upload.name, "tables": len(upload.tables), "pages": len(upload.pages)}
+        return {"name": upload.name, "tables": len(upload.tables), "pages": len(upload.pages), "notes": upload.notes}
 
     @private.get("/files/{id}")
     async def file(id: UUID, member: SignedIn):
@@ -258,14 +302,45 @@ def create_app(model=None, counter=None, database=None, login=None):
         if not await (await store()).remove_file(member.workspace, id):
             raise HTTPException(404, "This file was already removed.")
 
+    @private.post("/definitions", status_code=204)
+    async def define(body: Definition, member: SignedIn):
+        await (await store()).define(member.workspace, body.term, body.meaning)
+
+    @private.delete("/definitions/{id}", status_code=204)
+    async def delete_definition(id: UUID, member: SignedIn):
+        if not await (await store()).remove_definition(member.workspace, id):
+            raise HTTPException(404, "This definition was already removed.")
+
+    @private.post("/reports", status_code=204)
+    async def save_report(body: Report, member: SignedIn):
+        await (await store()).save_report(member.workspace, body.title, body.model_dump())
+
+    @private.delete("/reports/{id}", status_code=204)
+    async def delete_report(id: UUID, member: SignedIn):
+        if not await (await store()).remove_report(member.workspace, id):
+            raise HTTPException(404, "This report was already removed.")
+
     async def member_allowed(member: SignedIn):
         await within(question_rules(member=member))
 
     @private.post("/ask", response_class=EventSourceResponse, dependencies=[Depends(member_allowed)])
     async def ask_workspace(body: Question, member: SignedIn):
+        async for event in from_workspace(member.workspace, body.thread, body.question.strip()):
+            yield event
+
+    @private.post("/reports/{id}/ask", response_class=EventSourceResponse, dependencies=[Depends(member_allowed)])
+    async def run_report(id: UUID, body: Rerun, member: SignedIn):
+        async for event in from_workspace(member.workspace, body.thread, report=id):
+            yield event
+
+    async def from_workspace(workspace, thread, question="", report=None):
         try:
             saved = await store()
-            tables, documents = await asyncio.gather(saved.tables(member.workspace), saved.documents(member.workspace))
+            tables, documents, definitions = await asyncio.gather(
+                saved.tables(workspace), saved.documents(workspace), saved.definitions(workspace))
+            if report and not (report := await saved.use_report(workspace, report)):
+                yield ServerSentEvent(event="error", data={"type": "error", "message": "This report was removed."})
+                return
         except psycopg.Error as error:
             log.error("database unavailable: %s", type(error).__name__)
             tables, documents = None, None
@@ -274,8 +349,18 @@ def create_app(model=None, counter=None, database=None, login=None):
             yield ServerSentEvent(event="error", data={"type": "error", "message": message})
             return
         documents = [{"name": d["name"], "pages": len(d["pages"])} for d in documents]
-        async for event in stream(body.question.strip(), str(body.thread), member.workspace, tables, documents):
+        definitions = [{"term": d["term"], "meaning": d["meaning"]} for d in definitions]
+        if report:
+            question = report["question"]
+            # The saved query follows the definitions of its day. If one has changed, the question is planned again.
+            same = all(d in definitions for d in report["definitions"])
+            report = {"searches": report["searches"], "sql": report["sql"] if same else "", "used": report["definitions"] if same else []}
+        async for event in stream(Asked(question, str(thread), workspace, tables, documents, definitions, report)):
             yield event
+
+    @app.exception_handler(WorkspaceFull)
+    async def full(_, error):
+        return JSONResponse({"detail": str(error)}, 409)
 
     @app.exception_handler(psycopg.Error)
     async def database_failed(_, error):

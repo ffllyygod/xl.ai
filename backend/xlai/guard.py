@@ -25,6 +25,11 @@ def _function_name(node):
     return (node.name if isinstance(node, exp.Anonymous) else node.sql_name()).casefold()
 
 
+def tables_in(sql):
+    """Names of everything a checked query reads."""
+    return {table.name for table in sqlglot.parse_one(sql, read="duckdb").find_all(exp.Table)} if sql else set()
+
+
 def check(sql, tables):
     """Return the exact SQL to execute, regenerated from the checked syntax tree."""
     try:

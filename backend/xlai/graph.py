@@ -6,6 +6,8 @@
           ├─ answer                     (documents only)
           ├─ clarify ⏸ → plan           (waits for the user's reply)
           └─ reply                      (nothing to compute)
+
+A saved report starts at search or run_sql. It reaches plan only if its query no longer fits the files.
 """
 import asyncio
 from dataclasses import dataclass, field
@@ -17,7 +19,8 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command, interrupt
 
-from .guard import SqlRejected, check
+from .describe import fit
+from .guard import SqlRejected, check, tables_in
 from .tables import Engine, QueryFailed
 from .verify import check_answer, check_copied_values, pages_behind
 
@@ -35,6 +38,7 @@ class Context:
     model: Any
     search: Any = None
     documents: list[dict] = field(default_factory=list)
+    definitions: list[dict] = field(default_factory=list)
 
 
 class State(TypedDict, total=False):
@@ -55,12 +59,26 @@ class State(TypedDict, total=False):
     drafts: int
     clarified: int
     status: str
+    used: list[dict]
 
 
-def fresh(question):
-    """Input for a new question. Only `earlier` survives from the turns before."""
-    return {"question": question, "action": "", "sql": "", "message": "", "searches": [], "searched": [], "rounds": 0, "failures": [],
-            "passages": [], "result": None, "behind": [], "text": "", "problems": [], "drafts": 0, "clarified": 0, "status": ""}
+def fresh(question, report=None):
+    """Input for a new question, or for a saved report, which brings its query and searches along.
+
+    Only `earlier` survives from the turns before.
+    """
+    empty = {"question": question, "action": "", "sql": "", "message": "", "searches": [], "searched": [], "rounds": 0, "failures": [],
+            "passages": [], "result": None, "behind": [], "text": "", "problems": [], "drafts": 0, "clarified": 0, "status": "", "used": []}
+    return {**empty, **({key: report[key] for key in ("sql", "searches", "used")} if report else {})}
+
+
+def _asked(state):
+    """The question with the definitions it follows. Their numbers count as given by the user."""
+    return "\n".join([state["question"], *(d["meaning"] for d in state.get("used", []))])
+
+
+def _sent(runtime, purpose):
+    return lambda messages: runtime.stream_writer({"type": "sent", "purpose": purpose, "messages": [text for _, text in messages]})
 
 
 def _plain(value):
@@ -89,10 +107,15 @@ async def plan(state: State, runtime: Runtime[Context]):
              else "Planning the steps")
     runtime.stream_writer({"type": "step", "id": "plan", "label": label})
     decision = await context.model.plan(
-        state["question"], await asyncio.to_thread(lambda: context.engine.schema), state["failures"], documents=context.documents,
+        state["question"], fit(await asyncio.to_thread(lambda: context.engine.schema), state["question"]), state["failures"], documents=context.documents,
         passages=_numbered(state["passages"]), earlier=state.get("earlier", []), searched=state["searched"],
-        can_search=bool(context.search) and state["rounds"] < MAX_SEARCHES and not state["drafts"])
-    return {"action": decision.action, "sql": decision.sql, "message": decision.message,
+        can_search=bool(context.search) and state["rounds"] < MAX_SEARCHES and not state["drafts"],
+        definitions=context.definitions, sent=_sent(runtime, "plan"))
+    named = {term.casefold() for term in decision.definitions}
+    used = [d for d in context.definitions if d["term"].casefold() in named or d in state.get("used", [])]
+    if used != state.get("used", []):
+        runtime.stream_writer({"type": "definitions", "used": used})
+    return {"used": used, "action": decision.action, "sql": decision.sql, "message": decision.message,
             "searches": [s for s in decision.searches if s.strip()][:3]}
 
 
@@ -112,8 +135,8 @@ async def run_sql(state: State, runtime: Runtime[Context]):
     runtime.stream_writer({"type": "step", "id": "query", "label": "Running it over every row"})
     engine = runtime.context.engine
     try:
-        sql = check(state["sql"], {t.name for t in engine.tables})
-        wrong = check_copied_values(sql, state["passages"], state["question"])
+        sql = check(state["sql"], engine.names)
+        wrong = check_copied_values(sql, state["passages"], _asked(state))
         if wrong:
             raise SqlRejected(f"These values are in no passage: {', '.join(map(str, wrong))}. Copy them exactly.")
         result = await asyncio.to_thread(engine.run, sql)
@@ -129,7 +152,7 @@ async def run_sql(state: State, runtime: Runtime[Context]):
     runtime.stream_writer({"type": "sql", "sql": sql})
     runtime.stream_writer({"type": "rows", **shown})
     return {"sql": sql, "result": shown, "problems": [],
-            "behind": pages_behind(sql, state["passages"], state["question"])}
+            "behind": pages_behind(sql, state["passages"], _asked(state))}
 
 
 async def answer(state: State, runtime: Runtime[Context]):
@@ -144,6 +167,8 @@ async def answer(state: State, runtime: Runtime[Context]):
         }
     if state["passages"]:
         evidence["pages"] = [p for p in _numbered(state["passages"]) if not state["behind"] or p["number"] in state["behind"]]
+    if state.get("used", []):
+        evidence["definitions"] = state.get("used", [])
     if state.get("earlier"):
         evidence["earlier_question"] = state["earlier"][-1]["question"]
     if state["problems"]:
@@ -151,7 +176,7 @@ async def answer(state: State, runtime: Runtime[Context]):
     if again:
         runtime.stream_writer({"type": "restart"})
     text = ""
-    async for piece in runtime.context.model.answer(state["question"], evidence):
+    async for piece in runtime.context.model.answer(state["question"], evidence, sent=_sent(runtime, "answer")):
         if piece is None:
             text = ""
             runtime.stream_writer({"type": "restart"})
@@ -163,7 +188,7 @@ async def answer(state: State, runtime: Runtime[Context]):
 
 async def verify(state: State, runtime: Runtime[Context]):
     runtime.stream_writer({"type": "step", "id": "verify", "label": "Checking every figure"})
-    problems = check_answer(state["text"], state["question"], state["result"], state["passages"], state["sql"],
+    problems = check_answer(state["text"], _asked(state), state["result"], state["passages"], state["sql"],
                             state["behind"])
     if problems and state["result"] and state["drafts"] < 2 and any(p.startswith("Not found") for p in problems):
         # The writer needed a figure that no query computed. Ask for a query that returns it.
@@ -174,8 +199,21 @@ async def verify(state: State, runtime: Runtime[Context]):
 
 
 async def finish(state: State, runtime: Runtime[Context]):
+    if not state["problems"]:
+        runtime.stream_writer({"type": "recipe", **_recipe(state, runtime.context.engine)})
     runtime.stream_writer({"type": "checked", "problems": state["problems"]})
     return {"status": "answered", **_remember(state, state["text"])}
+
+
+def _recipe(state, engine):
+    """What a report needs to answer this again: no rows and no answer text."""
+    question = state["question"]
+    if state.get("earlier") and len(question.split()) <= 6:
+        question += f"\n(Asked after: {state['earlier'][-1]['question'][:300]})"
+    sql = state["sql"] if state["result"] else ""
+    cited = [p["name"] for i, p in enumerate(state["passages"], 1) if i in state["behind"] or not sql]
+    return {"question": question, "sql": sql, "searches": state["searched"] if cited else [], "definitions": state.get("used", []),
+            "files": sorted(engine.files(tables_in(sql)) | set(cited))}
 
 
 async def clarify(state: State, runtime: Runtime[Context]):
@@ -202,6 +240,17 @@ def _remember(state, text):
     if state["result"]:
         turn["sql"] = state["sql"][:1500]
     return {"earlier": [*state.get("earlier", []), turn][-KEEP_TURNS:]}
+
+
+def start(state: State, runtime: Runtime[Context]):
+    """A saved report skips the planning. Its pages are searched again, because the values in its query must be in them."""
+    if state["searches"] and runtime.context.search:
+        return "search"
+    return "run_sql" if state["sql"] else "plan"
+
+
+def after_search(state: State):
+    return "run_sql" if state["sql"] and state["rounds"] == 1 and not state["failures"] and not state["action"] else "plan"
 
 
 def after_plan(state: State, runtime: Runtime[Context]):
@@ -234,9 +283,9 @@ def build(checkpointer):
     graph = StateGraph(State, context_schema=Context)
     for node in (plan, search, run_sql, answer, verify, finish, clarify, reply):
         graph.add_node(node.__name__, node)
-    graph.add_edge(START, "plan")
+    graph.add_conditional_edges(START, start, ["search", "run_sql", "plan"])
     graph.add_conditional_edges("plan", after_plan, ["search", "run_sql", "answer", "clarify", "reply"])
-    graph.add_edge("search", "plan")
+    graph.add_conditional_edges("search", after_search, ["run_sql", "plan"])
     graph.add_conditional_edges("run_sql", after_query, ["answer", "plan", "reply"])
     graph.add_edge("answer", "verify")
     graph.add_conditional_edges("verify", after_verify, ["plan", "answer", "finish"])
@@ -246,11 +295,11 @@ def build(checkpointer):
     return graph.compile(checkpointer=checkpointer)
 
 
-async def ask(graph, thread, question, context):
+async def ask(graph, thread, question, context, report=None):
     """Yield progress events, ending with {"type": "done"}. A waiting clarification takes `question` as its reply."""
     config = {"configurable": {"thread_id": thread}}
     waiting = (await graph.aget_state(config)).interrupts
-    data = Command(resume=question) if waiting else fresh(question)
+    data = Command(resume=question) if waiting and not report else fresh(question, report)
     async for event in graph.astream(data, config, context=context, stream_mode="custom", durability="exit"):
         yield event
     state = await graph.aget_state(config)

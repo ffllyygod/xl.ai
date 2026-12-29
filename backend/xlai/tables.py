@@ -11,6 +11,8 @@ from pathlib import Path
 
 import duckdb
 
+from .describe import column
+
 MAX_BYTES = 4 * 1024 * 1024
 MAX_ROWS = 100_000
 INTEGER = re.compile(r"-?(?:0|[1-9][0-9]{0,17})")
@@ -28,6 +30,18 @@ class Table:
     headers: list[str]
     types: list[str]
     rows: list[list[str]]
+    file: str = ""
+    sheet: str = ""
+
+
+@dataclass(frozen=True)
+class Combined:
+    """Sheets of one workbook with the same columns, such as one per month, readable as one table."""
+    name: str
+    parts: list[Table]
+    types: list[str]
+    label: str
+    number: str
 
 
 @dataclass(frozen=True)
@@ -105,6 +119,38 @@ def quote(identifier):
     return '"' + identifier.replace('"', '""') + '"'
 
 
+def _common_type(kinds):
+    """The type that holds the values of all sheets. `kinds` leaves out columns without values."""
+    kinds = set(kinds)
+    if len(kinds) == 1:
+        return kinds.pop()
+    if kinds and all(k == "BIGINT" or k.startswith("DECIMAL") for k in kinds):
+        return max((k for k in kinds if k != "BIGINT"), key=lambda k: int(k[11:-1]))
+    return "VARCHAR"
+
+
+def combine(tables):
+    groups = {}
+    for table in tables:
+        if table.sheet:
+            groups.setdefault((table.file, tuple(h.casefold() for h in table.headers)), []).append(table)
+    taken, found = {t.name for t in tables}, []
+    for (file, headers), parts in groups.items():
+        if len(parts) < 2:
+            continue
+        base = f"{table_name(file)}_all_sheets"
+        name = next(n for n in (base, *(f"{base}_{i}" for i in range(2, 99))) if n not in taken)
+        taken.add(name)
+        types = [_common_type(t.types[i] for t in parts if any(row[i] for row in t.rows)) for i in range(len(headers))]
+        label, number = (next(n for n in (name, f"{name}_", f"{name}__") if n not in headers) for name in ("sheet_name", "sheet_number"))
+        found.append(Combined(name, parts, types, label, number))
+    return found
+
+
+def text(value):
+    return "'" + value.replace("'", "''") + "'"
+
+
 class Engine:
     """One throwaway database holding only the given tables. Locked after loading."""
 
@@ -115,6 +161,9 @@ class Engine:
         self.db = duckdb.connect(":memory:", config={"memory_limit": "512MB", "threads": 1})
         for table in self.tables:
             self._load(table)
+        self.combined = combine(self.tables)
+        for combined in self.combined:
+            self._join(combined)
         for setting in ("enable_external_access=false", "lock_configuration=true"):
             self.db.execute(f"SET {setting}")
 
@@ -131,6 +180,14 @@ class Engine:
                 "(FORMAT csv, HEADER false, AUTO_DETECT false, DELIMITER ',', QUOTE '\"', ESCAPE '\"', NEW_LINE '\\n', "
                 "NULLSTR '', ALLOW_QUOTED_NULLS true)"
             )
+
+    def _join(self, combined):
+        def cells(table):
+            return ", ".join(f"CAST({quote(own)} AS {kind}) AS {quote(name)}"
+                             for own, name, kind in zip(table.headers, combined.parts[0].headers, combined.types))
+        self.db.execute(f"CREATE VIEW {quote(combined.name)} AS " + " UNION ALL ".join(
+            f"SELECT {text(table.sheet)} AS {quote(combined.label)}, CAST({i} AS BIGINT) AS {quote(combined.number)}, {cells(table)} "
+            f"FROM {quote(table.name)}" for i, table in enumerate(combined.parts, 1)))
 
     def __enter__(self):
         return self
@@ -161,18 +218,24 @@ class Engine:
 
     @cached_property
     def schema(self):
-        """Describe tables for the model: names, types, blanks and small category lists."""
-        described = []
-        for table in self.tables:
-            columns = []
-            for i, (header, kind) in enumerate(zip(table.headers, table.types)):
-                values = [row[i] for row in table.rows if row[i]]
-                column = {"name": header, "type": kind, "blank": len(table.rows) - len(values)}
-                distinct = set(values)
-                if kind == "VARCHAR" and 0 < len(distinct) <= 12 and max(map(len, distinct)) <= 60:
-                    column["values"] = sorted(distinct)
-                elif kind == "DATE" and values:
-                    column["range"] = [min(values), max(values)]
-                columns.append(column)
-            described.append({"table": table.name, "rows": len(table.rows), "columns": columns})
+        """What the model gets to know. Combined sheets are described once, as the table that holds them all."""
+        inside = {id(t) for c in self.combined for t in c.parts}
+        described = [{"table": t.name, "rows": len(t.rows), "columns": [
+            column(h, kind, [row[i] for row in t.rows if row[i]], len(t.rows)) for i, (h, kind) in enumerate(zip(t.headers, t.types))]}
+            for t in self.tables if id(t) not in inside]
+        for c in self.combined:
+            rows = [row for t in c.parts for row in t.rows]
+            described.append({"table": c.name, "rows": len(rows), "columns": [
+                {"name": c.label, "type": "VARCHAR", "values": [t.sheet for t in c.parts]},
+                {"name": c.number, "type": "BIGINT", "range": [1, len(c.parts)]},
+                *(column(h, kind, [row[i] for row in rows if row[i]], len(rows)) for i, (h, kind) in enumerate(zip(c.parts[0].headers, c.types)))]})
         return described
+
+    @property
+    def names(self):
+        return {t.name for t in (*self.tables, *self.combined)}
+
+    def files(self, names):
+        """The uploaded files behind these tables."""
+        found = {t.file or t.source for t in self.tables if t.name in names}
+        return found | {c.parts[0].file for c in self.combined if c.name in names}
