@@ -79,9 +79,26 @@ class CombinedSheetTests(unittest.TestCase):
             self.assertEqual(result.rows, [["Jan", Decimal("5")], ["Feb", Decimal("6.25")], ["Mar", None]])
             notes, combined = engine.schema
             self.assertEqual((notes["table"], combined["table"], combined["rows"]), ("year_notes", "year_all_sheets", 4))
-            self.assertEqual([c["type"] for c in combined["columns"]], ["VARCHAR", "BIGINT", "VARCHAR", "DECIMAL(38,2)"])
+            self.assertEqual([c["type"] for c in combined["columns"]], ["VARCHAR", "BIGINT", "VARCHAR", "DECIMAL(22,2)"])
             self.assertEqual(engine.files({"year_all_sheets"}), {"Year.xlsx"})
             self.assertIn("year_jan", engine.names)
+
+    def test_no_decimals_are_lost_when_tables_are_joined(self):
+        tables = [read_table("a.csv", "k,v\nx,1.25\ny,2.36\n"), read_table("b.csv", "k,v\nx,1.5\ny,3.5\n")]
+        with Engine(tables) as engine:
+            for sql, expected in (
+                ("SELECT sum(v) FROM (SELECT * FROM a UNION ALL SELECT * FROM b)", ["8.61"]),
+                ("SELECT sum(v) FROM a UNION ALL SELECT sum(v) FROM b", ["3.61", "5"]),
+                ("SELECT coalesce(b.v, a.v) FROM a LEFT JOIN b ON a.k = b.k AND b.k = 'none' ORDER BY a.k", ["1.25", "2.36"]),
+                ("SELECT CASE WHEN a.k = 'x' THEN a.v ELSE b.v END FROM a JOIN b USING (k) ORDER BY a.k", ["1.25", "3.5"]),
+            ):
+                with self.subTest(sql):
+                    self.assertEqual([row[0] for row in engine.run(sql).rows], [Decimal(e) for e in expected])
+
+    def test_the_longest_accepted_numbers_still_fit(self):
+        long, small = "9" * 20, "0." + "1" * 12
+        with Engine([read_table("a.csv", f"v\n{long}.5\n"), read_table("b.csv", f"v\n{small}\n")]) as engine:
+            self.assertEqual(engine.run("SELECT v FROM a UNION ALL SELECT v FROM b").rows, [[Decimal(f"{long}.5")], [Decimal(small)]])
 
     def test_names_that_are_taken_or_need_quotes(self):
         with Engine(self.sheets(**{"It's": "sheet_name,A B\nx,1\n", "B": "sheet_name,A B\ny,2\n"})) as engine:
