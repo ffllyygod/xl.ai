@@ -21,6 +21,7 @@ export default function Terrain() {
       const ratio = Math.min(devicePixelRatio, 1.6)
       width = canvas.clientWidth
       height = canvas.clientHeight
+      if(!width || !height) return
       canvas.width = width * ratio
       canvas.height = height * ratio
       ctx.scale(ratio, ratio)

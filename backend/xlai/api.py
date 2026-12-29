@@ -21,6 +21,7 @@ QUESTIONS = [
     "How does monthly spend change over the year?",
     "What share of spend goes to each country?",
 ]
+EXACT_QUESTIONS = ["Total of total_eur", "Average of unit_price_eur", "Highest quantity", "Missing paid_date"]
 
 
 class Question(BaseModel):
@@ -40,8 +41,8 @@ def create_app(model=None, limiter=None):
     def demo():
         tables = [{"name": t.name, "file": t.source, "rows": len(t.rows),
                    "columns": [{"name": h, "type": k} for h, k in zip(t.headers, t.types)],
-                   "preview": t.rows[:5]} for t in DEMO]
-        return {"tables": tables, "questions": QUESTIONS, "model": model is not None}
+                   "preview": t.rows[:50]} for t in DEMO]
+        return {"tables": tables, "questions": QUESTIONS if model else EXACT_QUESTIONS, "model": model is not None}
 
     def allowed(request: Request):
         visitor = request.headers.get("x-real-ip") or (request.client.host if request.client else "unknown")

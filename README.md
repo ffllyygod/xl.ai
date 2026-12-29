@@ -9,32 +9,40 @@ In active rebuild. The [design](docs/superpowers/specs/2026-12-29-data-document-
 | Phase | State |
 |---|---|
 | 0. Clean base | Done |
-| 1. Live answers over tables | Next |
+| 1. Live answers over tables | Built, waiting for a live model check |
 | 2. Documents and combined questions | Planned |
 | 3. Accounts and uploads | Planned |
 | 4. Company definitions, charts, saved reports | Planned |
 | 5. Published evals | Planned |
 
-Today the app runs locally and answers with exact column calculations and keyword search. No language model is connected yet.
+## How an answer is made
+
+1. The model turns the question into one SQL query. It sees column names, types and short category lists, not whole files.
+2. `backend/xlai/guard.py` accepts a single read-only `SELECT` over known tables and functions.
+3. DuckDB runs it in a throwaway database with file and network access switched off.
+4. The model describes at most 50 result rows. The page shows the query and rows, and links figures to their cells.
+
+A failed query returns to the model twice at most. If the model is unavailable, simple column questions are calculated directly. The DuckDB settings reduce risk but are not a full sandbox, so an operating system sandbox is required before real company data.
 
 ## Run locally
 
-Needs Python 3.12+ and Node 24.
+Needs [uv](https://docs.astral.sh/uv/) and Node 24. Copy `.env.example` to `.env.local` and add a key to use a model.
 
 ```bash
-cd client && npm ci && npm run build && cd ..
-python3 -m backend.local
+cd backend && uv run --env-file ../.env.local uvicorn main:app --port 8000
+cd client && npm ci && npm run dev
 ```
 
-Open http://127.0.0.1:5173/. Use that exact address, because the server checks the request origin.
+Open the address Vite prints. Check a new key or model with `uv run --env-file ../.env.local python scripts/check_model.py` from `backend/`.
 
 ## Test
 
 ```bash
-python3 -m unittest discover -s tests
-node tests/client.test.mjs
-cd client && npm run lint && npm run build
+cd backend && uv run python -m unittest discover -s tests
+cd client && npm test && npm run lint && npm run build
 ```
+
+No test calls a model provider.
 
 ## Earlier version
 

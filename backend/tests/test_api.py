@@ -1,6 +1,8 @@
 import asyncio
 import json
+import os
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -104,6 +106,12 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(events[-1]["mode"], "exact")
         _, events = self.post(Scripted(ModelUnavailable("RateLimitError")), "Why is spend up?")
         self.assertEqual(events[-1]["type"], "error")
+
+    def test_without_a_model_every_suggestion_still_works(self):
+        with patch.dict(os.environ, {"LLM_API_KEY": ""}):
+            client = TestClient(create_app())
+        for question in client.get("/api/demo").json()["questions"]:
+            self.assertIn('"mode":"exact"', client.post("/api/ask", json={"question": question}).text.replace(" ", ""))
 
     def test_interrupted_answer_is_reported(self):
         model = Scripted(query("SELECT 1 AS one FROM suppliers"), fail_answer=True)
