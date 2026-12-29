@@ -76,7 +76,7 @@ test('a page marks only figures the answer or rows contain', () => {
 test('the field shows the same findings as the sample files', async () => {
   const { default: invoices } = await import('../src/lib/invoices.json', { with: { type: 'json' } })
   const csv = readFileSync(new URL('../../backend/samples/invoices.csv', import.meta.url), 'utf8').trim().split('\n').slice(1).map(l => l.split(','))
-  assert.deepEqual(invoices.map(i => [i.id, i.supplier, i.price, i.total]), csv.map(c => [c[0], c[1], c[6], c[7]]))
+  assert.deepEqual(invoices.map(i => [i.id, i.supplier, i.price, i.total, i.month]), csv.map(c => [c[0], c[1], c[6], c[7], Number(c[3].slice(5, 7))]))
   assert.equal(csv[76][0] + csv[76][6], 'INV-0077251.28') // Cell G78 on the home page.
   assert.equal(invoices.filter(views.over.found).length, 7)
   assert.equal(totals(invoices)[0].total, 201297.84)

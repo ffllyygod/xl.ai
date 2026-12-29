@@ -1,4 +1,4 @@
-"""Write docs/EVALS.md from saved runs. No number on that page is typed by hand.
+"""Write docs/EVALS.md and the figures on the home page from saved runs. No number is typed by hand.
 
 Run from backend/: uv run python -m evals.report evals/results/FIRST.json [evals/results/LATER.json]
 The first file is the first full run. The second is a run after changes.
@@ -11,6 +11,7 @@ from statistics import median
 
 HERE = Path(__file__).parent
 PAGE = HERE.parents[1] / "docs" / "EVALS.md"
+SITE = HERE.parents[1] / "client" / "src" / "lib" / "measured.json"
 KINDS = {"table": "Tables", "document": "Documents", "combined": "Tables and documents together", "follow-up": "Follow-up questions",
          "definition": "Company definitions", "unclear": "Unclear, must ask back", "missing": "Not in the files, must say so"}
 DATA = {"invoices": "Supplier invoices (the public demo)", "bikes": "Bike rental (never used while building)"}
@@ -97,9 +98,25 @@ def page(first, later=None):
     return "\n".join(lines + [(HERE / "METHOD.md").read_text("utf-8")])
 
 
+def site(first, later=None):
+    """For the home page. Both sides are compared without sources, because the model alone cannot cite pages."""
+    now = later or first
+    app, alone = ways(now)["app"], ways(now)["alone"] or ways(first)["alone"]
+
+    def pair(keep):
+        return {name: score([r for r in results if keep(r)], "wrong_content")[:2] for name, results in (("app", app), ("alone", alone))}
+    known = facts(now)
+    return {"at": now["at"][:10], "questions": score(app)[3], "rounds": now["rounds"], "all": pair(lambda r: True), "sources": score(app)[:2],
+            "kinds": [{"name": name, **pair(lambda r, k=key: r["kind"] == k)} for key, name in KINDS.items()],
+            "wrong": known["wrong"], "warned": known["wrong_warned"]}
+
+
 if __name__ == "__main__":
     runs = [json.loads(Path(name).read_text("utf-8")) for name in sys.argv[1:3]]
     if not runs:
         sys.exit(__doc__)
+    if not all(run.get("complete", True) for run in runs):
+        sys.exit("One of these runs is not complete. Continue it first: python -m evals.run --resume FILE")
     PAGE.write_text(page(*runs), "utf-8")
-    print("wrote", PAGE)
+    SITE.write_text(json.dumps(site(*runs), indent=1) + "\n", "utf-8")
+    print("wrote", PAGE, "and", SITE)

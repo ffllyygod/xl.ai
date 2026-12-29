@@ -40,3 +40,8 @@ body {
     scroll-behavior: auto;
   }
 }
+
+/* The home page is light, so the area beyond its edges is too. */
+html:has(.site) {
+  background: var(--paper);
+}

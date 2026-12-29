@@ -9,13 +9,14 @@ function Bars({ points, values, onCell }) {
   return <ol className="bars">{points.map((point, i) => {
     const size = Math.abs(values[i]) / span * 100
     const below = values[i] < 0
-    return <li key={point.row}><button title={`Show the cell for ${point.text}`} onClick={() => onCell(point.row)}>
+    const Bar = onCell ? 'button' : 'div' // Without a sheet beside it there is no cell to show.
+    return <li key={point.row}><Bar className="bar" {...(onCell && { title: `Show the cell for ${point.text}`, onClick: () => onCell(point.row) })}>
       <span className="name">{point.text}</span>
       <span className="track">
         <i className={below ? 'below' : ''} style={{ left: `${below ? zero - size : zero}%`, width: `${size}%` }}/>
         <b style={{ left: `${zero + (below ? 0 : size)}%` }}>{formatNumber(point.value)}</b>
       </span>
-    </button></li>
+    </Bar></li>
   })}</ol>
 }
 
@@ -87,6 +88,6 @@ export default function Chart({ chart, rows, onCell }) {
     <figcaption>{name}</figcaption>
     {chart.measures.length > 1 && <div className="measures" role="group" aria-label="Figure to draw">{chart.measures.map((m, i) =>
       <button key={m.column} aria-pressed={i === chosen} onClick={() => setChosen(i)}>{m.name}</button>)}</div>}
-    {points.length ? <Draw points={points} values={values} name={name} onCell={row => onCell({ row, column: measure.column })}/> : <p>No values to draw.</p>}
+    {points.length ? <Draw points={points} values={values} name={name} onCell={onCell && (row => onCell({ row, column: measure.column }))}/> : <p>No values to draw.</p>}
   </figure>
 }
