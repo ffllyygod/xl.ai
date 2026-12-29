@@ -89,5 +89,3 @@ desktop.ini
 !/backend/samples/**/*.xlsx
 !/backend/samples/**/*.pdf
 !/backend/tests/fixtures/**
-.vercel
-.env*
