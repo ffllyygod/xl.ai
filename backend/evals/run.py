@@ -134,9 +134,11 @@ async def main(rounds, only, alone, resume):
         refused = asyncio.Event()
 
         async def one(order, case, number, way):
-            await asyncio.sleep(order * EVERY / (3 if way == "alone" else 1))
-            if refused.is_set():
+            try:  # Wait for this question's turn, or stop at once when the provider refuses.
+                await asyncio.wait_for(refused.wait(), order * EVERY / (3 if way == "alone" else 1))
                 return
+            except TimeoutError:
+                pass
             for attempt in range(1, TRIES + 1):
                 started = time.monotonic()
                 try:
@@ -153,14 +155,18 @@ async def main(rounds, only, alone, resume):
             run["results"].append({
                 "id": case.id, "data": case.data, "kind": case.kind, "way": way, "round": number, "question": " / ".join(case.asks), "wrong": wrong,
                 "wrong_content": grade(case, reply, sources=False), "seconds": round(time.monotonic() - started, 1), "attempts": attempt, **reply})
+            save()
 
-        for way in (["app", "alone"] if alone else ["app"]):
+        def save():
+            run["results"].sort(key=lambda r: (ways.index(r["way"]), r["round"], [c.id for c in cases].index(r["id"])))
+            run["complete"] = len(run["results"]) == len(ways) * rounds * len(cases)
+            path.write_text(json.dumps(run, indent=1, ensure_ascii=False, default=str) + "\n", "utf-8")
+
+        ways = ["app", "alone"] if alone else ["app"]
+        save()
+        for way in ways:
             jobs = [(case, number) for number in range(1, rounds + 1) for case in cases if (way, case.id, number) not in kept]
             await asyncio.gather(*(one(i, case, number, way) for i, (case, number) in enumerate(jobs)))
-    ways = ["app", "alone"] if alone else ["app"]
-    run["results"].sort(key=lambda r: (ways.index(r["way"]), r["round"], [c.id for c in cases].index(r["id"])))
-    run["complete"] = len(run["results"]) == len(ways) * rounds * len(cases)
-    path.write_text(json.dumps(run, indent=1, ensure_ascii=False, default=str) + "\n", "utf-8")
     print("saved" if run["complete"] else "The provider refuses further calls. Continue later with --resume", path)
 
 
