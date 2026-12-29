@@ -152,6 +152,10 @@ async def answer(state: State, runtime: Runtime[Context]):
         runtime.stream_writer({"type": "restart"})
     text = ""
     async for piece in runtime.context.model.answer(state["question"], evidence):
+        if piece is None:
+            text = ""
+            runtime.stream_writer({"type": "restart"})
+            continue
         text += piece
         runtime.stream_writer({"type": "token", "text": piece})
     return {"text": text, "drafts": state["drafts"] + 1}

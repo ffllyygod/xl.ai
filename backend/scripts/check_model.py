@@ -65,7 +65,7 @@ async def main():
     model = Model.from_env()
     if not model or not os.getenv("DATABASE_URL"):
         sys.exit("Set LLM_API_KEY and DATABASE_URL first.")
-    print("model:", model.chat.model_name)
+    print("models:", ", ".join(chat.model_name for chat in model.chats))
     async with pool(os.environ["DATABASE_URL"]) as connections:
         await asyncio.gather(*(talk(build(InMemorySaver()), Store(connections), model, texts) for texts in TALKS))
 

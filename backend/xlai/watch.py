@@ -8,6 +8,7 @@ import time
 
 log = logging.getLogger("xlai")
 log.setLevel(logging.INFO)
+log.propagate = False
 if not log.handlers:
     log.addHandler(logging.StreamHandler())
 STUCK = 5

@@ -1,11 +1,15 @@
 """Model access. Any OpenAI-compatible provider works; configuration comes from the environment."""
+import asyncio
 import json
+import logging
 import os
 from typing import Literal
 
 import openai
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field, ValidationError, field_validator
+
+log = logging.getLogger("xlai")
 
 
 class ModelUnavailable(Exception):
@@ -81,21 +85,33 @@ Rules:
 
 
 class Model:
-    def __init__(self, chat):
-        self.chat = chat
+    """The configured model and a second attempt for when the first is slow or fails.
+
+    Hosted models sometimes accept a request and then go silent, so every wait here has its own deadline.
+    """
+
+    PLAN_SECONDS = 25
+    FIRST_WORDS_SECONDS = 12
+    NEXT_WORDS_SECONDS = 8
+
+    def __init__(self, *chats):
+        self.chats = chats
 
     @classmethod
     def from_env(cls):
         key = os.getenv("LLM_API_KEY")
         if not key:
             return None
-        return cls(ChatOpenAI(
+        name = os.getenv("LLM_MODEL") or "nvidia/nemotron-3.5-super-vl-120b-a12b"
+        # A stall belongs to one request, so by default the second attempt goes to the same model.
+        names = [name, os.getenv("LLM_FALLBACK_MODEL") or name]
+        return cls(*(ChatOpenAI(
             api_key=key,
             base_url=os.getenv("LLM_BASE_URL", "https://integrate.api.nvidia.com/v1"),
-            model=os.getenv("LLM_MODEL", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
+            model=name,
             extra_body=json.loads(os.getenv("LLM_EXTRA_BODY") or "null"),
-            temperature=0, timeout=60, max_retries=1, use_responses_api=False,
-        ))
+            temperature=0, timeout=30, max_retries=0, use_responses_api=False,
+        ) for name in names))
 
     async def plan(self, question, schema, failures, documents=(), passages=(), earlier=(), searched=(),
                    can_search=True):
@@ -107,20 +123,42 @@ class Model:
                                      "query. Search again only for a document that is needed and missing there."))
         for failed in failures:
             messages.append(("user", "This SQL failed. Fix it.\n" + json.dumps(failed, ensure_ascii=False)))
-        try:
-            plan = await self.chat.with_structured_output(
-                Plan if can_search else PlanWithoutSearch, method="function_calling").ainvoke(messages)
-        except (openai.OpenAIError, ValidationError, ValueError) as error:
-            raise ModelUnavailable(type(error).__name__) from error
-        if plan is None:
-            raise ModelUnavailable("NoPlan")
-        return plan
+        problem = None
+        for chat in self.chats:
+            try:
+                async with asyncio.timeout(self.PLAN_SECONDS):
+                    plan = await chat.with_structured_output(
+                        Plan if can_search else PlanWithoutSearch, method="function_calling").ainvoke(messages)
+                if plan is not None:
+                    return plan
+                problem = ValueError("NoPlan")
+            except (openai.OpenAIError, ValidationError, ValueError, TimeoutError) as error:
+                problem = error
+            log.warning("plan failed on %s: %s", chat.model_name, type(problem).__name__)
+        raise ModelUnavailable(type(problem).__name__) from problem
 
     async def answer(self, question, evidence):
-        content = json.dumps({"question": question, **evidence}, ensure_ascii=False)
-        try:
-            async for chunk in self.chat.astream([("system", ANSWER_RULES), ("user", content)]):
-                if text := chunk.text:
-                    yield text
-        except openai.OpenAIError as error:
-            raise ModelUnavailable(type(error).__name__) from error
+        """Yield pieces of text. None means: discard what came so far, the answer starts again."""
+        messages = [("system", ANSWER_RULES), ("user", json.dumps({"question": question, **evidence}, ensure_ascii=False))]
+        problem = None
+        for attempt, chat in enumerate(self.chats, 1):
+            begun = False
+            stream = chat.astream(messages)
+            try:
+                while True:
+                    async with asyncio.timeout(self.NEXT_WORDS_SECONDS if begun else self.FIRST_WORDS_SECONDS):
+                        chunk = await anext(stream, None)
+                    if chunk is None:
+                        break
+                    if text := chunk.text:
+                        begun = True
+                        yield text
+                if begun:
+                    return
+                problem = ValueError("NoAnswer")
+            except (openai.OpenAIError, TimeoutError) as error:
+                problem = error
+            log.warning("answer failed on %s: %s", chat.model_name, type(problem).__name__)
+            if begun and attempt < len(self.chats):
+                yield None
+        raise ModelUnavailable(type(problem).__name__) from problem
