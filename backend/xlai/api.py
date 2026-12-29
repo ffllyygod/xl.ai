@@ -367,7 +367,7 @@ def create_app(model=None, counter=None, database=None, login=None):
         saved = await store()
         files, tables, documents, definitions, reports, keys = await asyncio.gather(*(read(member.workspace) for read in (
             saved.files, saved.table_list, saved.documents, saved.definitions, saved.reports, saved.keys)))
-        return {"files": files, "documents": documents, "definitions": definitions, "reports": reports, "keys": keys, "admin": member.admin,
+        return {"files": files, "documents": documents, "definitions": definitions, "reports": reports, "keys": [{**k, "made_by": "you" if k["made_by"] == member.user else "another admin"} for k in keys], "admin": member.admin,
                 "tables": [_described(t["name"], t["label"], t["row_count"], t["headers"], t["types"], t["preview"]) for t in tables],
                 "limits": {"files": MAX_FILES, "bytes": MAX_WORKSPACE_BYTES, "file_bytes": MAX_BYTES},
                 "questions": questions(tables, documents)}
@@ -430,8 +430,8 @@ def create_app(model=None, counter=None, database=None, login=None):
         if not member.admin:
             raise HTTPException(403, "Only an admin of the organization can create keys.")
         key = new_key()
-        await (await store()).add_key(member.workspace, body.name, key_hash(key))
-        return {"key": key}  # The only time it is shown.
+        id = await (await store()).add_key(member.workspace, body.name, key_hash(key), member.user)
+        return {"id": id, "key": key}  # The only time it is shown.
 
     @private.delete("/keys/{id}", status_code=204)
     async def delete_key(id: UUID, member: SignedIn):

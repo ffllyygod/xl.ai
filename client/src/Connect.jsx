@@ -25,7 +25,7 @@ export default function Connect({ keys, admin, onCreate, onRemove }) {
     event.preventDefault()
     setSaving(true)
     try {
-      setMade({ name: name.trim(), key: await onCreate(name.trim()) })
+      setMade({ name: name.trim(), ...await onCreate(name.trim()) })
       setName('')
       setProblem('')
     } catch (error) {
@@ -47,8 +47,8 @@ export default function Connect({ keys, admin, onCreate, onRemove }) {
     {(!own || made || keys.length > 0) && <><Copy label="Claude Code, in a terminal" text={command}/><Copy label="Other assistants, in their MCP settings" text={config}/>
       <Copy label="Then ask, for example" text={EXAMPLE}/></>}
     {own && keys.length > 0 && <ul>{keys.map(k => <li key={k.id}>
-      <div className="name">{k.name}<small>{k.used_at ? `Last used on ${day(k.used_at)}` : 'Not used yet'}, works until {day(k.expires_at)}</small></div>
-      {admin && <Remove question="This assistant loses access right away." onYes={() => onRemove(k.id).then(() => setMade(null)).catch(error => setProblem(error.message))}/>}
+      <div className="name">{k.name}<small>{k.used_at ? `Last used on ${day(k.used_at)}` : 'Not used yet'}, made by {k.made_by}, works until {day(k.expires_at)}</small></div>
+      {admin && <Remove question="This assistant loses access right away." onYes={() => onRemove(k.id).then(() => k.id === made?.id && setMade(null)).catch(error => setProblem(error.message))}/>}
     </li>)}</ul>}
   </div>
 }

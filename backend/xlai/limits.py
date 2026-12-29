@@ -32,9 +32,9 @@ def question_rules(visitor=None, member=None):
 
 def lookup_rules(visitor=None, member=None):
     """Rules for reading without the model. These protect the server, not the model provider."""
-    who = f"member:{member.user}" if member else f"visitor:{visitor}"
+    who = f"workspace:{member.workspace}" if member else f"visitor:{visitor}"  # All keys of a workspace count together.
     return [Rule(f"lookups:{who}", 30, MINUTE, "At most 30 lookups a minute. Please wait a moment."),
-            Rule(f"lookups:{'members' if member else 'demo'}", 120, MINUTE, BUSY)]
+            Rule(f"lookups:{'members' if member else 'demo'}", 300 if member else 60, MINUTE, BUSY)]
 
 
 def upload_rules(member):

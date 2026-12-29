@@ -70,6 +70,27 @@ class DemoTests(Served):
             with self.subTest(sql):
                 self.assertIsInstance(self.use("run_sql", sql=sql), str)
 
+    def test_the_engine_itself_stays_hidden(self):
+        for name in ("pg_settings", "duckdb_tables", "sqlite_master"):
+            for sql in (f"SELECT * FROM {name}", f"SELECT * FROM {name} WHERE 1 IN (WITH {name} AS (SELECT 1 AS a) SELECT a FROM {name})"):
+                with self.subTest(sql):
+                    self.assertIsInstance(self.use("run_sql", sql=sql), str)
+
+    def test_expensive_queries_cannot_take_the_server_down(self):
+        text = "'" + "x" * 1000 + "'"
+        for _ in range(4):
+            text = f"replace({text}, 'x', '{'x' * 60}')"
+        hungry = ("SELECT x, x, x, x, x, x FROM (SELECT list(a.invoice_id) AS x FROM invoices a, invoices b), invoices", f"SELECT length({text}) AS n FROM invoices")
+        started = time.monotonic()
+        for sql in hungry:
+            with self.subTest(sql[:60]):
+                self.assertRegex(str(self.use("run_sql", sql=sql)), "too much memory|too long|too large|Out of Memory|memory")
+        self.assertLess(time.monotonic() - started, 40)
+        self.assertEqual(self.use("run_sql", sql="SELECT COUNT(*) AS n FROM invoices")["rows"], [[132]])
+
+    def test_infinity_is_valid_json(self):
+        self.assertEqual(self.use("run_sql", sql="SELECT CAST('inf' AS DOUBLE) AS n FROM invoices LIMIT 1")["rows"], [["inf"]])
+
     def test_wrong_arguments_get_a_helpful_answer(self):
         for name, arguments, words in (("run_sql", {}, "Missing argument: sql"), ("run_sql", {"sql": "SELECT 1", "workspace": "x"}, "Unknown argument: workspace"),
                                        ("ask", {"question": 5}, "must be text"), ("ask", {"question": "x" * 501}, "500 characters"),
@@ -143,13 +164,25 @@ class KeyTests(Served):
         # A key is for the assistant only. It does not open the workspace itself.
         self.assertEqual(httpx.get(f"{self.base}/api/workspace", headers={"Authorization": f"Bearer {a}"}).status_code, 401)
 
+    def test_a_wide_workspace_can_still_be_listed(self):
+        rows = "\n".join([",".join(f"column_{i}" for i in range(60)), *(",".join(f"category {i} {r}" for i in range(60)) for r in range(8))]).encode()
+        for i in range(8):
+            self.call(self.a, "POST", "/files", params={"name": f"wide{i}.csv"}, content=rows)
+        self.assertEqual(len(self.use("list_sources", self.key(self.a))["tables"]), 8)
+
+    def test_all_keys_of_a_workspace_share_its_limit(self):
+        one, two = self.key(self.a), self.key(self.a)
+        found = [self.use("search_documents", (one, two)[i % 2], query="nothing") for i in range(31)]
+        self.assertEqual([type(f) for f in found], [dict] * 30 + [str])
+        self.assertIsInstance(self.use("search_documents", self.key(self.b), query="nothing"), dict)
+
     def test_removed_and_expired_keys_stop_working(self):
         body = {"json": {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}}
         def works(key): return httpx.post(f"{self.base}/api/mcp", headers={"Authorization": f"Bearer {key}", "Accept": "application/json, text/event-stream"}, **body).status_code
         one, two = self.key(self.a, "One"), self.key(self.a, "Two")
         self.assertEqual((works(one), works(two)), (200, 200))
         listed = {k["name"]: k for k in self.call(self.a, "GET").json()["keys"]}
-        self.assertEqual(set(listed["One"]), {"id", "name", "created_at", "expires_at", "used_at"})
+        self.assertEqual(set(listed["One"]), {"id", "name", "made_by", "created_at", "expires_at", "used_at"})
         self.assertEqual(self.call(self.b, "DELETE", f"/keys/{listed['One']['id']}").status_code, 404)
         self.assertEqual(self.call(self.a, "DELETE", f"/keys/{listed['One']['id']}").status_code, 204)
         with psycopg.connect(DATABASE) as db:

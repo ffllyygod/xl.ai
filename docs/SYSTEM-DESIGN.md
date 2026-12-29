@@ -110,7 +110,8 @@ So the first money goes to the model provider, not to more servers.
 - Search by meaning next to search by words, for thousands of documents. For the 7 demo documents, words are enough. It has to win
   on a set of questions with known pages before it goes in.
 - Large tables stay in the company's own warehouse. The SQL check stays, the dialect and the connection change.
-- Queries run in an isolated sandbox process per company. The locked engine is good protection, not a full wall.
+- Every query runs in a sandbox of its own. SQL sent through MCP already gets a separate process with hard limits. Queries written by the model still
+  run inside the server, in the locked engine.
 - Database split by workspace. Every table already leads back to a workspace, and no query crosses two.
 
 ## What it costs

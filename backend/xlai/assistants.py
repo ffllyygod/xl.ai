@@ -5,12 +5,14 @@ Every request is complete in itself, so any server instance can answer it. All t
 import asyncio
 import hashlib
 import json
+import logging
 import re
 import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
+import psycopg
 from fastapi import HTTPException
 from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
@@ -19,9 +21,11 @@ from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool, ToolAn
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from .graph import plain_rows
-from .guard import SqlRejected, check
+from . import apart
+from .describe import fit
 from .tables import Engine, QueryFailed
+
+log = logging.getLogger("xlai")
 
 MOST_ROWS = 100
 MOST_TEXT = 60_000  # Characters in one reply. More would fill the assistant's own context.
@@ -82,22 +86,16 @@ async def _list_sources(desk):
 
     def described():
         with Engine(tables) as engine:
-            return engine.schema
+            return fit(engine.schema, "")
     return {"tables": await asyncio.to_thread(described) if tables else [], "documents": documents, "definitions": definitions}
 
 
 async def _run_sql(desk, sql):
     tables, _, _ = await desk.sources()
-
-    def run():
-        with Engine(tables) as engine:
-            checked = check(sql, engine.names)
-            return checked, engine.run(checked, limit=MOST_ROWS)
     try:
-        checked, result = await asyncio.to_thread(run)
-    except (SqlRejected, QueryFailed) as error:
+        return await apart.run(tables, sql, MOST_ROWS, MOST_TEXT)
+    except QueryFailed as error:
         raise Refused(str(error)) from None
-    return {"sql": checked, "columns": result.columns, "rows": plain_rows(result.rows), "truncated": result.truncated}
 
 
 async def _search_documents(desk, query):
@@ -131,6 +129,8 @@ async def _ask(desk, question, conversation=""):
                 raise Refused(event["message"])
     cited = {int(number) for number in re.findall(r"\[(\d+)\]", reply["answer"])}
     reply["sources"] = [{key: page[key] for key in ("number", "document", "page")} for page in pages if page["number"] in cited]
+    while reply.get("rows") and len(json.dumps(reply, ensure_ascii=False)) > MOST_TEXT:
+        reply |= {"rows": reply["rows"][:len(reply["rows"]) // 2], "truncated": True}  # The answer itself is worth more than its rows.
     return reply
 
 
@@ -165,7 +165,10 @@ def _server(desk):
             found = await CALLS[params.name](desk, **arguments)
             text = json.dumps(found, ensure_ascii=False)
             if len(text) > MOST_TEXT:
-                raise Refused("The result is too long. Ask for fewer rows or columns.")
+                raise Refused("The result is too long. Ask for less.")
+        except psycopg.Error as error:
+            log.error("database unavailable: %s", type(error).__name__)
+            return CallToolResult(content=[TextContent(type="text", text="The files could not be reached. Please try again in a moment.")], is_error=True)
         except Refused as error:
             return CallToolResult(content=[TextContent(type="text", text=str(error))], is_error=True)
         return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=found)

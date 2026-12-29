@@ -17,7 +17,7 @@ export async function request(getToken, path = '', options = {}) {
 export const load = getToken => request(getToken).then(r => r.json())
 export const addFile = (getToken, file) => request(getToken, `/files?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } }).then(r => r.json())
 export const post = (getToken, path, body) => request(getToken, path, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } })
-export const addKey = (getToken, name) => post(getToken, '/keys', { name }).then(r => r.json()).then(made => made.key)
+export const addKey = (getToken, name) => post(getToken, '/keys', { name }).then(r => r.json())
 export const remove = (getToken, path, id) => request(getToken, `${path}/${id}`, { method: 'DELETE' })
 export const removeAll = getToken => request(getToken, '', { method: 'DELETE' })
 

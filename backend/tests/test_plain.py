@@ -3,7 +3,7 @@ import unittest
 from datetime import date
 from decimal import Decimal
 
-from xlai.graph import _plain
+from xlai.tables import _plain
 
 
 class PlainTests(unittest.TestCase):

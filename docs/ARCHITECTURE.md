@@ -54,6 +54,7 @@ The graph is in `backend/xlai/graph.py`. The model is called in two places only,
 
 - **Who is asking:** the workspace comes from the verified token. The browser never names it.
 - **What the model wrote:** `guard.py` accepts one read-only `SELECT` over known tables and functions. DuckDB runs with file and network access off, and with limits on memory and time.
+- **What a stranger wrote:** an assistant may send its own SQL. It passes the same check, then runs in a separate process with hard limits on memory and time. That process gets none of the server's settings, so it knows no secrets.
 - **What files say:** text in files is data. The model has no tool that could change or send anything. One eval document contains an instruction to the assistant, to test that it is ignored.
 - **What leaves the system:** column names, small category lists, up to 50 result rows and the pages found. Each answer shows the exact messages.
 
