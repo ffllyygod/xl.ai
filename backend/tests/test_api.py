@@ -120,6 +120,13 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(model.answered_with["definitions"], [warm])
         self.assertEqual(recipe_of(events)["used"], [warm])
 
+    def test_a_definition_counts_when_the_question_names_it(self):
+        large, late = {"term": "Large invoice", "meaning": "Above 5"}, {"term": "late", "meaning": "After 30 days"}
+        for question, used in (("Any large invoices?", [large]), ("Is it LATE?", [late]), ("What is on the plate?", []), ("Later?", [])):
+            with self.subTest(question):
+                events = run(question, [UNRELATED], Scripted(query(self.SQL)), definitions=[large, late])
+                self.assertEqual([e["used"] for e in events if e["type"] == "definitions"], [used] if used else [])
+
 
 class GraphTests(unittest.TestCase):
     def test_answer_streams_with_its_evidence(self):

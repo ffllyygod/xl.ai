@@ -48,6 +48,9 @@ class PlanWithoutSearch(Plan):
 
 PLAN_RULES = """You plan answers to business questions over SQL tables and documents.
 Rules:
+- "definitions" says what this company means by its own words. If the question uses such a term, also in another form
+  such as the plural, its meaning is settled: apply exactly that, do not search the documents for another meaning, do
+  not clarify it, and name the term in "definitions".
 - Contracts, prices agreed, terms, limits and policies are in the documents. Transactions are in the tables.
 - If the question needs something from a document that is not in "pages" yet, search first.
 - "pages" holds what earlier searches found. If it covers the question, choose answer or query now, do not search again.
@@ -56,8 +59,6 @@ Rules:
   Copy names and numbers exactly, include every matching page, and select the document value next to the table value.
 - Answer the question as asked. If a document also states a tolerance, limit or exception that the question does not
   mention, do not filter by it: "above the contract rate" means any amount above it.
-- "definitions" says what this company means by its own words. If the question uses such a term, follow its meaning
-  exactly, prefer it over the common reading and over clarify, and name the term in "definitions".
 - A table with "sheet_name" combines all sheets of a workbook that have the same columns. Order by sheet_number to keep
   the order of the workbook.
 - Tables whose columns are listed only by name are shortened to save space. Use TRY_CAST where a type matters.

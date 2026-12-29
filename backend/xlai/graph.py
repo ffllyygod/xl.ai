@@ -10,6 +10,7 @@
 A saved report starts at search or run_sql. It reaches plan only if its query no longer fits the files.
 """
 import asyncio
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
@@ -77,6 +78,11 @@ def _asked(state):
     return "\n".join([state["question"], *(d["meaning"] for d in state.get("used", []))])
 
 
+def _mentions(question, term):
+    """Whether a term is in the question, also as a plural."""
+    return bool(re.search(rf"(?<!\w){re.escape(term.casefold().removesuffix('s'))}(?:s|es)?(?!\w)", question.casefold()))
+
+
 def _sent(runtime, purpose):
     return lambda messages: runtime.stream_writer({"type": "sent", "purpose": purpose, "messages": [text for _, text in messages]})
 
@@ -111,8 +117,10 @@ async def plan(state: State, runtime: Runtime[Context]):
         passages=_numbered(state["passages"]), earlier=state.get("earlier", []), searched=state["searched"],
         can_search=bool(context.search) and state["rounds"] < MAX_SEARCHES and not state["drafts"],
         definitions=context.definitions, sent=_sent(runtime, "plan"))
-    named = {term.casefold() for term in decision.definitions}
-    used = [d for d in context.definitions if d["term"].casefold() in named or d in state.get("used", [])]
+    # Models follow a definition without always naming it, so a term in the question counts as well.
+    named = {term.casefold() for term in decision.definitions} if decision.action == "query" else set()
+    used = [d for d in context.definitions
+            if d["term"].casefold() in named or _mentions(state["question"], d["term"]) or d in state.get("used", [])]
     if used != state.get("used", []):
         runtime.stream_writer({"type": "definitions", "used": used})
     return {"used": used, "action": decision.action, "sql": decision.sql, "message": decision.message,

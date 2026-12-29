@@ -15,8 +15,9 @@ export async function request(getToken, path = '', options = {}) {
 }
 
 export const load = getToken => request(getToken).then(r => r.json())
-export const addFile = (getToken, file) => request(getToken, `/files?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } })
-export const removeFile = (getToken, id) => request(getToken, `/files/${id}`, { method: 'DELETE' })
+export const addFile = (getToken, file) => request(getToken, `/files?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } }).then(r => r.json())
+export const post = (getToken, path, body) => request(getToken, path, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } })
+export const remove = (getToken, path, id) => request(getToken, `${path}/${id}`, { method: 'DELETE' })
 export const removeAll = getToken => request(getToken, '', { method: 'DELETE' })
 
 // The tab opens right away, because browsers block windows that open after a download.

@@ -119,7 +119,8 @@ class Store:
     async def table_list(self, workspace):
         async with self.pool.connection() as db:
             return await (await db.execute(
-                "SELECT name, label, headers, types, row_count, preview FROM tables WHERE workspace_id = %s ORDER BY label, id",
+                "SELECT t.name, label, headers, types, row_count, preview FROM tables t JOIN sources s ON s.id = t.source_id "
+                "WHERE t.workspace_id = %s ORDER BY s.name, t.id",
                 (workspace,))).fetchall()
 
     async def tables(self, workspace):

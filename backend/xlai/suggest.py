@@ -14,13 +14,26 @@ def _total(name):
     return said if said.casefold().startswith("total") else f"total {said}"
 
 
+def _amount(table):
+    """The number column people most likely ask about."""
+    numbers = [h for h, kind in zip(table["headers"], table["types"]) if kind.startswith(("DECIMAL", "BIGINT")) and not CODE.search(h)]
+    return next((h for h in numbers if MONEY.search(h)), numbers[-1] if numbers else None)
+
+
 def questions(tables, documents):
     """`tables` hold name, label, headers, types and preview. Returns at most four questions."""
-    found = []
+    found, alike = [], {}
+    for table in tables:
+        if ".xlsx, " in table["label"]:
+            alike.setdefault((table["label"].split(".xlsx, ")[0], *map(str.casefold, table["headers"])), []).append(table)
+    for (file, *_), sheets in alike.items():
+        amount = _amount(sheets[0])
+        if len(sheets) > 1 and amount:
+            found.append(f"How does {_said(amount)} change across the sheets of {file}.xlsx?")
+            found.append(f"What is the total {_said(amount)} over all sheets?")
     for table in tables:
         columns = list(zip(table["headers"], table["types"]))
-        numbers = [h for h, kind in columns if kind.startswith(("DECIMAL", "BIGINT")) and not CODE.search(h)]
-        amount = next((h for h in numbers if MONEY.search(h)), numbers[-1] if numbers else None)
+        amount = _amount(table)
         if not amount:
             found.append(f"How many rows are in {table['label']}?")
             continue
