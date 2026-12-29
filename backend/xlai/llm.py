@@ -3,11 +3,13 @@ import asyncio
 import json
 import logging
 import os
-from typing import Literal
+import re
+from functools import cache
+from typing import Literal, get_args
 
 import openai
 from langchain_openai import ChatOpenAI
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError, create_model, field_validator
 
 log = logging.getLogger("xlai")
 
@@ -44,6 +46,18 @@ class PlanWithoutSearch(Plan):
     def _no_more_searches(cls, value):
         # Some models still pick "search" when it is not offered. After two rounds that means nothing was found.
         return "cannot_answer" if value == "search" else value
+
+
+@cache
+def offered(can_search, can_clarify):
+    """The plan format with only the steps that are still possible."""
+    plan = Plan if can_search else PlanWithoutSearch
+    if can_clarify:
+        return plan
+    action = plan.model_fields["action"]
+    left = tuple(step for step in get_args(action.annotation) if step != "clarify")
+    description = re.sub(r"clarify: .*?(?=cannot_answer: )", "", action.description)
+    return create_model(plan.__name__, __base__=plan, __doc__=plan.__doc__, action=(Literal[left], Field(description=description)))
 
 
 PLAN_RULES = """You plan answers to business questions over SQL tables and documents.
@@ -128,7 +142,7 @@ class Model:
         ) for name in names))
 
     async def plan(self, question, schema, failures, documents=(), passages=(), earlier=(), searched=(),
-                   can_search=True, definitions=(), sent=None):
+                   can_search=True, can_clarify=True, definitions=(), sent=None):
         """`sent` is called with the exact messages, so that the reader can see what left the workspace."""
         messages = [("system", PLAN_RULES), ("user", json.dumps({
             "tables": schema, "documents": list(documents), "definitions": list(definitions), "earlier": list(earlier), "searches_done": list(searched),
@@ -136,6 +150,9 @@ class Model:
         if searched and not failures:
             messages.append(("user", "The searches are done and their results are in \"pages\". Now choose answer or "
                                      "query. Search again only for a document that is needed and missing there."))
+        if not can_clarify:
+            messages.append(("user", "The user has replied to your question, which settles the meaning. Do not ask again. "
+                                     "If the reply leaves something open, take its most common reading."))
         for failed in failures:
             messages.append(("user", "This SQL failed. Fix it.\n" + json.dumps(failed, ensure_ascii=False)))
         if sent:
@@ -145,7 +162,7 @@ class Model:
             try:
                 async with asyncio.timeout(self.PLAN_SECONDS):
                     plan = await chat.with_structured_output(
-                        Plan if can_search else PlanWithoutSearch, method="function_calling").ainvoke(messages)
+                        offered(can_search, can_clarify), method="function_calling").ainvoke(messages)
                 if plan is not None:
                     return plan
                 problem = ValueError("NoPlan")
