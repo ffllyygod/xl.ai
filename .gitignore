@@ -81,6 +81,7 @@ desktop.ini
 
 # Local tool state and deployment links
 .omc/
+.taste-skill/
 .omx/
 .vercel/
 

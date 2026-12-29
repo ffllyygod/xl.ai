@@ -2,14 +2,18 @@ import asyncio
 import json
 import os
 import unittest
+import uuid
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
 from xlai.api import create_app
-from xlai.graph import ask
+from xlai.graph import Context, ask, build
 from xlai.limits import Limiter
-from xlai.llm import ModelUnavailable, Plan
+from xlai.llm import ModelUnavailable, Plan, PlanWithoutSearch
+from xlai.store import pool
 from xlai.tables import Engine, read_table
 
 UNRELATED = read_table("stations.csv", "Station,Temperature\nNorth,18\nEast,22\n")
@@ -18,20 +22,20 @@ UNRELATED = read_table("stations.csv", "Station,Temperature\nNorth,18\nEast,22\n
 class Scripted:
     """Stands in for the provider: replies with the given plans in order."""
 
-    def __init__(self, *plans, words=("Done", "."), fail_answer=False):
+    def __init__(self, *plans, words=("Done", "."), fail_answer=False, drafts=()):
         self.plans, self.words, self.fail_answer = list(plans), words, fail_answer
-        self.calls, self.answered_with = [], None
+        self.calls, self.answered_with, self.drafts = [], None, list(drafts)
 
-    async def plan(self, question, schema, failures):
-        self.calls.append({"question": question, "schema": schema, "failures": list(failures)})
+    async def plan(self, question, schema, failures, **known):
+        self.calls.append({"question": question, "schema": schema, "failures": list(failures), **known})
         step = self.plans.pop(0)
         if isinstance(step, Exception):
             raise step
         return step
 
-    async def answer(self, question, sql, result):
-        self.answered_with = result
-        for word in self.words:
+    async def answer(self, question, evidence):
+        self.answered_with = evidence
+        for word in self.drafts.pop(0) if self.drafts else self.words:
             yield word
         if self.fail_answer:
             raise ModelUnavailable("Timeout")
@@ -41,11 +45,24 @@ def query(sql):
     return Plan(action="query", sql=sql)
 
 
-def run(question, tables, model):
-    async def collect():
-        with Engine(tables) as engine:
-            return [event async for event in ask(question, engine, model)]
-    return asyncio.run(collect())
+async def turn(graph, question, tables, model, search=None, thread="t"):
+    with Engine(tables) as engine:
+        return [event async for event in ask(graph, thread, question, Context(engine, model, search))]
+
+
+def run(question, tables, model, search=None):
+    return asyncio.run(turn(build(InMemorySaver()), question, tables, model, search))
+
+
+PAGE = {"name": "limits.pdf", "page": 3, "text": "North station: the limit is 17.5 degrees."}
+
+
+async def find_page(queries):
+    return [PAGE]
+
+
+def search_for(*words):
+    return Plan(action="search", searches=list(words))
 
 
 def kinds(events):
@@ -56,7 +73,7 @@ class GraphTests(unittest.TestCase):
     def test_answer_streams_with_its_evidence(self):
         model = Scripted(query('SELECT "Station" FROM stations WHERE "Temperature" > 20'), words=("East ", "is warm."))
         events = run("Which are warm?", [UNRELATED], model)
-        self.assertEqual(kinds(events), ["step", "step", "sql", "rows", "step", "token", "token", "done"])
+        self.assertEqual(kinds(events), ["step", "step", "sql", "rows", "step", "token", "token", "step", "checked", "done"])
         self.assertEqual(events[3]["rows"], [["East"]])
         self.assertEqual(events[-1]["status"], "answered")
 
@@ -88,6 +105,89 @@ class GraphTests(unittest.TestCase):
         self.assertEqual(model.answered_with["row_count"], 120)
         self.assertTrue(model.answered_with["truncated"])
 
+    def test_document_value_joins_the_table(self):
+        sql = ("WITH l(s, top) AS (VALUES ('North', CAST({} AS DECIMAL(18,2)))) SELECT \"Station\", \"Temperature\", top "
+               "FROM stations JOIN l ON s = \"Station\" WHERE \"Temperature\" > top")
+        model = Scripted(search_for("limit"), query(sql.format("71.5")), query(sql.format("17.5")),
+                         words=("North is at 18, above its limit of 17.5 [1].",))
+        events = run("Which stations are above their limit?", [UNRELATED], model, find_page)
+        self.assertIn("71.5", model.calls[2]["failures"][0]["error"])  # A miscopied value never runs.
+        self.assertEqual(next(e for e in events if e["type"] == "rows")["rows"], [["North", 18, "17.50"]])
+        self.assertEqual(events[-2], {"type": "checked", "problems": []})
+
+    def test_document_only_answer_and_search_limit(self):
+        model = Scripted(search_for("limit"), Plan(action="answer"), words=("The limit is 17.5 degrees [1].",))
+        events = run("What is the limit?", [UNRELATED], model, find_page)
+        self.assertEqual((events[-1]["status"], events[-2]["problems"]), ("answered", []))
+        model = Scripted(*[search_for(f"try {i}") for i in range(9)])
+        self.assertEqual(run("What?", [UNRELATED], model, find_page)[-1]["status"], "failed")
+        self.assertEqual([c["can_search"] for c in model.calls], [True, True, False])
+
+    def test_unsupported_figure_gets_a_new_query_once_then_a_warning(self):
+        plan = query('SELECT "Temperature" FROM stations')
+        total = query('SELECT SUM("Temperature") AS total FROM stations')
+        model = Scripted(plan, total, drafts=[("Together 40.",), ("Together 40.",)])
+        events = run("How warm together?", [UNRELATED], model)
+        self.assertIn("40", model.calls[1]["failures"][0]["error"])
+        self.assertEqual(kinds(events).count("restart"), 1)
+        self.assertEqual(events[-2]["problems"], [])
+        model = Scripted(plan, plan, drafts=[("It is 99.",), ("It is 98.",), ("It is 97.",)])
+        events = run("How warm?", [UNRELATED], model)
+        self.assertEqual(len(model.drafts), 1)
+        self.assertIn("98", events[-2]["problems"][0])
+
+    def test_missing_citation_is_rewritten_without_a_new_plan(self):
+        model = Scripted(search_for("limit"), Plan(action="answer"), drafts=[("It is 17.5.",), ("It is 17.5 [1].",)])
+        events = run("What is the limit?", [UNRELATED], model, find_page)
+        self.assertEqual((len(model.calls), events[-2]["problems"]), (2, []))
+
+    def test_search_when_not_offered_means_not_found(self):
+        self.assertEqual(PlanWithoutSearch(action="search").action, "cannot_answer")
+
+    def test_follow_up_sees_earlier_turns_but_not_old_evidence(self):
+        async def talk():
+            graph = build(InMemorySaver())
+            await turn(graph, "What is the limit?", [UNRELATED], Scripted(
+                search_for("limit"), Plan(action="answer"), words=("17.5 [1]",)), find_page)
+            model = Scripted(query("SELECT 22 AS t FROM stations"), words=("22",))
+            await turn(graph, "And for East?", [UNRELATED], model, find_page)
+            self.assertEqual(model.answered_with["earlier_question"], "What is the limit?")
+            return model.calls[0]
+        seen = asyncio.run(talk())
+        self.assertEqual(seen["earlier"][0]["question"], "What is the limit?")
+        self.assertEqual((seen["passages"], seen["question"]), ([], "And for East?"))
+
+    def test_question_after_an_interrupted_one_starts_clean(self):
+        async def talk():
+            graph = build(InMemorySaver())
+            with self.assertRaises(ModelUnavailable):
+                await turn(graph, "First?", [UNRELATED], Scripted(query("SELECT 1 AS a FROM stations"), fail_answer=True))
+            model = Scripted(query('SELECT COUNT(*) AS n FROM stations'), words=("2",))
+            return model, await turn(graph, "How many?", [UNRELATED], model)
+        model, events = asyncio.run(talk())
+        self.assertEqual(model.calls[0]["question"], "How many?")
+        self.assertEqual(events[-1]["status"], "answered")
+
+
+@unittest.skipUnless(os.getenv("TEST_DATABASE_URL"), "TEST_DATABASE_URL is not set")
+class ResumeTests(unittest.TestCase):
+    def test_reply_resumes_on_another_instance(self):
+        thread = str(uuid.uuid4())
+
+        async def instance(text, model):
+            async with pool(os.environ["TEST_DATABASE_URL"]) as connections:
+                saver = AsyncPostgresSaver(connections)
+                await saver.setup()
+                return await turn(build(saver), text, [UNRELATED], model, thread=thread)
+
+        first = asyncio.run(instance("Best station?", Scripted(Plan(action="clarify", message="Warmest or coolest?"))))
+        self.assertEqual((first[-2]["text"], first[-1]["status"]), ("Warmest or coolest?", "needs_input"))
+        model = Scripted(query('SELECT MAX("Temperature") AS t FROM stations'), words=("22",))
+        second = asyncio.run(instance("warmest", model))
+        self.assertEqual(second[-1]["status"], "answered")
+        for part in ("Best station?", "Warmest or coolest?", "warmest"):
+            self.assertIn(part, model.calls[0]["question"])
+
 
 class ApiTests(unittest.TestCase):
     def post(self, model, question, limiter=None):
@@ -101,6 +201,19 @@ class ApiTests(unittest.TestCase):
         response, events = self.post(model, "Total spend?")
         self.assertTrue(response.headers["content-type"].startswith("text/event-stream"))
         self.assertRegex(next(e for e in events if e["type"] == "rows")["rows"][0][0], r"^\d+\.\d{2}$")
+
+    def test_unreachable_database_still_leaves_exact_answers(self):
+        with patch("xlai.api.pool", lambda url: pool(url, timeout=0.5)):
+            client = TestClient(create_app(Scripted(), database="postgresql://nobody@127.0.0.1:1/none"))
+            self.assertIn('"exact"', client.post("/api/ask", json={"question": "Total of total_eur"}).text)
+
+    def test_documents_are_listed_and_nothing_else_is_served(self):
+        client = TestClient(create_app(Scripted()))
+        documents = client.get("/api/demo").json()["documents"]
+        self.assertEqual(len(documents), 7)
+        self.assertEqual(client.get(f"/api/demo/files/{documents[0]['name']}").headers["content-type"], "application/pdf")
+        for name in ("generate.py", "..%2F..%2Fmain.py", "invoices.csv"):
+            self.assertEqual(client.get(f"/api/demo/files/{name}").status_code, 404)
 
     def test_exact_mode_covers_a_model_outage(self):
         _, events = self.post(Scripted(ModelUnavailable("RateLimitError")), "Total of total_eur")

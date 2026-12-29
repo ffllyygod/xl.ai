@@ -7,9 +7,10 @@ from .documents import passages, read_pages
 KEEP_THREADS = "7 days"
 
 
-def pool(url):
+def pool(url, timeout=10):
     # prepare_threshold=None: Neon's pooled address runs PgBouncer in transaction mode.
-    return AsyncConnectionPool(url, min_size=0, max_size=6, max_idle=30, timeout=10, open=False,
+    return AsyncConnectionPool(url, min_size=0, max_size=6, max_idle=30, timeout=timeout, open=False,
+                               check=AsyncConnectionPool.check_connection,
                                kwargs={"autocommit": True, "prepare_threshold": None, "row_factory": dict_row})
 
 
