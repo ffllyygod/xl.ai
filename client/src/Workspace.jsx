@@ -143,7 +143,7 @@ export default function Workspace() {
             <h2>{turn.question}</h2>
             {turn.text && <Answer turn={turn} onMark={mark} onPage={openPage}/>}
             {turn.running && !turn.text && <p className="step">{turn.step}…</p>}
-            {turn.error && <p className="problem">{turn.error}</p>}
+            {turn.error && <p className="problem">{turn.error} {turn === turns.at(-1) && <button onClick={() => send(turn.question)}>Ask again</button>}</p>}
             {turn.result && shown?.id !== turn.id && <button className="reopen" onClick={() => setView({ turn: turn.id, tab: 'result', marked: null, page: null })}>Show its rows</button>}
           </article>)}
           <div ref={end}/>

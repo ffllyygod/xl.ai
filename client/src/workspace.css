@@ -38,6 +38,7 @@
 .answer .doubt,.answer .doubt svg{color:var(--find)}
 .talk .step{color:var(--soft)}
 .talk .problem{color:var(--find);margin-top:8px;line-height:1.5}
+.talk .problem button{text-decoration:underline;text-underline-offset:4px;color:var(--text)}
 .talk .reopen{margin-top:14px;font-size:14px;color:var(--soft);text-decoration:underline;text-underline-offset:4px}
 .talk .reopen:hover{color:var(--find)}
 .talk .spoken{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
