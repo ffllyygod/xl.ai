@@ -89,7 +89,9 @@ def _sent(runtime, purpose):
 
 def _plain(value):
     if isinstance(value, Decimal):
-        return format(value, "f")
+        whole, _, decimals = format(value, "f").partition(".")
+        # Columns share their number of decimals, so a price may arrive as 12.5000000.
+        return f"{whole}.{decimals[:2]}{decimals[2:].rstrip('0')}" if decimals else whole
     if isinstance(value, (date, datetime)):
         return value.isoformat()
     if value is None or isinstance(value, (bool, int, float, str)):
