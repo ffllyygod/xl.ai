@@ -14,6 +14,9 @@ export function formatNumber(value) {
   return match ? match[1] + match[2].replace(/\B(?=(\d{3})+$)/g, ',') + (match[3] ?? '') : text
 }
 
+// Group the thousands of amounts in a sentence. Whole numbers stay, because they may be years or codes.
+export const grouped = text => text.replace(/(?<![\w.,-])\d{4,}\.\d+(?![\w.]*\w)/g, formatNumber)
+
 const normal = text => {
   const plain = text.replace(/,/g, '')
   return plain.includes('.') ? plain.replace(/\.?0+$/, '') : plain

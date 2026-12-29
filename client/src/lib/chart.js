@@ -5,7 +5,7 @@ const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', '
 const MAX_BARS = 40
 const COUNT = /^(count|number) of |(^| )count$/i
 
-export const spoken = name => name.replace(/_/g, ' ').trim()
+export const spoken = name => name.replace(/_/g, ' ').trim().replace(/ (eur|usd|gbp|chf|inr)$/i, (_, unit) => ` in ${unit.toUpperCase()}`)
 
 const month = text => /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]{0,6}$/i.test(text) ? MONTHS.indexOf(text.slice(0, 3).toLowerCase()) : -1
 const day = text => /^\d{4}-\d{2}(-\d{2})?(T00:00:00.*)?$/.test(text) ? Date.parse(`${text.slice(0, 10)}${text.length === 7 ? '-01' : ''}T00:00:00Z`) : NaN
