@@ -74,7 +74,10 @@ class Services:
 
 def _login():
     key = os.getenv("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY")
-    return Login(key) if key else None
+    # Vercel sets these addresses itself. They cannot be changed by a request.
+    vercel = [os.getenv(name) for name in ("VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL")]
+    sites = vercel if any(vercel) else ["localhost:5173", "127.0.0.1:5173"]
+    return Login(key, [*sites, *os.getenv("EXTRA_SITES", "").split(",")]) if key else None
 
 
 def _described(name, label, count, headers, types, preview):
@@ -188,11 +191,10 @@ def create_app(model=None, counter=None, database=None, login=None):
             raise HTTPException(503, "Accounts are not set up on this server.")
         response.headers["Cache-Control"] = "private, no-store"
         scheme, _, token = request.headers.get("authorization", "").partition(" ")
-        site = request.headers.get("x-forwarded-host") or request.headers.get("host", "")
         try:
             if scheme.lower() != "bearer" or not token:
                 raise NotSignedIn("NoToken")
-            return login.member(token.strip(), site)
+            return login.member(token.strip())
         except NotSignedIn as error:
             log.info("not signed in: %s", error)
             raise HTTPException(401, "Please sign in again.") from None

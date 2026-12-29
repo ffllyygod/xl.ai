@@ -98,3 +98,5 @@ export function markFigures(text, answer, result) {
   if (last < text.length) parts.push(text.slice(last))
   return parts
 }
+
+export const fileSize = bytes => bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${Number((bytes / 1048576).toFixed(1))} MB`

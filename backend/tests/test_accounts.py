@@ -26,7 +26,7 @@ SITE = "testserver"
 
 
 def login():
-    made = Login("pk_test_" + base64.b64encode(b"test.clerk.accounts.dev$").decode().rstrip("="))
+    made = Login("pk_test_" + base64.b64encode(b"test.clerk.accounts.dev$").decode().rstrip("="), [SITE])
     made.keys = SimpleNamespace(get_signing_key_from_jwt=lambda token: SimpleNamespace(key=KEY.public_key()))
     return made
 
@@ -40,8 +40,8 @@ def token(user="user_a", key=KEY, algorithm="RS256", **changes):
 class LoginTests(unittest.TestCase):
     def test_workspace_comes_from_the_token(self):
         self.assertEqual(login().issuer, ISSUER)
-        self.assertEqual(login().member(token(), SITE).workspace, "user_a")
-        member = login().member(token(o={"id": "org_1", "rol": "member"}), SITE)
+        self.assertEqual(login().member(token()).workspace, "user_a")
+        member = login().member(token(o={"id": "org_1", "rol": "member"}))
         self.assertEqual((member.user, member.workspace, member.admin), ("user_a", "org_1", False))
 
     def test_bad_tokens_are_refused(self):
@@ -52,12 +52,12 @@ class LoginTests(unittest.TestCase):
                             "other site": token(azp="https://evil.example"), "no user": token(sub=None), "no expiry": token(exp=None),
                             "unfinished": token(sts="pending"), "early": token(nbf=now + 60), "broken org": token(o={"rol": "admin"})}.items():
             with self.subTest(reason), self.assertRaises(NotSignedIn):
-                login().member(bad, SITE)
+                login().member(bad)
 
     def test_a_wrong_key_setting_fails_at_start(self):
         for key in ("", "pk_test_%%%", "pk_test_" + base64.b64encode(b"evil.example/path$").decode()):
             with self.subTest(key), self.assertRaises(ValueError):
-                Login(key)
+                Login(key, [SITE])
 
 
 @unittest.skipUnless(DATABASE, "TEST_DATABASE_URL is not set")

@@ -92,7 +92,7 @@ test('a silent connection ends with a message, a normal one does not', async t =
       script(stream)
     },
   })))
-  const run = (signal, seen = []) => ask('q', 't', e => seen.push(e.type), signal, 60).then(() => seen)
+  const run = (signal, seen = []) => ask('q', 't', e => seen.push(e.type), signal, { silence: 60 }).then(() => seen)
 
   serve(stream => stream.enqueue(frame({ type: 'step' })))
   await assert.rejects(run(), /connection was lost/)
