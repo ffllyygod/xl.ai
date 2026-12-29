@@ -20,6 +20,7 @@ from .limits import Limiter
 from .llm import Model, ModelUnavailable
 from .store import Store, pool
 from .tables import Engine, read_table
+from .watch import watched
 
 log = logging.getLogger("xlai")
 SAMPLES = Path(__file__).resolve().parents[1] / "samples"
@@ -147,7 +148,10 @@ def create_app(model=None, limiter=None, database=None):
     # The limit runs as a dependency: once a stream has started, its status code can no longer change.
     @app.post("/api/ask", response_class=EventSourceResponse, dependencies=[Depends(allowed)])
     async def ask_question(body: Question):
-        async for event in events(body.question.strip(), str(body.thread)):
-            yield ServerSentEvent(event=event["type"], data=event)
+        async with watched() as mark:
+            async for event in events(body.question.strip(), str(body.thread)):
+                if event["type"] != "token":
+                    mark(event.get("id", event["type"]))
+                yield ServerSentEvent(event=event["type"], data=event)
 
     return app
