@@ -9,8 +9,8 @@ In active rebuild. The [design](docs/superpowers/specs/2026-12-29-data-document-
 | Phase | State |
 |---|---|
 | 0. Clean base | Done |
-| 1. Live answers over tables | Built, waiting for a live model check |
-| 2. Documents and combined questions | Planned |
+| 1. Live answers over tables | Done, [live demo](https://xl-ai.vercel.app) |
+| 2. Documents and combined questions | Next |
 | 3. Accounts and uploads | Planned |
 | 4. Company definitions, charts, saved reports | Planned |
 | 5. Published evals | Planned |
