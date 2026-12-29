@@ -82,3 +82,9 @@ desktop.ini
 .omc/
 .omx/
 .vercel/
+
+# Synthetic demo data and test fixtures are part of the repo
+!/samples/**/*.csv
+!/samples/**/*.xlsx
+!/samples/**/*.pdf
+!/tests/fixtures/**

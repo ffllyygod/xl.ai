@@ -29,3 +29,9 @@ Open http://127.0.0.1:5173/ for the current React app. The existing xl-ai-local 
 **Evidence.** Chromium verified signup, duplicate rejection, login, session refresh, logout, sample average 21 and custom CSV sum 42. Reviewed 1440 and 390 px layouts. Eleven Python tests and three source checks passed. Changed client modules passed lint. Full legacy lint debt remains.
 
 **Before hosting** add account recovery, email verification, TLS, abuse controls, resource budgets, tenant isolation checks and managed storage. The Python development HTTP server is loopback-only.
+
+## Clean base
+
+The legacy Flask app was tagged `archive/legacy-flask`, checked on GitHub, then removed from main. It relied on the retired Assistants API and ran model-written Python inside the server process. The client went from 111 source files to the 8 the page really uses, and lint now passes for the whole client. The product is named xl.ai throughout. The local account database moved to ~/.local/share/xl-ai, so accounts from the earlier local edition need to be created again.
+
+**Interview question: why delete working-looking code?** It could not run without a service that no longer exists, and nobody could tell which code was live. A verified tag keeps it recoverable without that cost.
