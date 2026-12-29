@@ -2,20 +2,42 @@
 
 Ask questions across your tables and documents, and check where every answer comes from.
 
-## Status
+**[Open the live demo](https://xl-ai.vercel.app)**, no login needed. All its companies and figures are invented.
 
-A public demo on invented data, not yet ready for company data. The [design](docs/superpowers/specs/2026-12-29-data-document-analyst-design.md) lists the phases and what each must prove.
+![A question about supplier invoices. The answer names seven invoices billed above their contract price. One figure is selected, and its cell is marked in the sheet beside the answer.](docs/demo.png)
 
-| Phase | State |
+The contract prices are in PDFs and the charges are in a spreadsheet. xl.ai reads the prices, compares them with every invoice, and links each figure to its cell and each claim to its page.
+
+## What it does
+
+- **Combines files.** One question can use several tables, contracts and policies.
+- **Calculates with a database.** The model writes a query and DuckDB runs it over every row. The model never does the arithmetic.
+- **Checks its own answers.** Code looks up every figure and page number in the sources. A figure that is in none of them gets a warning.
+- **Asks when a question is unclear.** "Which supplier is the best?" gets a question back, not a guess.
+- **Says when the files do not contain the answer.**
+- **Shows what left the system.** Every answer lists the exact text that the model received.
+- **Keeps company knowledge.** Signed-in teams add their own files, define their terms and save questions as reports.
+
+In the first full test it answered 95% of 135 questions correctly. The same model without the app got 43%. [Every failure is listed](docs/EVALS.md).
+
+**Not ready for company data yet.** The hosted model is a trial for invented or public files only. The [architecture page](docs/ARCHITECTURE.md) lists what a pilot needs.
+
+## Find your way around
+
+| To | Go to |
 |---|---|
-| 0. Clean base | Done |
-| 1. Live answers over tables | Done, [live demo](https://xl-ai.vercel.app) |
-| 2. Documents and combined questions | Done |
-| 3. Accounts and uploads | Done |
-| 4. Company definitions, charts, saved reports | Done |
-| 5. Published evals | Done, [results](docs/EVALS.md) |
+| See it in five minutes | [Demo script](docs/DEMO.md) |
+| Know how often it is right | [Measured results](docs/EVALS.md) |
+| Understand the design and its costs | [Architecture](docs/ARCHITECTURE.md) |
+| Read the original plan | [Design](docs/superpowers/specs/2026-12-29-data-document-analyst-design.md) |
 
-See the [architecture](docs/ARCHITECTURE.md) for the reasons behind the design and the [demo script](docs/DEMO.md) for a five-minute tour.
+| Folder | Contents |
+|---|---|
+| `backend/xlai` | FastAPI app, LangGraph flow, SQL guard, answer check, storage |
+| `backend/evals` | Test questions, grading rules, saved replies |
+| `client/src` | React app: home page, demo and workspace |
+
+Built with FastAPI, LangGraph, DuckDB, Postgres, React and Clerk. Runs as one Vercel project.
 
 ## How an answer is made
 
