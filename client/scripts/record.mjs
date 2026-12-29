@@ -1,8 +1,11 @@
 // Record real answers of the demo for the home page. Run from client/: node scripts/record.mjs http://localhost:8000
-import { writeFileSync } from 'node:fs'
+// Add labels to record only those again, for example after the app has changed: ... 'An unclear question'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { ask } from '../src/lib/events.js'
 
 const base = process.argv[2] ?? 'http://localhost:8000'
+const only = process.argv.slice(3)
+const file = new URL('../src/lib/recording.json', import.meta.url)
 const wanted = [
   { label: 'Contract against invoices', question: 'Which invoices were billed above the contract rate?' },
   { label: 'Spend over the year', question: 'How does monthly spend change over the year?' },
@@ -26,6 +29,7 @@ async function hear(question, thread) {
 }
 
 const { tables, documents, definitions } = await (await fetch(`${base}/api/demo`)).json()
+const kept = only.length ? JSON.parse(readFileSync(file, 'utf8')).examples : []
 const examples = []
 async function record({ label, question, replies = [] }) {
   const thread = crypto.randomUUID()
@@ -42,6 +46,10 @@ async function record({ label, question, replies = [] }) {
 }
 
 for (const each of wanted) {
+  if (only.length && !only.includes(each.label)) {
+    examples.push(kept.find(example => example.label === each.label))
+    continue
+  }
   // Only a provider that does not answer is asked again. An answer is kept as it is, good or bad.
   for (let tries = 1; ; tries++) {
     try {
@@ -58,4 +66,4 @@ for (const each of wanted) {
   }
 }
 const on = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
-writeFileSync(new URL('../src/lib/recording.json', import.meta.url), JSON.stringify({ on, data: { tables, documents, definitions }, examples }) + '\n')
+writeFileSync(file, JSON.stringify({ on, data: { tables, documents, definitions }, examples }) + '\n')

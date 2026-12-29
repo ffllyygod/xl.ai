@@ -13,6 +13,7 @@
 - The questions were written by the people who built the app. Your files and questions will differ.
 - Three rounds of 45 questions are a small sample. A difference of a few percent means nothing.
 - The second dataset was unseen only in the first run. Later changes were made with its failures known. A change counts as measured only when a run on this page is newer than it.
+- The questions miss errors too. While recording an example for the home page, the app took "more than 10 days late" from a policy as the meaning of "paid late" and did not say so. No question here covers that. The rule was corrected after the first run.
 - Both datasets are clean and small. Scanned documents, large workbooks and messy exports are not measured.
 
 ## Run it again
