@@ -55,7 +55,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
     setPane('talk')
     follow.current = true
     // The rows of an earlier answer would look like the source of this one.
-    setView(v => ({ turn: id, tab: [':result', ':chart', ':sent'].includes(v.tab) ? '' : v.tab, marked: null, page: null }))
+    setView(v => ({ turn: id, tab: [':result', ':chart', ':sent', ':trace'].includes(v.tab) ? '' : v.tab, marked: null, page: null }))
     let written = begin(id, text.trim())
     setTurns(all => [...all, begin(id, text.trim(), report && { report, step: 'Opening the report' })])
     try {
@@ -164,7 +164,8 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
           </div>}
           {turns.map(turn => <article key={turn.id} className={shown?.id === turn.id ? 'current' : ''}>
             <h2>{turn.question}</h2>
-            {turn.text && <Answer turn={turn} onMark={mark} onPage={openPage} onTab={tab => openTab(turn.id, tab)} onSave={save}/>}
+            {turn.text && <Answer turn={turn} onMark={mark} onPage={openPage} onTab={tab => openTab(turn.id, tab)} onSave={save}
+              onAgain={busy ? null : () => send(turn.question)}/>}
             {turn.running && <Steps turn={turn}/>}
             {turn.error && <p className="problem">{turn.error} {turn === turns.at(-1) && <button onClick={() => send(turn.question, turn.report)}>Ask again</button>}</p>}
             {turn.result && <button className="reopen rows" onClick={() => openTab(turn.id, ':result')}>Show its rows</button>}

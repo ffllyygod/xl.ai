@@ -5,6 +5,7 @@ import { arrange, totals, views } from '../src/lib/field.js'
 import { chartOf, compact, ticks } from '../src/lib/chart.js'
 import { summary } from '../src/lib/sent.js'
 import { ask, createEventParser } from '../src/lib/events.js'
+import { described, seconds, timeline } from '../src/lib/trace.js'
 import { apply, begin } from '../src/lib/turn.js'
 import { address, citedPages, columnLetter, formatNumber, grouped, linkCells, markFigures, splitCitations, unwrap } from '../src/lib/cells.js'
 
@@ -172,4 +173,14 @@ test('amounts in a sentence are grouped, years and codes are not', () => {
 test('a turn keeps every step it went through', () => {
   const turn = ['Planning', 'Running'].reduce((t, label) => apply(t, { type: 'step', label }), begin(1, 'q'))
   assert.deepEqual([turn.steps, turn.step], [['Planning', 'Running'], 'Running'])
+})
+
+test('a trace gives each model call to its own step', () => {
+  const call = { purpose: 'plan', model: 'm', start: 0, seconds: 1, input: 900, output: 50, error: null }
+  const trace = { seconds: 4, input: 1800, output: 100, spans: [{ id: 'plan', start: 0, seconds: 2 }, { id: 'query', start: 2, seconds: .01 }, { id: 'answer', start: 2.01, seconds: 1.99 }],
+    calls: [{ ...call, step: 0, input: null, output: null, error: 'TimeoutError' }, { ...call, step: 0 }, { ...call, step: 2, start: 2.0099 }] }
+  assert.deepEqual(timeline(trace).map(s => [s.left, s.input, s.failed]), [[0, 900, 1], [50, null, 0], [50.24999999999999, 900, 0]])
+  assert.equal(described(trace), '4.0 s in total. 3 model calls, 1,800 tokens read and 100 written.')
+  assert.equal(described({ seconds: 1, input: null, output: null, calls: [call] }), '1.0 s in total. 1 model call.')
+  assert.deepEqual([seconds(null), seconds(.02), seconds(12.6)], ['', 'under 0.1 s', '13 s'])
 })

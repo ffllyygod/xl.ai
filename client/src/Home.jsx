@@ -77,6 +77,6 @@ export default function Home() {
       <Measured/>
     </section>
     <Close/>
-    <footer><Brand href="#top"/><p>The examples use invented data only.</p><Link className="solid" to="/demo">Open the demo</Link></footer>
+    <footer><Brand href="#top"/><p>The examples use invented data only.</p><Link className="how" to="/system">How it works inside</Link><Link className="solid" to="/demo">Open the demo</Link></footer>
   </main>
 }

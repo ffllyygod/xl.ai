@@ -13,6 +13,8 @@ export function apply(turn, event) {
     case 'note': return { ...turn, note: event.text }
     case 'sent': return { ...turn, sent: [...turn.sent, event] }
     case 'definitions': return { ...turn, definitions: event.used }
+    case 'saved': return { ...turn, savedAt: event.at }
+    case 'trace': return { ...turn, trace: event }
     case 'recipe': return { ...turn, recipe: event }
     case 'done': return { ...turn, running: false, outcome: event.status, mode: event.mode }
     case 'error': return { ...turn, running: false, error: event.message }
