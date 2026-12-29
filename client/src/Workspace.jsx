@@ -165,7 +165,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
           {turns.map(turn => <article key={turn.id} className={shown?.id === turn.id ? 'current' : ''}>
             <h2>{turn.question}</h2>
             {turn.text && <Answer turn={turn} onMark={mark} onPage={openPage} onTab={tab => openTab(turn.id, tab)} onSave={save}
-              onAgain={busy ? null : () => send(turn.question)}/>}
+              onAgain={busy || waiting ? null : () => send(turn.question)}/>}
             {turn.running && <Steps turn={turn}/>}
             {turn.error && <p className="problem">{turn.error} {turn === turns.at(-1) && <button onClick={() => send(turn.question, turn.report)}>Ask again</button>}</p>}
             {turn.result && <button className="reopen rows" onClick={() => openTab(turn.id, ':result')}>Show its rows</button>}

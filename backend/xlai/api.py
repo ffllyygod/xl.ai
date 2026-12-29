@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import os
+import time
 import random
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -228,10 +229,10 @@ def create_app(model=None, counter=None, database=None, login=None):
             asked.found = await ready.store.saved_answer(asked.workspace, asked.key)
             if asked.found:
                 text = next(e["text"] for e in asked.found["events"] if e["type"] == "token")
-                sql = next((e["sql"] for e in asked.found["events"] if e["type"] == "sql"), "")
+                sql = next((e["sql"] for e in reversed(asked.found["events"]) if e["type"] == "sql"), "")  # The last one gave the answer.
                 await remember(ready.graph, asked.thread, asked.question, text, sql)
         except psycopg.Error as error:
-            asked.found, asked.down = None, error
+            asked.down = error  # An answer that was found is still shown.
 
     async def keep(asked, trace, last, seen):
         """Record how the question went. This must never cost the visitor the answer."""
@@ -256,9 +257,11 @@ def create_app(model=None, counter=None, database=None, login=None):
                 trace.see(event)
                 if event["type"] == "call":
                     continue
+                seen.append(event)
+                if event["type"] == "independent":
+                    continue
                 if event["type"] != "token":
                     mark(event.get("id", event["type"]))
-                seen.append(event)
                 if event["type"] in ("done", "error") and trace.spans:  # Without a step there was no work to report.
                     summary = trace.end()
                     await keep(asked, summary, event, seen)
@@ -285,6 +288,8 @@ def create_app(model=None, counter=None, database=None, login=None):
             raise HTTPException(404, "There is no such document.")
         return FileResponse(SAMPLES / name, media_type="application/pdf", content_disposition_type="inline")
 
+    counted = {"until": 0, "stats": None}
+
     @app.get("/api/demo/stats")
     async def demo_stats(response: Response):
         """How the demo has been doing. Counts and times only, so it can be public."""
@@ -292,7 +297,9 @@ def create_app(model=None, counter=None, database=None, login=None):
         if not ready.store:
             raise HTTPException(503, "Run records need a database.")
         response.headers["Cache-Control"] = "public, max-age=30, s-maxage=60"
-        return await ready.store.run_stats(DEMO_WORKSPACE)
+        if counted["until"] < time.monotonic():  # Not every request can be answered by the CDN.
+            counted.update(until=time.monotonic() + 30, stats=await ready.store.run_stats(DEMO_WORKSPACE))
+        return counted["stats"]
 
     # Limits and login run as dependencies: once a stream has started, its status code can no longer change.
     async def demo_question(request: Request, body: Question):

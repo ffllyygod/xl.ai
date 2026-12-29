@@ -231,6 +231,7 @@ async def finish(state: State, runtime: Runtime[Context]):
     if not state["problems"]:
         runtime.stream_writer({"type": "recipe", **_recipe(state, runtime.context.engine)})
     runtime.stream_writer({"type": "checked", "problems": state["problems"]})
+    _independent(state, runtime)
     return {"status": "answered", **_remember(state, state["text"])}
 
 
@@ -261,7 +262,15 @@ async def reply(state: State, runtime: Runtime[Context]):
     if state["drafts"]:
         runtime.stream_writer({"type": "restart"})
     runtime.stream_writer({"type": "token", "text": text})
+    _independent(state, runtime)
     return {"status": status, **_remember(state, text)}
+
+
+def _independent(state, runtime):
+    """Say that nothing earlier in the conversation shaped this answer. Only the run itself knows this for certain:
+    two questions sent at the same moment may both look like the first one from outside."""
+    if not state.get("earlier") and not state["clarified"]:
+        runtime.stream_writer({"type": "independent"})
 
 
 def _remember(state, text):

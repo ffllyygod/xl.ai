@@ -69,6 +69,7 @@ class CallTests(unittest.TestCase):
 
 class SavedTests(unittest.TestCase):
     DONE = {"type": "done", "status": "answered", "mode": "model"}
+    ALONE = {"type": "independent"}
 
     def test_the_version_follows_files_and_definitions(self):
         table = read_table("a.csv", "x\n1\n")
@@ -84,11 +85,13 @@ class SavedTests(unittest.TestCase):
 
     def test_only_checked_answers_are_kept_and_drafts_are_dropped(self):
         events = [{"type": "token", "text": "wrong"}, {"type": "restart"}, {"type": "token", "text": "It is "}, {"type": "token", "text": "7."},
-                  {"type": "step", "id": "verify", "label": "Checking"}, {"type": "checked", "problems": []}, self.DONE]
+                  {"type": "step", "id": "verify", "label": "Checking"}, {"type": "checked", "problems": []}, self.ALONE, self.DONE]
         self.assertEqual([e.get("text", e["type"]) for e in saved.keepable(events)], ["It is 7.", "step", "checked", "done"])
         self.assertIsNone(saved.keepable([{"type": "checked", "problems": ["Not found: 7"]}, self.DONE]))
         for last in ({**self.DONE, "status": "needs_input"}, {**self.DONE, "mode": "exact"}, {"type": "error", "message": ""}):
-            self.assertIsNone(saved.keepable([last]))
+            self.assertIsNone(saved.keepable([self.ALONE, last]))
+        self.assertIsNone(saved.keepable([{"type": "token", "text": "7"}, self.DONE]))
+        self.assertIsNone(saved.keepable([{"type": "sql", "sql": "SELECT CURRENT_DATE - due_date"}, self.ALONE, self.DONE]))
 
 
 @unittest.skipUnless(DATABASE, "TEST_DATABASE_URL is not set")
@@ -156,6 +159,39 @@ class RunTests(unittest.TestCase):
         self.assertEqual(ask("How many invoices?", "10.0.2.1"), 200)
         self.assertEqual([ask("How many invoices?", "10.0.3.1") for _ in range(7)], [200] * 6 + [429])
 
+    def test_a_question_that_only_looked_like_the_first_is_not_saved(self):
+        """Somebody could send a leading question at the same moment, to shape the answer that others get."""
+        from unittest.mock import patch
+
+        async def yes(*_):
+            return True
+        for plans in ([query(self.SQL)], [Plan(action="clarify", message="Which?")]):
+            thread = str(uuid.uuid4())
+            self.ask("Only count May from now on", *plans, thread=thread)
+            with patch("xlai.api.is_new", yes):
+                self.ask("How many invoices?", query(self.SQL), thread=thread)
+            self.assertNotEqual(self.ask("How many invoices?", query(self.SQL))[0]["type"], "saved")
+            with psycopg.connect(DATABASE) as db:
+                db.execute("DELETE FROM answers")
+
+    def test_a_follow_up_knows_the_corrected_query(self):
+        better = "SELECT COUNT(*) AS n FROM invoices WHERE TRUE"
+        words = iter([("There are 999 invoices.",), ("There are 132 invoices.",)])
+        original = self.model.answer
+
+        async def answer(*given, **more):
+            self.model.words = next(words, self.model.words)
+            async for piece in original(*given, **more):
+                yield piece
+        self.model.answer = answer
+        events = self.ask("How many invoices?", query(self.SQL), query(better))
+        self.assertEqual(events[-1]["status"], "answered")
+        thread = str(uuid.uuid4())
+        self.assertEqual(self.ask("How many invoices?", thread=thread)[0]["type"], "saved")
+        shown = [e["sql"] for e in events if e["type"] == "sql"]
+        self.ask("And in May?", query(self.SQL), thread=thread)
+        self.assertEqual(self.model.calls[0]["earlier"][0]["sql"], shown[-1])
+
     def test_a_doubtful_answer_is_asked_again(self):
         self.model.words = ("There are 999 invoices.",)
         self.assertTrue([e for e in self.ask("How many?", query(self.SQL), query(self.SQL)) if e["type"] == "checked"][0]["problems"])
@@ -176,6 +212,8 @@ class RunTests(unittest.TestCase):
         for _ in range(2):
             self.ask("How many invoices?", query(self.SQL))
         self.ask("Why is Zoe late?", ModelUnavailable("Timeout"))
+        with psycopg.connect(DATABASE) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM runs").fetchone(), (3,))
         stats = self.client.get("/api/demo/stats").json()
         self.assertEqual({k: stats[k] for k in ("questions", "saved", "made", "answered", "without_model", "warned")},
                          {"questions": 3, "saved": 1, "made": 1, "answered": 2, "without_model": 1, "warned": 0})
