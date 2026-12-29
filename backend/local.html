@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>xl.ai · Local file preview</title>
+<style>
+body{max-width:760px;margin:8vh auto;padding:0 24px;font:17px/1.6 system-ui;color:#172e37;background:#f6faf9}
+a{color:#116654}h1{letter-spacing:-.04em}input,pre{display:block;box-sizing:border-box;width:100%;padding:22px;background:white;border:1px solid #c4d7d4;border-radius:12px}pre{overflow:auto;font:14px/1.6 monospace}
+</style>
+<a href="/">xl.ai · Open React app</a>
+<h1>Local file preview</h1>
+<p>Inspect a CSV, TSV, TXT or Markdown file up to 2 MiB. Files stay in memory on this computer. Sign in on the home page to ask questions.</p>
+<input type="file" aria-label="Choose file" accept=".csv,.tsv,.txt,.md">
+<pre aria-live="polite">Choose a file to inspect its contents.</pre>
+<script>
+const input = document.querySelector('input')
+const output = document.querySelector('pre')
+input.onchange = async () => {
+  const file = input.files[0]
+  if (!file) return
+  if (file.size > 2097152) {
+    output.textContent = 'Choose a file up to 2 MiB.'
+    return
+  }
+  input.disabled = true
+  try {
+    const response = await fetch('/api/preview', {
+      method: 'POST', body: file,
+      headers: {'X-Format': file.name.split('.').pop().toLowerCase()}
+    })
+    const result = await response.json()
+    output.textContent = result.error || JSON.stringify(result, null, 2)
+  } catch {
+    output.textContent = 'Could not reach the local preview API.'
+  } finally {
+    input.disabled = false
+  }
+}
+</script>
+</html>

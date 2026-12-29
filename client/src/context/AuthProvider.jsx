@@ -1,60 +1,44 @@
-// context/AuthProvider.jsx
-"use client"
+import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 
-import { createContext, useContext, useEffect } from 'react'
-import { useUserStore } from '@/hooks/useUserStore'
+const AuthContext = createContext(null)
 
-const AuthContext = createContext({})
-
-export const useAuth = () => {
-  const context = useContext(AuthContext)
-  if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider')
-  }
-  return context
+async function post(path, body) {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
+  })
+  const data = await response.json()
+  if (!response.ok) throw new Error(data.error || 'Request failed')
+  return data
 }
 
-export const AuthProvider = ({ children }) => {
-  const { 
-    user, 
-    isAuthenticated, 
-    isLoading, 
-    authChecked,
-    checkAuthStatus, 
-    login, 
-    register, 
-    verifyEmail,
-    resendVerification,
-    forgotPassword,
-    resetPassword,
-    clearUser 
-  } = useUserStore()
+export function AuthProvider({ children }) {
+  const [user, setUser] = useState(null)
 
-  // Check authentication status on app load
   useEffect(() => {
-    if (!authChecked) {
-      checkAuthStatus()
-    }
-  }, [authChecked, checkAuthStatus])
+    fetch('/auth/check_login')
+      .then(response => response.ok ? response.json() : { user: null })
+      .then(data => setUser(data.user && { name: data.user.first_name }))
+      .catch(() => setUser(null))
+  }, [])
 
-  const value = {
-    user,
-    isAuthenticated,
-    isLoading,
-    authChecked,
-    login,
-    register,
-    verifyEmail,
-    resendVerification,
-    forgotPassword,
-    resetPassword,
-    logout: clearUser,
-    checkAuthStatus
-  }
+  const login = useCallback(async (email, password) => {
+    const data = await post('/auth/login', { email, password })
+    setUser({ name: data.first_name })
+  }, [])
 
-  return (
-    <AuthContext.Provider value={value}>
-      {children}
-    </AuthContext.Provider>
-  )
+  const register = useCallback((firstName, email, password) =>
+    post('/auth/signup', { firstName, email, password }), [])
+
+  const logout = useCallback(async () => {
+    try { await post('/auth/logout') } finally { setUser(null) }
+  }, [])
+
+  return <AuthContext.Provider value={{ user, isAuthenticated: Boolean(user), login, register, logout }}>
+    {children}
+  </AuthContext.Provider>
 }
+
+// eslint-disable-next-line react-refresh/only-export-components
+export const useAuth = () => useContext(AuthContext)

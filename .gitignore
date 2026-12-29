@@ -64,6 +64,8 @@ dist/
 *.docx
 *.pdf
 *.html
+!/client/index.html
+!/backend/local.html
 *.xml
 **/conversation_history_*.json
 /csvai-backend
@@ -75,3 +77,14 @@ dist/
 # Mac/Windows system files
 Thumbs.db
 desktop.ini
+
+# Local tool state and deployment links
+.omc/
+.omx/
+.vercel/
+
+# Synthetic demo data and test fixtures are part of the repo
+!/samples/**/*.csv
+!/samples/**/*.xlsx
+!/samples/**/*.pdf
+!/tests/fixtures/**
