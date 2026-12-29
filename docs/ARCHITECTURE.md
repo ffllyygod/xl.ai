@@ -45,6 +45,8 @@ The graph is in `backend/xlai/graph.py`. The model is called in two places only,
 | Document values are copied into the query | One query joins contract prices to all invoices, and code can trace each copied value to its page | Works for prices, limits and rates, not for long passages |
 | A new DuckDB for every question | It holds one workspace's tables only, so a query cannot reach other data | Tables load again each time, limited by the 4 MB per file |
 | Postgres for files, search, limits and paused questions | One system to back up and to delete from. A reply can reach any server instance | Search matches words, not meaning |
+| Checked demo answers are saved and shown again | The files never change and most visitors ask the suggested questions. A repeat costs no model call and works while the provider is down | Only the first question of a conversation, never in private workspaces. Any change to files, prompts or model starts over |
+| Every question leaves a record of times, tokens and outcome | Slow steps and failures are visible, in each answer and on [one page](https://xl-ai.vercel.app/system) | No question or answer is stored in it, so a bad answer cannot be looked up later |
 | Reports store the query, not the answer | Next month's run uses the same method | A changed contract price means planning again, which the check detects |
 
 ## Trust boundaries
