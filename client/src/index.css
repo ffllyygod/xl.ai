@@ -10,6 +10,7 @@
 
 :root {
   --ground: #131217;
+  --mist: #ece8f1;
   --raised: #201e27;
   --text: #f6f3f1;
   --soft: #b5afbd;
@@ -26,7 +27,7 @@
 
 html {
   scroll-behavior: smooth;
-  background: var(--ground);
+  background: var(--mist);
 }
 
 body {

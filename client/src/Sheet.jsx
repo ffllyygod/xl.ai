@@ -65,16 +65,16 @@ function Open({ document, page, pdf, isPrivate }) {
 }
 
 // Tabs that are not files start with a colon, which no file or table name can.
-export default function Sheet({ ref, tables, documents, definitions, manage, reports, turn, tab, onTab, onCell, marked, page, pdf }) {
+export default function Sheet({ tables, documents, definitions, manage, reports, turn, tab, onTab, onCell, marked, page, pdf }) {
   const chart = useMemo(() => chartOf(turn?.result), [turn?.result])
   const tabs = [
-    turn?.result && { id: ':result', label: 'Result' },
+    turn?.result && { id: ':result', label: 'Result' }, // Tabs of the answer, of the workspace, then the files.
     chart && { id: ':chart', label: 'Chart' },
     turn?.sent.length > 0 && { id: ':sent', label: 'Sent to the model' },
-    manage && { id: ':files', label: 'Your files' },
-    reports && { id: ':reports', label: 'Reports' },
-    definitions && { id: ':definitions', label: 'Definitions' },
-    ...tables.map(t => ({ id: t.name, label: t.file })), ...documents.map(d => ({ id: d.name, label: d.name })),
+    manage && { id: ':files', label: 'Your files', group: 1 },
+    reports && { id: ':reports', label: 'Reports', group: 1 },
+    definitions && { id: ':definitions', label: 'Definitions', group: 1 },
+    ...tables.map(t => ({ id: t.name, label: t.file, group: 2 })), ...documents.map(d => ({ id: d.name, label: d.name, group: 2 })),
   ].filter(Boolean)
   const current = tabs.some(t => t.id === tab) ? tab : tabs[0]?.id
   const table = tables.find(t => t.name === current)
@@ -88,7 +88,7 @@ export default function Sheet({ ref, tables, documents, definitions, manage, rep
     count === undefined ? '' : result?.truncated ? `First ${shown} rows` : shown < count ? `Showing ${shown} of ${count} rows` :
       `${count} ${count === 1 ? 'row' : 'rows'}`
   const about = { ':files': 'Files in this workspace', ':reports': 'Saved reports', ':definitions': 'Your company’s own words', ':sent': `For “${turn?.question}”` }[current]
-  return <section ref={ref} className="sheet" aria-label="Sources behind the answer">
+  return <section className="sheet" aria-label="Sources behind the answer">
     {result ? <Formula key={`sql-${turn.id}`} sql={turn.sql}/> : <p className="formula about">
       {about && <span className="fits">{about}</span>}
       {table && `${table.file} has ${table.rows} rows and ${table.columns.length} columns`}
@@ -106,7 +106,7 @@ export default function Sheet({ ref, tables, documents, definitions, manage, rep
     {!current && <div/>}
     <footer>
       <div className="tabs" role="group" aria-label="Sources">
-        {tabs.map(({ id, label }) => <button key={id} ref={id === current ? active : null} aria-pressed={id === current} onClick={() => onTab(id)}>{label}</button>)}
+        {tabs.map(({ id, label, group }, i) => <button key={id} className={i && group !== tabs[i - 1].group ? 'next' : ''} ref={id === current ? active : null} aria-pressed={id === current} onClick={() => onTab(id)}>{label}</button>)}
       </div>
       {status && <span>{status}</span>}
     </footer>

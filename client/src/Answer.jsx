@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Check, TriangleAlert } from 'lucide-react'
-import { address, citedPages, linkCells, splitCitations } from './lib/cells'
+import { address, citedPages, grouped, linkCells, splitCitations } from './lib/cells'
 
 function Line({ text, turn, onMark, onPage }) {
   return splitCitations(text, turn.pages).map((part, i) => part.page ?
@@ -13,7 +13,7 @@ function Cells({ text, turn, onMark }) {
   return linkCells(text, turn.result).map((part, i) => typeof part === 'string' ? part :
     <button key={i} className="cell" title={`Cell ${address(part.row, part.column)}`}
       aria-label={`${part.text}, cell ${address(part.row, part.column)}`}
-      onMouseEnter={() => onMark(turn.id, part)} onFocus={() => onMark(turn.id, part)} onClick={() => onMark(turn.id, part)}>{part.text}</button>)
+      onMouseEnter={() => onMark(turn.id, part)} onFocus={() => onMark(turn.id, part)} onClick={() => onMark(turn.id, part, true)}>{part.text}</button>)
 }
 
 export function Checked({ problems }) {
@@ -48,7 +48,7 @@ export default function Answer({ turn, onMark, onPage, onTab, onSave }) {
   const lines = turn.text.split('\n').filter(line => line.trim())
   return <div className="answer">
     {lines.map((line, i) => <p key={i} className={/^[-•] /.test(line) ? 'item' : ''}>
-      <Line text={line.replace(/^[-•] /, '')} turn={turn} onMark={onMark} onPage={onPage}/>
+      <Line text={grouped(line.replace(/^[-•] /, ''))} turn={turn} onMark={onMark} onPage={onPage}/>
     </p>)}
     {!turn.running && sources.length > 0 && <ul className="sources">{sources.map(page => <li key={page.number}>
       <button onClick={() => onPage(turn.id, page)}><span>{page.number}</span>{page.document}, page {page.page}</button></li>)}</ul>}
