@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { arrange, totals, views } from '../src/lib/field.js'
-import { createEventParser } from '../src/lib/events.js'
+import { ask, createEventParser } from '../src/lib/events.js'
 import { address, citedPages, columnLetter, formatNumber, linkCells, markFigures, splitCitations, unwrap } from '../src/lib/cells.js'
 
 test('events survive any chunk boundary', () => {
@@ -82,4 +82,33 @@ test('the field shows the same findings as the sample files', async () => {
     const places = new Set(arrange(invoices, name, portrait).map(b => `${b.x},${b.z}`))
     assert.equal(places.size, invoices.length) // No two blocks share a square.
   }
+})
+
+test('a silent connection ends with a message, a normal one does not', async t => {
+  const frame = data => new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`)
+  const serve = script => t.mock.method(globalThis, 'fetch', async (_, { signal }) => new Response(new ReadableStream({
+    start(stream) {
+      signal.addEventListener('abort', () => stream.error(signal.reason))
+      script(stream)
+    },
+  })))
+  const run = (signal, seen = []) => ask('q', 't', e => seen.push(e.type), signal, 60).then(() => seen)
+
+  serve(stream => stream.enqueue(frame({ type: 'step' })))
+  await assert.rejects(run(), /connection was lost/)
+
+  // Keep-alive comments count as life, and "done" ends the wait even if the server never closes.
+  serve(stream => {
+    for (const ms of [40, 80, 120]) setTimeout(() => stream.enqueue(new TextEncoder().encode(': ping\n\n')), ms)
+    setTimeout(() => stream.enqueue(frame({ type: 'done' })), 150)
+  })
+  assert.deepEqual(await run(), ['done'])
+
+  t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('Failed to fetch') })
+  await assert.rejects(run(), /connection was lost/)
+
+  serve(() => {})
+  const user = new AbortController()
+  setTimeout(() => user.abort(), 10)
+  await assert.rejects(run(user.signal), error => !/lost/.test(error.message))
 })
