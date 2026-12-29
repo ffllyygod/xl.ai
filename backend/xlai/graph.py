@@ -300,6 +300,8 @@ async def ask(graph, thread, question, context, report=None):
     config = {"configurable": {"thread_id": thread}}
     waiting = (await graph.aget_state(config)).interrupts
     data = Command(resume=question) if waiting and not report else fresh(question, report)
+    if report and report["used"]:
+        yield {"type": "definitions", "used": report["used"]}
     async for event in graph.astream(data, config, context=context, stream_mode="custom", durability="exit"):
         yield event
     state = await graph.aget_state(config)

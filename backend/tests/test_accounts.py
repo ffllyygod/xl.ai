@@ -67,6 +67,8 @@ class WorkspaceTests(unittest.TestCase):
         asyncio.run(migrate(DATABASE))
 
     def setUp(self):
+        with psycopg.connect(DATABASE) as db:
+            db.execute("DELETE FROM usage")  # The limits count across tests too.
         self.model = Scripted()
         self.app = create_app(self.model, database=DATABASE, login=login())
         client = TestClient(self.app)
@@ -239,8 +241,6 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_question_limit_is_shared_between_instances(self):
         self.add(self.a, "n.csv", b"n\n1")
-        with psycopg.connect(DATABASE) as db:
-            db.execute("DELETE FROM usage")
         self.model.plans = [Plan(action="clarify", message="?")] * 8
         other = create_app(self.model, database=DATABASE, login=login())
         body = {"question": "hello"}
