@@ -47,6 +47,7 @@ The graph is in `backend/xlai/graph.py`. The model is called in two places only,
 | Postgres for files, search, limits and paused questions | One system to back up and to delete from. A reply can reach any server instance | Search matches words, not meaning |
 | Checked demo answers are saved and shown again | The files never change and most visitors ask the suggested questions. A repeat costs no model call and works while the provider is down | Only the first question of a conversation, never in private workspaces. Any change to files, prompts or model starts over |
 | Every question leaves a record of times, tokens and outcome | Slow steps and failures are visible, in each answer and on [one page](https://xl-ai.vercel.app/system) | No question or answer is stored in it, so a bad answer cannot be looked up later |
+| AI assistants connect through MCP, with a key for each | People already work in Claude and similar programs. They get the same guarded queries, checked answers and limits as the website | Read only. A key opens one workspace, lasts 90 days and is stored as a hash, so a lost key cannot be shown again |
 | Reports store the query, not the answer | Next month's run uses the same method | A changed contract price means planning again, which the check detects |
 
 ## Trust boundaries
