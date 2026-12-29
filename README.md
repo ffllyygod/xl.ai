@@ -25,7 +25,7 @@ See the [architecture](docs/ARCHITECTURE.md) for the reasons behind the design a
 4. The model describes at most 50 result rows. It may cite only pages whose values the query used.
 5. `backend/xlai/verify.py` looks up every figure and citation of the answer in the rows and pages. A problem gets one correction, then a visible warning.
 
-If the question is unclear, the graph pauses, asks, and continues from the reply, on any server instance. A failed query returns to the model twice at most. If the model is unavailable, simple column questions are calculated directly.
+If the question is unclear, the graph pauses, asks once, and continues from the reply, on any server instance. A failed query returns to the model twice at most. If the model is unavailable, simple column questions are calculated directly.
 
 ## Private workspaces
 

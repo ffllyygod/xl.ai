@@ -13,7 +13,7 @@ from xlai.api import create_app
 from xlai.auth import Member
 from xlai.graph import Context, ask, build
 from xlai.limits import MemoryCounter, Rule, question_rules, refusal
-from xlai.llm import ModelUnavailable, Plan, PlanWithoutSearch
+from xlai.llm import ModelUnavailable, Plan, PlanWithoutSearch, offered
 from xlai.store import pool
 from xlai.tables import Engine, read_table
 
@@ -226,6 +226,33 @@ class GraphTests(unittest.TestCase):
         model, events = asyncio.run(talk())
         self.assertEqual(model.calls[0]["question"], "How many?")
         self.assertEqual(events[-1]["status"], "answered")
+
+
+class ReplyTests(unittest.TestCase):
+    def talk(self, *plans):
+        async def both():
+            graph, model = build(InMemorySaver()), Scripted(Plan(action="clarify", message="Warmest or coolest?"), *plans)
+            await turn(graph, "Best station?", [UNRELATED], model)
+            return model, await turn(graph, "warmest", [UNRELATED], model)
+        return asyncio.run(both())
+
+    def test_reader_is_asked_back_only_once(self):
+        model, events = self.talk(query('SELECT MAX("Temperature") AS t FROM stations'))
+        self.assertEqual([c["can_clarify"] for c in model.calls], [True, False])
+        self.assertEqual(events[-1]["status"], "answered")
+        _, events = self.talk(Plan(action="clarify", message="I can answer that."))
+        self.assertEqual(events[-1]["status"], "failed")
+
+    def test_asking_back_is_not_offered_after_a_reply(self):
+        for can_search, left in ((True, ["search", "query", "answer", "cannot_answer"]), (False, ["query", "answer", "cannot_answer"])):
+            schema = offered(can_search, can_clarify=False)
+            action = schema.model_json_schema()["properties"]["action"]
+            self.assertEqual(action["enum"], left)
+            self.assertNotIn("clarify", action["description"])
+            with self.assertRaises(ValueError):
+                schema(action="clarify")
+        self.assertEqual(offered(False, can_clarify=False)(action="search").action, "cannot_answer")
+        self.assertIs(offered(True, can_clarify=True), Plan)
 
 
 @unittest.skipUnless(os.getenv("TEST_DATABASE_URL"), "TEST_DATABASE_URL is not set")

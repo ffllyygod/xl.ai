@@ -28,7 +28,7 @@ from .verify import check_answer, check_copied_values, pages_behind
 
 MAX_REPAIRS = 2
 MAX_SEARCHES = 2
-MAX_CLARIFY = 2
+MAX_CLARIFY = 1
 ROWS_FOR_MODEL = 50
 PASSAGES_FOR_MODEL = 14
 KEEP_TURNS = 4
@@ -121,7 +121,7 @@ async def plan(state: State, runtime: Runtime[Context]):
         state["question"], fit(await asyncio.to_thread(lambda: context.engine.schema), state["question"]), state["failures"], documents=context.documents,
         passages=_numbered(state["passages"]), earlier=state.get("earlier", []), searched=state["searched"],
         can_search=bool(context.search) and state["rounds"] < MAX_SEARCHES and not state["drafts"],
-        definitions=context.definitions, sent=_sent(runtime, "plan"))
+        can_clarify=state["clarified"] < MAX_CLARIFY, definitions=context.definitions, sent=_sent(runtime, "plan"))
     # Models follow a definition without always naming it, so a term in the question counts as well.
     named = {term.casefold() for term in decision.definitions} if decision.action == "query" else set()
     used = [d for d in context.definitions
