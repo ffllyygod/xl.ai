@@ -63,7 +63,7 @@ export default function System() {
     <section>
       <h2>When something goes wrong</h2>
       <dl className="failures">{FAILURES.map(([what, then]) => <div key={what}><dt>{what}</dt><dd>{then}</dd></div>)}</dl>
-      <p className="more"><a href="https://github.com/ffllyygod/xl.ai/blob/main/docs/ARCHITECTURE.md">Read why it is built this way</a><a href="https://github.com/ffllyygod/xl.ai/blob/main/docs/EVALS.md">See how often it is right</a></p>
+      <p className="more"><a href="https://github.com/ffllyygod/xl.ai/blob/main/docs/SYSTEM-DESIGN.md">Read the system design</a><a href="https://github.com/ffllyygod/xl.ai/blob/main/docs/EVALS.md">See how often it is right</a></p>
     </section>
   </main>
 }
