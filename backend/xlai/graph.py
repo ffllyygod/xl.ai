@@ -89,7 +89,7 @@ async def plan(state: State, runtime: Runtime[Context]):
              else "Planning the steps")
     runtime.stream_writer({"type": "step", "id": "plan", "label": label})
     decision = await context.model.plan(
-        state["question"], context.engine.schema(), state["failures"], documents=context.documents,
+        state["question"], await asyncio.to_thread(lambda: context.engine.schema), state["failures"], documents=context.documents,
         passages=_numbered(state["passages"]), earlier=state.get("earlier", []), searched=state["searched"],
         can_search=bool(context.search) and state["rounds"] < MAX_SEARCHES and not state["drafts"])
     return {"action": decision.action, "sql": decision.sql, "message": decision.message,

@@ -10,8 +10,9 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
 from xlai.api import create_app
+from xlai.auth import Member
 from xlai.graph import Context, ask, build
-from xlai.limits import Limiter
+from xlai.limits import MemoryCounter, Rule, question_rules, refusal
 from xlai.llm import ModelUnavailable, Plan, PlanWithoutSearch
 from xlai.store import pool
 from xlai.tables import Engine, read_table
@@ -190,8 +191,8 @@ class ResumeTests(unittest.TestCase):
 
 
 class ApiTests(unittest.TestCase):
-    def post(self, model, question, limiter=None):
-        client = TestClient(create_app(model, limiter))
+    def post(self, model, question):
+        client = TestClient(create_app(model))
         response = client.post("/api/ask", json={"question": question})
         events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
         return response, events
@@ -234,17 +235,25 @@ class ApiTests(unittest.TestCase):
         self.assertNotIn("done", kinds(events))
 
     def test_limits_and_validation(self):
-        limiter = Limiter(per_visitor=1)
-        app = TestClient(create_app(Scripted(Plan(action="clarify", message="?")), limiter))
-        self.assertEqual(app.post("/api/ask", json={"question": "hi there"}).status_code, 200)
-        self.assertEqual(app.post("/api/ask", json={"question": "hi there"}).status_code, 429)
+        app = TestClient(create_app(Scripted(*[Plan(action="clarify", message="?")] * 9)))
+        codes = [app.post("/api/ask", json={"question": "hi there"}).status_code for _ in range(7)]
+        self.assertEqual(codes, [200] * 6 + [429])
         fresh = TestClient(create_app(Scripted()))
         self.assertEqual(fresh.post("/api/ask", json={"question": "x" * 501}).status_code, 422)
 
-    def test_limiter_window_and_overall_cap(self):
+
+class LimitTests(unittest.TestCase):
+    def test_window_restarts(self):
         now = [0.0]
-        limiter = Limiter(per_visitor=2, overall=3, window=60, clock=lambda: now[0])
-        self.assertEqual([limiter.allow(v) for v in "aaabb"], [True, True, False, True, False])
+        counter, rules = MemoryCounter(clock=lambda: now[0]), [Rule("a", 2, 60, "wait")]
+        ask_once = lambda: asyncio.run(refusal(counter, rules))
+        self.assertEqual([ask_once(), ask_once(), ask_once()], [None, None, "wait"])
         now[0] = 61
-        self.assertTrue(limiter.allow("a"))
-        self.assertEqual(list(limiter.visitors), ["a"])
+        self.assertIsNone(ask_once())
+
+    def test_demo_visitors_cannot_lock_out_members(self):
+        async def crowd():
+            counter = MemoryCounter()
+            demo = [await refusal(counter, question_rules(visitor=f"v{i}")) for i in range(40)]
+            return demo.count(None), await refusal(counter, question_rules(member=Member("user_a", "org_a", False)))
+        self.assertEqual(asyncio.run(crowd()), (8, None))

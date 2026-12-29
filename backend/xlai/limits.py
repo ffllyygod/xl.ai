@@ -1,26 +1,62 @@
-"""Best-effort limits for the open demo. Held in memory, so each server instance counts separately."""
+"""How many questions and uploads are allowed. The numbers live in the two functions at the top."""
+import hashlib
 import time
-from collections import defaultdict, deque
+from dataclasses import dataclass
+
+MINUTE, HOUR, DAY = 60, 3600, 86400
+BUSY = "Many people are asking right now. Please try again in a minute."
 
 
-class Limiter:
-    def __init__(self, per_visitor=6, overall=10, window=60, clock=time.monotonic):
-        self.per_visitor, self.overall, self.window, self.clock = per_visitor, overall, window, clock
-        self.all = deque()
-        self.visitors = defaultdict(deque)
+@dataclass(frozen=True)
+class Rule:
+    key: str
+    most: int
+    seconds: int
+    message: str
 
-    def allow(self, visitor):
+
+def question_rules(visitor=None, member=None):
+    """Rules for one question, checked in order. The first one that is used up stops the question.
+
+    The model provider allows roughly 40 calls a minute and a question needs 2 to 6. The demo may use 8 of
+    the 12 shared questions, so demo visitors can never lock out signed-in members.
+    """
+    if member:
+        return [Rule(f"member:{member.user}", 6, MINUTE, "You can ask 6 questions a minute. Please wait a moment."),
+                Rule(f"questions:{member.workspace}", 100, DAY, "This workspace has used its 100 questions for today."),
+                Rule("everyone", 12, MINUTE, BUSY)]
+    return [Rule(f"visitor:{visitor}", 6, MINUTE, "You can ask 6 questions a minute. Please wait a moment."),
+            Rule("demo", 8, MINUTE, BUSY),
+            Rule("everyone", 12, MINUTE, BUSY)]
+
+
+def upload_rules(member):
+    return [Rule(f"uploads:{member.workspace}", 40, HOUR, "You can add 40 files an hour. Please try again later."),
+            Rule("uploads", 500, DAY, "Uploads are paused for today. Please try again tomorrow.")]
+
+
+def anonymous(address, secret):
+    """A stand-in for an IP address that cannot be turned back into it without the secret."""
+    return hashlib.blake2b(address.encode(), key=hashlib.sha256(secret.encode()).digest(), digest_size=16).hexdigest()
+
+
+class MemoryCounter:
+    """Used without a database, or while it is unreachable. Each server instance counts separately."""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock, self.windows = clock, {}
+
+    async def count(self, key, seconds):
         now = self.clock()
-        for key in [k for k, times in self.visitors.items() if times[-1] <= now - self.window]:
-            del self.visitors[key]
-        mine = self.visitors[visitor]
-        for times in (self.all, mine):
-            while times and times[0] <= now - self.window:
-                times.popleft()
-        if len(mine) >= self.per_visitor or len(self.all) >= self.overall:
-            if not mine:
-                del self.visitors[visitor]
-            return False
-        self.all.append(now)
-        mine.append(now)
-        return True
+        self.windows = {k: w for k, w in self.windows.items() if w[1] > now}
+        count, ends = self.windows.get(key, (0, now + seconds))
+        self.windows[key] = (count + 1, ends)
+        return count + 1
+
+
+async def refusal(counter, rules):
+    """Count this request. Returns the message of the first rule that is used up, or None."""
+    for rule in rules:
+        if await counter.count(rule.key, rule.seconds) > rule.most:
+            return rule.message
+    return None
