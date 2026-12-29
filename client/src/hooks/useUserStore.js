@@ -178,11 +178,10 @@
 //       }
 //     }),
 //     {
-//       name: 'user-storage',
+//       name: "insipredict-session",
 //       partialize: (state) => ({
 //         user: state.user,
 //         isAuthenticated: state.isAuthenticated,
-//         authChecked: state.authChecked
 //       })
 //     }
 //   )
@@ -388,7 +387,7 @@ export const useUserStore = create(
           return {
             success: true,
             data,
-            requires_verification: data.requires_verification || true,
+            requires_verification: data.requires_verification ?? true,
             email: data.email || email,
             message: data.message
           }
@@ -526,11 +525,10 @@ export const useUserStore = create(
       }
     }),
     {
-      name: 'user-storage',
+      name: "insipredict-session",
       partialize: (state) => ({
         user: state.user,
         isAuthenticated: state.isAuthenticated,
-        authChecked: state.authChecked
       })
     }
   )

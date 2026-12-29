@@ -3,7 +3,7 @@ import { BrowserRouter as Router, Routes, Route } from "react-router-dom"
 import { ThemeProvider } from "./context/ThemeProvider"
 import { AuthProvider } from "./context/AuthProvider"
 import { useAuthUrl } from "./hooks/useAuthUrl"
-import Header from "./components/Header"
+import Home from "./Home"
 import MainContent from "./components/MainContent"
 import ChatSession from "./components/ChatSession"
 import DashboardList from "./components/DashboardList"
@@ -24,19 +24,8 @@ const AppContent = () => {
   return (
     <div className="min-h-screen transition-all duration-500 flex flex-col">
       <Routes>
-        {/* Landing page route */}
-        <Route 
-          path="/" 
-          element={
-            <>
-              <Header />
-              <main className="flex-1">
-                <MainContent />
-              </main>
-            </>
-          } 
-        />
-        
+        <Route path="/" element={<Home />} />
+        <Route path="/legacy" element={<MainContent />} />
         {/* Chat session route */}
         <Route 
           path="/chat/:sessionId" 
@@ -49,18 +38,7 @@ const AppContent = () => {
           element={<DashboardList onClose={() => window.history.back()} />} 
         />
         
-        {/* Fallback to landing page */}
-        <Route 
-          path="*" 
-          element={
-            <>
-              <Header />
-              <main className="flex-1">
-                <MainContent />
-              </main>
-            </>
-          } 
-        />
+        <Route path="*" element={<Home />} />
       </Routes>
     </div>
   )

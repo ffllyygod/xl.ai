@@ -1,0 +1,75 @@
+.ip{background:#100e16;color:#faf8f6;font-family:"Helvetica Neue",Arial,sans-serif;--peach:#ffc4a4;--line:#ffffff24}
+.ip button,.ip a,.ip summary{cursor:pointer;transition:color .2s,background .2s}
+.ip button:disabled{cursor:wait;opacity:.6}
+.ip button,.ip a,.ip .tools,.ip .actions,.ip nav{display:inline-flex;align-items:center;gap:9px}
+.ip button:hover,.ip a:hover{color:var(--peach)}
+.ip :focus-visible{outline:2px solid var(--peach);outline-offset:4px}
+.ip .sky{position:relative;isolation:isolate;min-height:max(730px,100svh);padding-bottom:160px;background:radial-gradient(ellipse 56% 46% at 90% 82%,#9c48397a,transparent),radial-gradient(ellipse 53% 55% at 9% 81%,#473f8ea6,transparent),radial-gradient(ellipse at 50% 79%,#482535 0%,#1f182a 39%,#100f17 73%)}
+.ip .sky:before{content:'';position:absolute;inset:0;z-index:-2;background-image:radial-gradient(#fff7 .65px,transparent 1px),radial-gradient(#fff6 .55px,transparent .9px);background-size:117px 101px,79px 133px;background-position:32px 52px,10px 25px;mask-image:linear-gradient(transparent,#000 62%,transparent)}
+.ip canvas{position:absolute;inset:0;width:100%;height:100%;z-index:-1;mask-image:linear-gradient(#000 78%,transparent)}
+.ip header,.ip footer,.ip .below{width:min(88%,1320px);margin:auto}
+.ip header,.ip footer{display:flex;align-items:center;justify-content:space-between;height:104px;font-size:14px}
+.ip .brand{font-size:24px;letter-spacing:-1.2px;font-weight:600;gap:7px}
+.ip .brand svg{color:var(--peach)}
+.ip nav{gap:36px;color:#d6d1df}
+.ip .actions{gap:26px}
+.ip .pill,.ip .send{border-radius:50px;background:#fff5ec;color:#211820;font-weight:500;justify-content:center;padding:11px 20px;font-size:14px}
+.ip .pill:hover,.ip .send:hover{background:#ffbc98;color:#211820}
+.ip .intro{text-align:center;margin:clamp(94px,14vh,220px) auto 0;width:min(94%,1160px)}
+.ip h1,.ip h2{font-size:clamp(70px,7.65vw,126px);letter-spacing:-.074em;font-weight:500;line-height:1.04}
+.ip em{font-family:Georgia,"Times New Roman",serif;font-weight:400;letter-spacing:-.065em;color:var(--peach)}
+.ip .intro>p{font-size:clamp(17px,1.35vw,21px);letter-spacing:-.024em;color:#d0cbd6;margin:22px auto 42px;line-height:1.5}
+.ip .composer,.ip article{background:#211e2aed;backdrop-filter:blur(18px);border:1px solid #ffffff3b;box-shadow:inset 0 1px #ffffff09,0 16px 54px #100c1966;border-radius:24px;width:min(100%,694px);margin:auto;padding:21px 18px 16px;transition:border .25s}
+.ip .composer:focus-within{border-color:#ffc4a498}
+.ip .composer input:not([hidden]){width:100%;padding:3px 7px;font-size:18px;outline:none}
+.ip input::placeholder{color:#aba6b6}
+.ip .tools{display:flex;margin-top:30px;gap:11px}
+.ip .tools button:not(.send){font-size:13px;color:#e5dfe9;line-height:1;padding:10px 14px;border:1px solid #ffffff24;border-radius:30px}
+.ip .tools button:not(.send):hover{background:#fff1}
+.ip .tools span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:min(48vw,400px)}
+.ip .send{margin-left:auto;width:42px;height:42px;background:var(--peach);padding:0}
+.ip article{text-align:left;margin-top:16px;padding:24px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:340px;overflow:auto}
+.ip article p,.ip .below p{margin-top:12px;color:#c3bccd;line-height:1.7}
+.ip [aria-live]>p{margin:12px auto;color:var(--peach)}
+.ip .down{position:absolute;bottom:36px;left:calc(50% - 21px);border:1px solid #fff4;padding:10px;border-radius:50%}
+.ip .below{padding:100px 0;border-bottom:1px solid var(--line)}
+.ip h2{font-size:clamp(42px,5vw,84px);margin-bottom:56px}
+.ip .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:5vw;margin-bottom:44px}
+.ip small{color:var(--peach);letter-spacing:.08em;text-transform:uppercase}
+.ip h3{font-size:26px;letter-spacing:-.04em;margin:22px 0 8px}
+.ip details{border-top:1px solid var(--line);padding:23px 0}
+.ip details p{max-width:68ch}
+.ip summary{display:flex;align-items:center;justify-content:space-between;font-size:20px;letter-spacing:-.02em}
+.ip details[open] svg{transform:rotate(45deg)}
+.ip dialog{margin:auto;background:#221f2c;color:#fff;border:1px solid var(--line);border-radius:24px;width:min(92%,420px);padding:32px}
+.ip dialog::backdrop{background:#080712ba;backdrop-filter:blur(9px)}
+.ip dialog form{display:grid;gap:16px;font-size:14px}
+.ip dialog h3{margin:0 0 8px}
+.ip .close{position:absolute;right:22px;top:24px}
+.ip dialog input{display:block;margin-top:6px;width:100%;background:#14121b;border:1px solid var(--line);border-radius:10px;padding:12px}
+.ip dialog p{color:var(--peach)}
+.ip dialog button:last-child{justify-self:center}
+@media(max-width:850px){
+.ip nav{display:none}
+.ip header{height:80px;width:91%}
+.ip .brand{font-size:20px;gap:4px}
+.ip .brand svg{width:26px}
+.ip .actions{gap:13px;font-size:13px}
+.ip .pill{font-size:13px;padding:10px 13px;max-width:46vw;overflow-wrap:anywhere}
+.ip .steps{grid-template-columns:1fr;gap:42px}
+.ip .intro{width:91%;margin-top:14vh}
+.ip .intro>p{max-width:35ch;margin:22px auto 32px}
+.ip .below{padding:68px 0}
+}
+@media(max-width:600px){
+.ip h1{font-size:12.3vw}
+.ip .intro>p{font-size:16px;max-width:31ch}
+.ip .composer{padding:15px 12px 12px;border-radius:19px}
+.ip .composer input:not([hidden]){font-size:16px}
+.ip .tools{gap:6px}
+.ip .tools button:not(.send){font-size:12px;padding:9px;gap:5px}
+.ip .sky{min-height:max(640px,100svh)}
+.ip .send{width:36px;height:36px}
+.ip .actions svg{display:none}
+.ip summary{font-size:17px}
+}
