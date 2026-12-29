@@ -5,6 +5,7 @@ import { arrange, totals, views } from '../src/lib/field.js'
 import { chartOf, compact, ticks } from '../src/lib/chart.js'
 import { summary } from '../src/lib/sent.js'
 import { ask, createEventParser } from '../src/lib/events.js'
+import { setup } from '../src/lib/connect.js'
 import { described, seconds, timeline } from '../src/lib/trace.js'
 import { apply, begin } from '../src/lib/turn.js'
 import { address, citedPages, columnLetter, formatNumber, grouped, linkCells, markFigures, splitCitations, unwrap } from '../src/lib/cells.js'
@@ -183,4 +184,12 @@ test('a trace gives each model call to its own step', () => {
   assert.equal(described(trace), '4.0 s in total. 3 model calls, 1,800 tokens read and 100 written.')
   assert.equal(described({ seconds: 1, input: null, output: null, calls: [call] }), '1.0 s in total. 1 model call.')
   assert.deepEqual([seconds(null), seconds(.02), seconds(12.6)], ['', 'under 0.1 s', '13 s'])
+})
+
+test('the texts that connect an assistant carry the address and the key', () => {
+  const own = setup('https://x.example', 'xl_abc')
+  assert.equal(own.command, 'claude mcp add --transport http xl-ai https://x.example/api/mcp --header "Authorization: Bearer xl_abc"')
+  assert.equal(JSON.parse(own.config).mcpServers['xl-ai'].headers.Authorization, 'Bearer xl_abc')
+  const demo = setup('https://x.example', null)
+  assert.ok(!demo.command.includes('Bearer') && !demo.config.includes('Bearer'))
 })

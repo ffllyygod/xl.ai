@@ -36,6 +36,8 @@ function Mine() {
     define: definition => mine.post(getToken, '/definitions', definition),
     removeDefinition: id => mine.remove(getToken, '/definitions', id),
     save: report => mine.post(getToken, '/reports', report),
+    addKey: name => mine.addKey(getToken, name),
+    removeKey: id => mine.remove(getToken, '/keys', id),
     removeReport: id => mine.remove(getToken, '/reports', id),
   }), [agreed, agreement, getToken])
   const pdf = useCallback((document, page) => mine.openPdf(getToken, document.id, page), [getToken])
