@@ -28,6 +28,7 @@ In the first full test it answered 95% of 135 questions correctly. The same mode
 |---|---|
 | See it in five minutes | [Demo script](docs/DEMO.md) |
 | Know how often it is right | [Measured results](docs/EVALS.md) |
+| See what limits it and how it would grow | [System design](docs/SYSTEM-DESIGN.md) |
 | Understand the design and its costs | [Architecture](docs/ARCHITECTURE.md) |
 | Read the original plan | [Design](docs/superpowers/specs/2026-12-29-data-document-analyst-design.md) |
 
