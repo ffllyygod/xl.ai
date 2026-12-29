@@ -97,6 +97,7 @@ async def main(rounds, only, alone):
         sys.exit("Set LLM_API_KEY and DATABASE_URL first.")
     if "neon.tech" in url:
         sys.exit("Use a local database. This run writes a workspace.")
+    commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=False).stdout.strip()
     await migrate(url)
     cases = [c for c in (*invoices(), *bikes()) if not only or c.id in only]
     async with pool(url) as connections:
@@ -130,7 +131,6 @@ async def main(rounds, only, alone):
         for way in (["app", "alone"] if alone else ["app"]):
             jobs = [(case, number) for number in range(1, rounds + 1) for case in cases]
             results += await asyncio.gather(*(one(i, case, number, way) for i, (case, number) in enumerate(jobs)))
-    commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=False).stdout.strip()
     now = datetime.now(UTC)
     path = HERE / "results" / f"{now:%Y-%m-%d-%H%M}.json"
     path.write_text(json.dumps({"at": now.isoformat(timespec="minutes"), "commit": commit, "model": model.chats[0].model_name, "rounds": rounds,

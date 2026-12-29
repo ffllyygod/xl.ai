@@ -41,6 +41,12 @@ class GraderTests(unittest.TestCase):
         self.check("invoices-late", [reply("17 invoices.", rows=rows), reply(", ".join(ids))],
                    [reply("17 invoices.", rows=rows[1:]), reply("17 invoices.", rows=[*rows, ["INV-0001", 3]]), reply("17 invoices.")])
 
+    def test_other_things_in_the_rows_are_not_records(self):
+        ids = sorted(CASES["bikes-below-list"].ids)
+        page = ("rental-terms.pdf", 1)
+        self.check("bikes-below-list", [reply("8 rentals [1]", rows=[[i, "B-07"] for i in ids], cited=[page])],
+                   [reply("8 rentals [1]", rows=[[i, "B-07"] for i in [*ids, "R-0001"]], cited=[page])])
+
     def test_series(self):
         counts = CASES["bikes-months"].values
         self.check("bikes-months", [reply("It grew.", rows=[["x", int(n)] for n in counts])], [reply("It grew."), reply("It grew.", rows=[["x", 34]])])

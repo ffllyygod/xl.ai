@@ -61,7 +61,10 @@ def grade(case, reply, sources=True):
         if place[right] < 0 or any(0 <= place[o] < place[right] for o in others):
             wrong.append(f"does not name {right} first")
     if case.ids:
-        listed = set(RECORD.findall(" ".join(str(cell) for row in reply["rows"] for cell in row) if reply["rows"] else text))
+        # Rows may name other things too, such as the bike of each rental. Only records of the asked kind count.
+        kinds = {record.split("-")[0] for record in case.ids}
+        found_in = " ".join(str(cell) for row in reply["rows"] for cell in row) if reply["rows"] else text
+        listed = {record for record in RECORD.findall(found_in) if record.split("-")[0] in kinds}
         if listed != case.ids:
             wrong.append(f"{len(case.ids - listed)} records missing, {len(listed - case.ids)} too many")
     if case.values:
