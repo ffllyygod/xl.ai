@@ -1,0 +1,133 @@
+invoice_id,supplier,item,invoice_date,due_date,quantity,unit_price_eur,total_eur,paid_date,status
+INV-0001,Northwind Packaging,Pallet wrap,2026-01-07,2026-02-06,45,12.40,558.00,2026-02-14,Paid
+INV-0002,Tidewell Maintenance,Technician hour,2026-01-10,2026-02-09,22,78.00,1716.00,2026-01-22,Paid
+INV-0003,Brightwater Chemicals,Solvent drum,2026-01-12,2026-02-11,119,218.50,26001.50,2026-02-25,Paid
+INV-0004,Tidewell Maintenance,Technician hour,2026-01-15,2026-02-14,15,78.00,1170.00,2026-02-26,Paid
+INV-0005,Tidewell Maintenance,Technician hour,2026-01-18,2026-02-17,17,78.00,1326.00,2026-03-02,Paid
+INV-0006,Orchard Office Supply,Paper box,2026-01-20,2026-02-03,35,26.00,910.00,2026-01-26,Paid
+INV-0007,Northwind Packaging,Pallet wrap,2026-01-23,2026-02-22,19,12.40,235.60,2026-02-16,Paid
+INV-0008,Northwind Packaging,Pallet wrap,2026-01-25,2026-02-24,62,12.40,768.80,2026-01-31,Paid
+INV-0009,Orchard Office Supply,Paper box,2026-01-28,2026-02-11,91,27.56,2507.96,2026-02-13,Paid
+INV-0010,Brightwater Chemicals,Solvent drum,2026-01-31,2026-03-02,55,218.50,12017.50,2026-02-22,Paid
+INV-0011,Kestrel Components,Bearing set,2026-02-02,2026-04-03,50,23.90,1195.00,2026-03-28,Paid
+INV-0012,Tidewell Maintenance,Technician hour,2026-02-05,2026-03-07,22,78.00,1716.00,2026-02-15,Paid
+INV-0013,Kestrel Components,Bearing set,2026-02-07,2026-04-08,16,23.90,382.40,2026-04-25,Paid
+INV-0014,Tidewell Maintenance,Technician hour,2026-02-10,2026-03-12,11,78.00,858.00,2026-03-06,Paid
+INV-0015,Orchard Office Supply,Paper box,2026-02-13,2026-02-27,23,26.00,598.00,2026-03-11,Paid
+INV-0016,Brightwater Chemicals,Adhesive tub,2026-02-15,2026-03-17,8,47.25,378.00,2026-03-16,Paid
+INV-0017,Kestrel Components,Bearing set,2026-02-18,2026-04-19,64,23.90,1529.60,2026-04-19,Paid
+INV-0018,Northwind Packaging,Pallet wrap,2026-02-20,2026-03-22,56,12.40,694.40,2026-04-04,Paid
+INV-0019,Tidewell Maintenance,Technician hour,2026-02-23,2026-03-25,17,78.00,1326.00,2026-03-08,Paid
+INV-0020,Kestrel Components,Drive belt,2026-02-26,2026-04-27,69,31.15,2149.35,2026-05-05,Paid
+INV-0021,Kestrel Components,Drive belt,2026-02-28,2026-04-29,72,31.15,2242.80,2026-04-08,Paid
+INV-0022,Kestrel Components,Drive belt,2026-03-03,2026-05-02,77,31.15,2398.55,2026-05-09,Paid
+INV-0023,Tidewell Maintenance,Technician hour,2026-03-05,2026-04-04,18,87.36,1572.48,2026-03-12,Paid
+INV-0024,Brightwater Chemicals,Solvent drum,2026-03-08,2026-04-07,103,218.50,22505.50,2026-03-22,Paid
+INV-0025,Northwind Packaging,Shipping carton,2026-03-11,2026-04-10,820,1.85,1517.00,2026-04-25,Paid
+INV-0026,Kestrel Components,Drive belt,2026-03-13,2026-05-12,65,31.15,2024.75,2026-04-06,Paid
+INV-0027,Orchard Office Supply,Paper box,2026-03-16,2026-03-30,118,26.00,3068.00,2026-03-29,Paid
+INV-0028,Northwind Packaging,Pallet wrap,2026-03-18,2026-04-17,85,12.40,1054.00,2026-04-22,Paid
+INV-0029,Orchard Office Supply,Paper box,2026-03-21,2026-04-04,96,26.00,2496.00,2026-04-13,Paid
+INV-0030,Brightwater Chemicals,Adhesive tub,2026-03-24,2026-04-23,76,47.25,3591.00,2026-04-24,Paid
+INV-0031,Brightwater Chemicals,Adhesive tub,2026-03-26,2026-04-25,75,47.25,3543.75,2026-05-12,Paid
+INV-0032,Tidewell Maintenance,Technician hour,2026-03-29,2026-04-28,24,78.00,1872.00,2026-05-04,Paid
+INV-0033,Kestrel Components,Drive belt,2026-03-31,2026-05-30,60,31.15,1869.00,2026-05-01,Paid
+INV-0034,Brightwater Chemicals,Adhesive tub,2026-04-03,2026-05-03,111,47.25,5244.75,2026-04-26,Paid
+INV-0035,Northwind Packaging,Shipping carton,2026-04-06,2026-05-06,535,1.85,989.75,2026-04-21,Paid
+INV-0036,Orchard Office Supply,Paper box,2026-04-08,2026-04-22,107,26.00,2782.00,2026-04-30,Paid
+INV-0037,Orchard Office Supply,Paper box,2026-04-11,2026-04-25,51,26.00,1326.00,2026-04-23,Paid
+INV-0038,Brightwater Chemicals,Adhesive tub,2026-04-13,2026-05-13,93,47.25,4394.25,2026-05-20,Paid
+INV-0039,Orchard Office Supply,Paper box,2026-04-16,2026-04-30,70,26.00,1820.00,2026-05-16,Paid
+INV-0040,Orchard Office Supply,Paper box,2026-04-19,2026-05-03,108,26.00,2808.00,2026-05-08,Paid
+INV-0041,Tidewell Maintenance,Technician hour,2026-04-21,2026-05-21,23,81.12,1865.76,2026-04-29,Paid
+INV-0042,Brightwater Chemicals,Adhesive tub,2026-04-24,2026-05-24,45,47.25,2126.25,2026-05-29,Paid
+INV-0043,Northwind Packaging,Pallet wrap,2026-04-26,2026-05-26,61,12.40,756.40,2026-06-03,Paid
+INV-0044,Brightwater Chemicals,Adhesive tub,2026-04-29,2026-05-29,62,47.25,2929.50,2026-05-16,Paid
+INV-0045,Kestrel Components,Drive belt,2026-05-02,2026-07-01,112,31.15,3488.80,2026-07-08,Paid
+INV-0046,Northwind Packaging,Pallet wrap,2026-05-04,2026-06-03,88,12.40,1091.20,2026-05-27,Paid
+INV-0047,Orchard Office Supply,Paper box,2026-05-07,2026-05-21,52,26.00,1352.00,2026-05-16,Paid
+INV-0048,Brightwater Chemicals,Solvent drum,2026-05-09,2026-06-08,100,218.50,21850.00,2026-06-10,Paid
+INV-0049,Alder & Finch Logistics,Pallet freight,2026-05-12,2026-06-26,32,64.00,2048.00,2026-05-18,Paid
+INV-0050,Northwind Packaging,Pallet wrap,2026-05-15,2026-06-14,5,12.40,62.00,2026-06-18,Paid
+INV-0051,Tidewell Maintenance,Technician hour,2026-05-17,2026-06-16,4,78.00,312.00,2026-07-01,Paid
+INV-0052,Brightwater Chemicals,Solvent drum,2026-05-20,2026-06-19,36,218.50,7866.00,2026-06-02,Paid
+INV-0053,Northwind Packaging,Shipping carton,2026-05-22,2026-06-21,1499,1.85,2773.15,2026-07-09,Paid
+INV-0054,Kestrel Components,Bearing set,2026-05-25,2026-07-24,24,23.90,573.60,2026-05-31,Paid
+INV-0055,Kestrel Components,Bearing set,2026-05-28,2026-07-27,90,23.90,2151.00,2026-08-04,Paid
+INV-0056,Alder & Finch Logistics,Pallet freight,2026-05-30,2026-07-14,38,64.00,2432.00,2026-06-19,Paid
+INV-0057,Orchard Office Supply,Paper box,2026-06-02,2026-06-16,80,26.00,2080.00,2026-06-12,Paid
+INV-0058,Tidewell Maintenance,Technician hour,2026-06-04,2026-07-04,11,85.02,935.22,2026-06-15,Paid
+INV-0059,Kestrel Components,Drive belt,2026-06-07,2026-08-06,90,31.15,2803.50,2026-07-03,Paid
+INV-0060,Alder & Finch Logistics,Pallet freight,2026-06-10,2026-07-25,23,64.00,1472.00,2026-07-18,Paid
+INV-0061,Kestrel Components,Drive belt,2026-06-12,2026-08-11,54,31.15,1682.10,2026-07-07,Paid
+INV-0062,Tidewell Maintenance,Technician hour,2026-06-15,2026-07-15,8,78.00,624.00,2026-07-15,Paid
+INV-0063,Northwind Packaging,Shipping carton,2026-06-17,2026-07-17,834,1.85,1542.90,2026-07-17,Paid
+INV-0064,Northwind Packaging,Pallet wrap,2026-06-20,2026-07-20,11,12.40,136.40,2026-07-18,Paid
+INV-0065,Kestrel Components,Bearing set,2026-06-23,2026-08-22,103,23.90,2461.70,2026-07-02,Paid
+INV-0066,Northwind Packaging,Shipping carton,2026-06-25,2026-07-25,2490,1.85,4606.50,2026-07-31,Paid
+INV-0067,Kestrel Components,Bearing set,2026-06-28,2026-08-27,92,23.90,2198.80,2026-08-11,Paid
+INV-0068,Orchard Office Supply,Paper box,2026-06-30,2026-07-14,46,26.00,1196.00,2026-07-09,Paid
+INV-0069,Orchard Office Supply,Paper box,2026-07-03,2026-07-17,64,26.00,1664.00,2026-07-27,Paid
+INV-0070,Alder & Finch Logistics,Pallet freight,2026-07-06,2026-08-20,13,64.00,832.00,2026-08-18,Paid
+INV-0071,Tidewell Maintenance,Technician hour,2026-07-08,2026-08-07,8,78.00,624.00,2026-08-10,Paid
+INV-0072,Kestrel Components,Bearing set,2026-07-11,2026-09-09,63,23.90,1505.70,2026-08-15,Paid
+INV-0073,Northwind Packaging,Pallet wrap,2026-07-13,2026-08-12,75,12.40,930.00,2026-08-13,Paid
+INV-0074,Northwind Packaging,Shipping carton,2026-07-16,2026-08-15,1200,1.85,2220.00,2026-09-01,Paid
+INV-0075,Alder & Finch Logistics,Pallet freight,2026-07-19,2026-09-02,6,64.00,384.00,2026-09-04,Paid
+INV-0076,Tidewell Maintenance,Technician hour,2026-07-21,2026-08-20,3,78.00,234.00,2026-08-24,Paid
+INV-0077,Brightwater Chemicals,Solvent drum,2026-07-24,2026-08-23,66,251.28,16584.48,2026-07-31,Paid
+INV-0078,Alder & Finch Logistics,Pallet freight,2026-07-26,2026-09-09,37,64.00,2368.00,2026-08-14,Paid
+INV-0079,Tidewell Maintenance,Technician hour,2026-07-29,2026-08-28,6,78.00,468.00,2026-08-14,Paid
+INV-0080,Alder & Finch Logistics,Pallet freight,2026-08-01,2026-09-15,28,64.00,1792.00,2026-08-24,Paid
+INV-0081,Kestrel Components,Drive belt,2026-08-03,2026-10-02,73,31.15,2273.95,2026-10-01,Paid
+INV-0082,Northwind Packaging,Pallet wrap,2026-08-06,2026-09-05,54,12.40,669.60,2026-08-31,Paid
+INV-0083,Alder & Finch Logistics,Pallet freight,2026-08-08,2026-09-22,26,64.00,1664.00,2026-08-25,Paid
+INV-0084,Brightwater Chemicals,Adhesive tub,2026-08-11,2026-09-10,64,47.25,3024.00,2026-09-17,Paid
+INV-0085,Kestrel Components,Drive belt,2026-08-14,2026-10-13,41,31.15,1277.15,2026-10-18,Paid
+INV-0086,Alder & Finch Logistics,Pallet freight,2026-08-16,2026-09-30,24,64.00,1536.00,2026-09-24,Paid
+INV-0087,Orchard Office Supply,Paper box,2026-08-19,2026-09-02,61,26.00,1586.00,2026-08-28,Paid
+INV-0088,Tidewell Maintenance,Technician hour,2026-08-21,2026-09-20,18,78.00,1404.00,2026-09-13,Paid
+INV-0089,Northwind Packaging,Pallet wrap,2026-08-24,2026-09-23,113,12.40,1401.20,2026-09-12,Paid
+INV-0090,Brightwater Chemicals,Solvent drum,2026-08-27,2026-09-26,5,218.50,1092.50,2026-09-07,Paid
+INV-0091,Orchard Office Supply,Paper box,2026-08-29,2026-09-12,87,26.00,2262.00,2026-09-14,Paid
+INV-0092,Kestrel Components,Drive belt,2026-09-01,2026-10-31,74,31.15,2305.10,2026-09-30,Paid
+INV-0093,Northwind Packaging,Shipping carton,2026-09-03,2026-10-03,1841,1.85,3405.85,2026-09-19,Paid
+INV-0094,Kestrel Components,Bearing set,2026-09-06,2026-11-05,76,23.90,1816.40,2026-11-19,Paid
+INV-0095,Brightwater Chemicals,Solvent drum,2026-09-09,2026-10-09,19,218.50,4151.50,2026-10-24,Paid
+INV-0096,Brightwater Chemicals,Adhesive tub,2026-09-11,2026-10-11,76,49.61,3770.36,2026-10-23,Paid
+INV-0097,Brightwater Chemicals,Solvent drum,2026-09-14,2026-10-14,77,218.50,16824.50,2026-10-08,Paid
+INV-0098,Brightwater Chemicals,Adhesive tub,2026-09-16,2026-10-16,90,47.25,4252.50,2026-10-27,Paid
+INV-0099,Alder & Finch Logistics,Pallet freight,2026-09-19,2026-11-03,10,64.00,640.00,2026-11-14,Paid
+INV-0100,Brightwater Chemicals,Adhesive tub,2026-09-22,2026-10-22,17,47.25,803.25,2026-10-25,Paid
+INV-0101,Alder & Finch Logistics,Pallet freight,2026-09-24,2026-11-08,10,64.00,640.00,2026-11-12,Paid
+INV-0102,Northwind Packaging,Shipping carton,2026-09-27,2026-10-27,1859,1.85,3439.15,2026-10-14,Paid
+INV-0103,Northwind Packaging,Pallet wrap,2026-09-29,2026-10-29,69,12.40,855.60,2026-10-25,Paid
+INV-0104,Brightwater Chemicals,Adhesive tub,2026-10-02,2026-11-01,80,47.25,3780.00,2026-10-12,Paid
+INV-0105,Brightwater Chemicals,Adhesive tub,2026-10-05,2026-11-04,45,47.25,2126.25,2026-10-21,Paid
+INV-0106,Brightwater Chemicals,Adhesive tub,2026-10-07,2026-11-06,37,47.25,1748.25,2026-10-17,Paid
+INV-0107,Northwind Packaging,Shipping carton,2026-10-10,2026-11-09,2086,1.85,3859.10,2026-11-01,Paid
+INV-0108,Kestrel Components,Drive belt,2026-10-12,2026-12-11,6,31.15,186.90,2026-10-25,Paid
+INV-0109,Northwind Packaging,Pallet wrap,2026-10-15,2026-11-14,35,12.40,434.00,2026-10-22,Paid
+INV-0110,Brightwater Chemicals,Adhesive tub,2026-10-18,2026-11-17,20,47.25,945.00,2026-10-30,Paid
+INV-0111,Tidewell Maintenance,Technician hour,2026-10-20,2026-11-19,20,78.00,1560.00,2026-11-17,Paid
+INV-0112,Kestrel Components,Bearing set,2026-10-23,2026-12-22,104,23.90,2485.60,,Open
+INV-0113,Northwind Packaging,Shipping carton,2026-10-25,2026-11-24,2055,1.85,3801.75,2026-11-20,Paid
+INV-0114,Brightwater Chemicals,Solvent drum,2026-10-28,2026-11-27,81,218.50,17698.50,2026-12-02,Paid
+INV-0115,Kestrel Components,Drive belt,2026-10-31,2026-12-30,91,31.15,2834.65,2026-11-21,Paid
+INV-0116,Kestrel Components,Bearing set,2026-11-02,2027-01-01,115,23.90,2748.50,,Open
+INV-0117,Brightwater Chemicals,Adhesive tub,2026-11-05,2026-12-05,54,47.25,2551.50,2026-11-29,Paid
+INV-0118,Kestrel Components,Bearing set,2026-11-07,2027-01-06,12,25.81,309.72,,Open
+INV-0119,Northwind Packaging,Shipping carton,2026-11-10,2026-12-10,1552,1.85,2871.20,2026-12-07,Paid
+INV-0120,Brightwater Chemicals,Adhesive tub,2026-11-13,2026-12-13,98,47.25,4630.50,2026-11-26,Paid
+INV-0121,Brightwater Chemicals,Adhesive tub,2026-11-15,2026-12-15,103,47.25,4866.75,,Open
+INV-0122,Kestrel Components,Bearing set,2026-11-18,2027-01-17,79,23.90,1888.10,2026-11-26,Paid
+INV-0123,Tidewell Maintenance,Technician hour,2026-11-20,2026-12-20,12,78.00,936.00,2026-12-08,Paid
+INV-0124,Tidewell Maintenance,Technician hour,2026-11-23,2026-12-23,3,78.00,234.00,2026-12-06,Paid
+INV-0125,Alder & Finch Logistics,Pallet freight,2026-11-26,2027-01-10,11,64.00,704.00,2026-12-09,Paid
+INV-0126,Northwind Packaging,Shipping carton,2026-11-28,2026-12-28,914,1.85,1690.90,,Open
+INV-0127,Kestrel Components,Bearing set,2026-12-01,2027-01-30,81,23.90,1935.90,,Open
+INV-0128,Northwind Packaging,Shipping carton,2026-12-03,2027-01-02,2139,1.85,3957.15,,Open
+INV-0129,Alder & Finch Logistics,Pallet freight,2026-12-06,2027-01-20,26,64.00,1664.00,,Open
+INV-0130,Kestrel Components,Drive belt,2026-12-09,2027-02-07,53,31.15,1650.95,,Open
+INV-0131,Kestrel Components,Drive belt,2026-12-11,2027-02-09,89,31.15,2772.35,,Open
+INV-0132,Alder & Finch Logistics,Pallet freight,2026-12-14,2027-01-28,15,64.00,960.00,,Open
