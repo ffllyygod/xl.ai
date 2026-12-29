@@ -50,3 +50,51 @@ export function linkCells(text, result, limit = 50) {
   if (last < text.length) parts.push(text.slice(last))
   return parts
 }
+
+// PDF text breaks lines at the page width. Join a full line with the next unless a sentence ended there.
+export const unwrap = text => text.replace(/([^\n]{60,}[^\s.:;!?])\n(?=\S)/g, '$1 ')
+
+// Split "[2]" and "[1, 3]" out of an answer. Numbers without a matching page stay text.
+export function splitCitations(text, pages = []) {
+  const parts = []
+  let last = 0
+  for (const match of text.matchAll(/\s*\[(\d+(?:\s*,\s*\d+)*)\]/g)) {
+    const found = match[1].split(',').map(n => pages.find(p => p.number === Number(n)))
+    if (found.some(p => !p)) continue
+    if (match.index > last) parts.push(text.slice(last, match.index))
+    parts.push(...found.map(page => ({ page })))
+    last = match.index + match[0].length
+  }
+  if (last < text.length) parts.push(text.slice(last))
+  return parts
+}
+
+export function citedPages(text, pages) {
+  const cited = splitCitations(text, pages).filter(part => part.page).map(part => part.page)
+  return [...new Set(cited)]
+}
+
+const FIGURE = /(?<![\w.,-])\d[\d,]*(?:\.\d+)?(?![\w-]|[.,]\d)/g
+const isYear = text => /^(19|20)\d\d$/.test(text)
+
+// Mark the figures on a page that the answer or its rows also contain. Years and single digits are too common.
+export function markFigures(text, answer, result) {
+  const known = new Set()
+  const add = value => {
+    for (const [token] of String(value).replace(/\[[\d, ]+\]/g, '').matchAll(FIGURE)) {
+      if (normal(token).length > 1 && !isYear(token)) known.add(normal(token))
+    }
+  }
+  add(answer)
+  result?.rows.forEach(row => row.forEach((value, i) => { if (result.numeric[i] && value !== null) add(value) }))
+  const parts = []
+  let last = 0
+  for (const match of text.matchAll(FIGURE)) {
+    if (!known.has(normal(match[0]))) continue
+    if (match.index > last) parts.push(text.slice(last, match.index))
+    parts.push({ mark: match[0] })
+    last = match.index + match[0].length
+  }
+  if (last < text.length) parts.push(text.slice(last))
+  return parts
+}

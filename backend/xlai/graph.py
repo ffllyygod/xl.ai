@@ -1,34 +1,66 @@
-"""Question → plan → checked SQL → answer. Failed SQL goes back to the planner twice at most."""
+"""The question flow.
+
+    plan ─┬─ search ──→ plan            (at most 2 rounds)
+          ├─ run_sql ─┬→ answer → verify → finish   (one correction: a new query or a rewrite)
+          │           └→ plan           (at most 2 repairs)
+          ├─ answer                     (documents only)
+          ├─ clarify ⏸ → plan           (waits for the user's reply)
+          └─ reply                      (nothing to compute)
+"""
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
+from langgraph.types import Command, interrupt
 
 from .guard import SqlRejected, check
 from .tables import Engine, QueryFailed
+from .verify import check_answer, check_copied_values, pages_behind
 
 MAX_REPAIRS = 2
+MAX_SEARCHES = 2
+MAX_CLARIFY = 2
 ROWS_FOR_MODEL = 50
+PASSAGES_FOR_MODEL = 14
+KEEP_TURNS = 4
 
 
 @dataclass
 class Context:
     engine: Engine
     model: Any
+    search: Any = None
+    documents: list[dict] = field(default_factory=list)
 
 
 class State(TypedDict, total=False):
     question: str
+    earlier: list[dict]
     action: str
     sql: str
     message: str
+    searches: list[str]
+    searched: list[str]
+    rounds: int
     failures: list[dict]
+    passages: list[dict]
     result: dict | None
+    behind: list[int]
+    text: str
+    problems: list[str]
+    drafts: int
+    clarified: int
     status: str
+
+
+def fresh(question):
+    """Input for a new question. Only `earlier` survives from the turns before."""
+    return {"question": question, "action": "", "sql": "", "message": "", "searches": [], "searched": [], "rounds": 0, "failures": [],
+            "passages": [], "result": None, "behind": [], "text": "", "problems": [], "drafts": 0, "clarified": 0, "status": ""}
 
 
 def _plain(value):
@@ -46,12 +78,34 @@ def _numeric(rows, index):
     return bool(values) and all(isinstance(v, (int, float, Decimal)) and not isinstance(v, bool) for v in values)
 
 
+def _numbered(passages):
+    return [{"number": i, "document": p["name"], "page": p["page"], "text": p["text"]}
+            for i, p in enumerate(passages, 1)]
+
+
 async def plan(state: State, runtime: Runtime[Context]):
-    failures = state.get("failures", [])
-    runtime.stream_writer({"type": "step", "id": "plan",
-                           "label": "Fixing the query" if failures else "Planning the query"})
-    decision = await runtime.context.model.plan(state["question"], runtime.context.engine.schema(), failures)
-    return {"action": decision.action, "sql": decision.sql, "message": decision.message}
+    context = runtime.context
+    label = ("Fixing the query" if state["failures"] else "Working out the answer" if state["passages"]
+             else "Planning the steps")
+    runtime.stream_writer({"type": "step", "id": "plan", "label": label})
+    decision = await context.model.plan(
+        state["question"], context.engine.schema(), state["failures"], documents=context.documents,
+        passages=_numbered(state["passages"]), earlier=state.get("earlier", []), searched=state["searched"],
+        can_search=bool(context.search) and state["rounds"] < MAX_SEARCHES and not state["drafts"])
+    return {"action": decision.action, "sql": decision.sql, "message": decision.message,
+            "searches": [s for s in decision.searches if s.strip()][:3]}
+
+
+async def search(state: State, runtime: Runtime[Context]):
+    runtime.stream_writer({"type": "step", "id": "search", "label": "Reading the documents"})
+    queries = state["searches"] or [state["question"]]
+    found = await runtime.context.search(queries)
+    known = {(p["name"], p["page"], p["text"]) for p in state["passages"]}
+    # Append only, so numbers already used for citations never move.
+    passages = [*state["passages"], *(p for p in found if (p["name"], p["page"], p["text"]) not in known)]
+    passages = passages[:PASSAGES_FOR_MODEL]
+    runtime.stream_writer({"type": "passages", "passages": _numbered(passages)})
+    return {"passages": passages, "searched": [*state["searched"], *queries], "rounds": state["rounds"] + 1}
 
 
 async def run_sql(state: State, runtime: Runtime[Context]):
@@ -59,10 +113,13 @@ async def run_sql(state: State, runtime: Runtime[Context]):
     engine = runtime.context.engine
     try:
         sql = check(state["sql"], {t.name for t in engine.tables})
+        wrong = check_copied_values(sql, state["passages"], state["question"])
+        if wrong:
+            raise SqlRejected(f"These values are in no passage: {', '.join(map(str, wrong))}. Copy them exactly.")
         result = await asyncio.to_thread(engine.run, sql)
     except (SqlRejected, QueryFailed) as error:
         failure = {"sql": state["sql"], "error": str(error)}
-        return {"failures": [*state.get("failures", []), failure], "result": None}
+        return {"failures": [*state["failures"], failure], "result": None}
     shown = {
         "columns": result.columns,
         "numeric": [_numeric(result.rows, i) for i in range(len(result.columns))],
@@ -71,37 +128,89 @@ async def run_sql(state: State, runtime: Runtime[Context]):
     }
     runtime.stream_writer({"type": "sql", "sql": sql})
     runtime.stream_writer({"type": "rows", **shown})
-    return {"sql": sql, "result": shown}
+    return {"sql": sql, "result": shown, "problems": [],
+            "behind": pages_behind(sql, state["passages"], state["question"])}
 
 
 async def answer(state: State, runtime: Runtime[Context]):
-    runtime.stream_writer({"type": "step", "id": "answer", "label": "Writing the answer"})
-    result = state["result"]
-    seen = {
-        "columns": result["columns"],
-        "row_count": len(result["rows"]),
-        "rows": result["rows"][:ROWS_FOR_MODEL],
-        "truncated": result["truncated"] or len(result["rows"]) > ROWS_FOR_MODEL,
-    }
-    async for text in runtime.context.model.answer(state["question"], state["sql"], seen):
-        runtime.stream_writer({"type": "token", "text": text})
-    return {"status": "answered"}
+    again = state["drafts"] > 0
+    runtime.stream_writer({"type": "step", "id": "answer", "label": "Correcting the answer" if again else "Writing the answer"})
+    evidence, result = {}, state["result"]
+    if result:
+        evidence = {
+            "sql": state["sql"], "columns": result["columns"], "row_count": len(result["rows"]),
+            "rows": result["rows"][:ROWS_FOR_MODEL],
+            "truncated": result["truncated"] or len(result["rows"]) > ROWS_FOR_MODEL,
+        }
+    if state["passages"]:
+        evidence["pages"] = [p for p in _numbered(state["passages"]) if not state["behind"] or p["number"] in state["behind"]]
+    if state.get("earlier"):
+        evidence["earlier_question"] = state["earlier"][-1]["question"]
+    if state["problems"]:
+        evidence["problems"] = state["problems"]
+    if again:
+        runtime.stream_writer({"type": "restart"})
+    text = ""
+    async for piece in runtime.context.model.answer(state["question"], evidence):
+        text += piece
+        runtime.stream_writer({"type": "token", "text": piece})
+    return {"text": text, "drafts": state["drafts"] + 1}
+
+
+async def verify(state: State, runtime: Runtime[Context]):
+    runtime.stream_writer({"type": "step", "id": "verify", "label": "Checking every figure"})
+    problems = check_answer(state["text"], state["question"], state["result"], state["passages"], state["sql"],
+                            state["behind"])
+    if problems and state["result"] and state["drafts"] < 2 and any(p.startswith("Not found") for p in problems):
+        # The writer needed a figure that no query computed. Ask for a query that returns it.
+        failure = {"sql": state["sql"], "error": f"The answer needs figures these rows do not contain. {problems[0]} "
+                                                 "Return every figure the question asks for as a column."}
+        return {"problems": problems, "failures": [*state["failures"], failure]}
+    return {"problems": problems}
+
+
+async def finish(state: State, runtime: Runtime[Context]):
+    runtime.stream_writer({"type": "checked", "problems": state["problems"]})
+    return {"status": "answered", **_remember(state, state["text"])}
+
+
+async def clarify(state: State, runtime: Runtime[Context]):
+    # Everything before interrupt() runs again on resume, so nothing is emitted here.
+    reply = interrupt({"question": state["message"] or "Could you say more precisely what to measure?"})
+    return {"question": f"{state['question']}\n(You asked: {state['message']}\nThe user replied: {reply})",
+            "clarified": state["clarified"] + 1}
 
 
 async def reply(state: State, runtime: Runtime[Context]):
-    """End without a result: ask the user, say what is missing, or admit the query failed."""
-    if state["action"] == "query":
-        status, text = "failed", "I could not write a working query for this. Try naming the columns you need."
-    elif state["action"] == "clarify":
-        status, text = "needs_input", state["message"] or "Could you say more precisely what to measure?"
+    """End without a result: say what is missing, or admit that no working query was found."""
+    if state["action"] == "cannot_answer":
+        status, text = "not_in_data", state["message"] or "The tables and documents do not contain that information."
     else:
-        status, text = "not_in_data", state["message"] or "These tables do not contain that information."
+        status, text = "failed", "I could not work this out from the files. Try naming the columns or documents you mean."
+    if state["drafts"]:
+        runtime.stream_writer({"type": "restart"})
     runtime.stream_writer({"type": "token", "text": text})
-    return {"status": status}
+    return {"status": status, **_remember(state, text)}
 
 
-def after_plan(state: State):
-    return "run_sql" if state["action"] == "query" else "reply"
+def _remember(state, text):
+    turn = {"question": state["question"], "answer": text[:800]}
+    if state["result"]:
+        turn["sql"] = state["sql"][:1500]
+    return {"earlier": [*state.get("earlier", []), turn][-KEEP_TURNS:]}
+
+
+def after_plan(state: State, runtime: Runtime[Context]):
+    action = state["action"]
+    if action == "search" and runtime.context.search and state["rounds"] < MAX_SEARCHES:
+        return "search"
+    if action == "query":
+        return "run_sql"
+    if action == "answer" and state["passages"]:
+        return "answer"
+    if action == "clarify" and state["clarified"] < MAX_CLARIFY:
+        return "clarify"
+    return "reply"
 
 
 def after_query(state: State):
@@ -110,28 +219,39 @@ def after_query(state: State):
     return "plan" if len(state["failures"]) <= MAX_REPAIRS else "reply"
 
 
-def build():
+def after_verify(state: State):
+    if not state["problems"] or state["drafts"] >= 2:
+        return "finish"
+    requery = state["result"] and state["failures"] and state["failures"][-1]["sql"] == state["sql"]
+    return "plan" if requery else "answer"
+
+
+def build(checkpointer):
     graph = StateGraph(State, context_schema=Context)
-    for node in (plan, run_sql, answer, reply):
+    for node in (plan, search, run_sql, answer, verify, finish, clarify, reply):
         graph.add_node(node.__name__, node)
     graph.add_edge(START, "plan")
-    graph.add_conditional_edges("plan", after_plan, ["run_sql", "reply"])
+    graph.add_conditional_edges("plan", after_plan, ["search", "run_sql", "answer", "clarify", "reply"])
+    graph.add_edge("search", "plan")
     graph.add_conditional_edges("run_sql", after_query, ["answer", "plan", "reply"])
-    graph.add_edge("answer", END)
+    graph.add_edge("answer", "verify")
+    graph.add_conditional_edges("verify", after_verify, ["plan", "answer", "finish"])
+    graph.add_edge("clarify", "plan")
+    graph.add_edge("finish", END)
     graph.add_edge("reply", END)
-    return graph.compile()
+    return graph.compile(checkpointer=checkpointer)
 
 
-GRAPH = build()
-
-
-async def ask(question, engine, model):
-    """Yield progress events and finish with {"type": "done", "status": ...}."""
-    status = "failed"
-    async for mode, event in GRAPH.astream({"question": question}, context=Context(engine, model),
-                                           stream_mode=["custom", "values"]):
-        if mode == "custom":
-            yield event
-        else:
-            status = event.get("status", status)
-    yield {"type": "done", "status": status, "mode": "model"}
+async def ask(graph, thread, question, context):
+    """Yield progress events, ending with {"type": "done"}. A waiting clarification takes `question` as its reply."""
+    config = {"configurable": {"thread_id": thread}}
+    waiting = (await graph.aget_state(config)).interrupts
+    data = Command(resume=question) if waiting else fresh(question)
+    async for event in graph.astream(data, config, context=context, stream_mode="custom", durability="exit"):
+        yield event
+    state = await graph.aget_state(config)
+    if state.interrupts:
+        yield {"type": "token", "text": state.interrupts[0].value["question"]}
+        yield {"type": "done", "status": "needs_input", "mode": "model"}
+    else:
+        yield {"type": "done", "status": state.values["status"], "mode": "model"}

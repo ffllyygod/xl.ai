@@ -119,3 +119,8 @@ Each phase is its own branch: small commits pushed as work lands, then a PR merg
 - **Must-have tests:** `0.10 + 0.20 = 0.30` exactly; SQL guard rejects writes, multiple statements, file-reading functions and unknown tables; repair loop stops at 2; interrupt resumes in a new process; invented number or citation is caught; two-workspace isolation; malformed CSV and scanned PDF give clear errors.
 - **Every phase:** open the preview URL in a real browser at 1440 and 390 px, run the exit scenario, check console and function logs.
 - **Before calling it done:** run evals against the live model, then on production: open demo → ask the combined question → open the cited page → sign up → upload → ask → delete the source and confirm it is gone.
+
+## Changes after approval
+
+- **Phase 2, search:** full-text only. NVIDIA's `nemotron-3.5-embed-1b` and `-8b` answered "DEGRADED function cannot be invoked" and the older ones 404. No vector column was created, because its dimension is unknown. Add pgvector once a provider is available.
+- **Phase 2, home page:** a 3D field of the demo invoices replaced the dot terrain, on request.

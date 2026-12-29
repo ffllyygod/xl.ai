@@ -9,6 +9,7 @@
     "backend": {
       "root": "backend",
       "entrypoint": "main:app",
+      "buildCommand": "python -m xlai.migrate",
       "functions": {
         "main.py": { "maxDuration": 120, "excludeFiles": "{tests/**,scripts/**}" }
       }

@@ -10,23 +10,36 @@ In active rebuild. The [design](docs/superpowers/specs/2026-12-29-data-document-
 |---|---|
 | 0. Clean base | Done |
 | 1. Live answers over tables | Done, [live demo](https://xl-ai.vercel.app) |
-| 2. Documents and combined questions | Next |
-| 3. Accounts and uploads | Planned |
+| 2. Documents and combined questions | Done |
+| 3. Accounts and uploads | Next |
 | 4. Company definitions, charts, saved reports | Planned |
 | 5. Published evals | Planned |
 
 ## How an answer is made
 
-1. The model turns the question into one SQL query. It sees column names, types and short category lists, not whole files.
-2. `backend/xlai/guard.py` accepts a single read-only `SELECT` over known tables and functions.
-3. DuckDB runs it in a throwaway database with file and network access switched off.
-4. The model describes at most 50 result rows. The page shows the query and rows, and links figures to their cells.
+1. The model sees column names, types and document names, not whole files. If a contract or policy matters, Postgres full-text search returns the matching pages.
+2. The model writes one SQL query. Values from a document are copied into it, and code rejects the query if a copied value is on none of those pages.
+3. `backend/xlai/guard.py` accepts a single read-only `SELECT` over known tables and functions. DuckDB runs it in a throwaway database with file and network access switched off.
+4. The model describes at most 50 result rows. It may cite only pages whose values the query used.
+5. `backend/xlai/verify.py` looks up every figure and citation of the answer in the rows and pages. A problem gets one correction, then a visible warning.
 
-A failed query returns to the model twice at most. If the model is unavailable, simple column questions are calculated directly. The DuckDB settings reduce risk but are not a full sandbox, so an operating system sandbox is required before real company data.
+If the question is unclear, the graph pauses, asks, and continues from the reply, on any server instance. A failed query returns to the model twice at most. If the model is unavailable, simple column questions are calculated directly.
+
+**What the check does not prove.** It finds invented or miscopied figures. It cannot tell whether the query asked the right thing, so the query is always shown. Measured accuracy follows in phase 5.
+
+**Known limits.** Document search matches words, not meaning: vector search is postponed because the embedding models tried at NVIDIA were unavailable. The DuckDB settings reduce risk but are not a full sandbox, so an operating system sandbox is required before real company data.
 
 ## Run locally
 
 Needs [uv](https://docs.astral.sh/uv/) and Node 24. Copy `.env.example` to `.env.local` and add a key to use a model.
+
+Documents and conversations that survive a restart need Postgres. Without `DATABASE_URL`, only table questions work.
+
+```bash
+docker run -d --name xlai-pg -e POSTGRES_PASSWORD=dev -p 127.0.0.1:5544:5432 postgres:17-alpine
+export DATABASE_URL=postgresql://postgres:dev@127.0.0.1:5544/postgres
+cd backend && uv run python -m xlai.migrate
+```
 
 ```bash
 cd backend && uv run --env-file ../.env.local uvicorn main:app --port 8000
@@ -42,7 +55,7 @@ cd backend && uv run python -m unittest discover -s tests
 cd client && npm test && npm run lint && npm run build
 ```
 
-No test calls a model provider.
+No test calls a model provider. Set `TEST_DATABASE_URL` to include the Postgres tests, as CI does.
 
 ## Earlier version
 

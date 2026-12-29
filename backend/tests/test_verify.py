@@ -1,0 +1,45 @@
+import unittest
+from decimal import Decimal
+
+from xlai.verify import check_answer, check_copied_values, pages_behind
+
+RESULT = {"rows": [["INV-0053", "Northwind Packaging", "201297.84", 54.24, "2026-07-09"], ["INV-0013", "Line 7B", "382.40", 5, None]]}
+PAGES = [{"name": "contract.pdf", "page": 2, "text": "Bearing set: EUR 23.90 per set. Notice: 90 days."}]
+
+
+class AnswerTests(unittest.TestCase):
+    def test_supported_answers_pass(self):
+        for answer in ("Northwind Packaging leads with 201,297.84 EUR (54.24%).", "About 54% of spend.", "It was 54.2%.",
+                       "The top 3 include INV-0053.", "2 invoices matched.", "Paid on 2026-07-09.", "Paid on 9 July 2026.",
+                       "Line 7B cost 382.4 EUR.", "The rate is EUR 23.90 [1].", "Late by more than 10 days."):
+            with self.subTest(answer):
+                self.assertEqual(check_answer(answer, "More than 10 days late?", RESULT, PAGES), [])
+
+    def test_invented_figures_are_caught(self):
+        for answer in ("Total 201,298.84 EUR.", "About 200,000 EUR.", "3 invoices matched.", "A share of 55%.",
+                       "Spend was 382.41.", "It rose -54.24%.", "INV-0054 cost 999."):
+            with self.subTest(answer):
+                self.assertTrue(check_answer(answer, "How much?", RESULT, PAGES))
+
+    def test_citations_must_exist(self):
+        self.assertIn("[4]", check_answer("Notice is 90 days [1, 4].", "Notice?", None, PAGES)[0])
+        self.assertIn("cites none", check_answer("Notice is 90 days.", "Notice?", None, PAGES)[0])
+        joined = "WITH r(p) AS (VALUES (23.90)) SELECT * FROM r"
+        self.assertIn("cites none", check_answer("It is 382.40.", "How much?", RESULT, PAGES, joined, [1])[0])
+        self.assertEqual(check_answer("It is 382.40.", "How much?", RESULT, PAGES, "SELECT total FROM t"), [])
+
+    def test_only_pages_behind_the_query_may_be_cited(self):
+        pages = [*PAGES, {"name": "policy.pdf", "page": 2, "text": "Dispute more than 5%. Above EUR 20,000 ask the director."}]
+        rates = "WITH r(p) AS (VALUES (CAST(23.90 AS DECIMAL(18, 2)))) SELECT ROUND(p, 5) FROM r LIMIT 5"
+        self.assertEqual(pages_behind(rates, pages, ""), [1])
+        self.assertEqual(pages_behind("SELECT id FROM t WHERE total > 20000", pages, "Who asks the director?"), [2])
+        self.assertEqual(pages_behind("SELECT id FROM t WHERE total > 20000", pages, "Which are above 20,000?"), [])
+        self.assertIn("Cite only", check_answer("It is 382.40 [2].", "How much?", RESULT, pages, rates, [1])[0])
+
+    def test_rates_copied_into_sql_must_be_in_a_page(self):
+        for sql in ("WITH r(item, rate) AS (VALUES ('Bearing set', CAST({} AS DECIMAL(18, 2)))) SELECT ROUND(rate, 2) FROM r",
+                    "WITH r AS (SELECT 'Bearing set' AS item, {} AS rate UNION ALL SELECT 'x', 90) SELECT * FROM r",
+                    "SELECT CASE WHEN item = 'Bearing set' THEN {} ELSE 0 END AS rate FROM t WHERE price > 7"):
+            with self.subTest(sql):
+                self.assertEqual(check_copied_values(sql.format("23.90"), PAGES, ""), [])
+                self.assertEqual(check_copied_values(sql.format("29.30"), PAGES, ""), [Decimal("29.30")])

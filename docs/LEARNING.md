@@ -35,3 +35,15 @@ Open http://127.0.0.1:5173/ for the current React app. The existing xl-ai-local 
 The legacy Flask app was tagged `archive/legacy-flask`, checked on GitHub, then removed from main. It relied on the retired Assistants API and ran model-written Python inside the server process. The client went from 111 source files to the 7 the page really uses, and lint now passes for the whole client. The product is named xl.ai throughout. The local account database moved to ~/.local/share/xl-ai, so accounts from the earlier local edition need to be created again.
 
 **Interview question: why delete working-looking code?** It could not run without a service that no longer exists, and nobody could tell which code was live. A verified tag keeps it recoverable without that cost.
+
+## Documents and checked answers
+
+**How does a combined question work?** Search returns contract pages. The model copies the rates into a `VALUES` list and joins it to the invoices, so the comparison still runs in SQL over every row. `verify.py` compares each copied number with the pages before the query may run.
+
+**Why check with code and not with a second model?** A lookup is cheap, repeatable and cannot be talked into agreeing. In live tests it caught a total the model had added up itself. The number happened to be right, but no query had computed it, so the graph asked for a query that does.
+
+**What did it miss?** Once the model applied a 5% tolerance from the policy that nobody had asked about, and listed 5 of 7 invoices. Every figure shown was real, so the check passed. A prompt rule fixed that case. Only evals can measure how often such cases happen.
+
+**Why LangGraph here?** `interrupt()` stores the paused run in Postgres. The reply may reach another server instance and still continue. A test resumes with a separate graph and connection pool to prove it.
+
+**Interview question: how do you stop wrong citations?** Do not ask the model which source it used. The query contains the values, so code traces each one to its page and offers only those pages for citing.
