@@ -10,6 +10,7 @@
 A saved report starts at search or run_sql. It reaches plan only if its query no longer fits the files.
 """
 import asyncio
+import math
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -94,6 +95,8 @@ def _plain(value):
         return f"{whole}.{decimals[:2]}{decimals[2:].rstrip('0')}" if decimals else whole
     if isinstance(value, (date, datetime)):
         return value.isoformat()
+    if isinstance(value, float) and math.isfinite(value):
+        return float(f"{value:.12g}")  # An average of 2811.415 arrives as 2811.4150000000004.
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
     return str(value)
