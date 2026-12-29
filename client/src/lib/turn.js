@@ -1,9 +1,9 @@
 // One question and everything that arrived for it so far.
-export const begin = (id, question, extra) => ({ id, question, text: '', sent: [], running: true, step: 'Sending the question', ...extra })
+export const begin = (id, question, extra) => ({ id, question, text: '', sent: [], steps: [], running: true, step: 'Sending the question', ...extra })
 
 export function apply(turn, event) {
   switch (event.type) {
-    case 'step': return { ...turn, step: event.label }
+    case 'step': return { ...turn, step: event.label, steps: [...turn.steps, event.label] }
     case 'sql': return { ...turn, sql: event.sql }
     case 'rows': return { ...turn, result: event }
     case 'token': return { ...turn, text: turn.text + event.text }

@@ -59,6 +59,7 @@ dist/
 *.sw?
 *.csv
 *.png
+!/docs/*.png
 *.xlsx
 *.xls
 *.jpeg

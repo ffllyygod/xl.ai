@@ -84,7 +84,7 @@
 .replies button:hover{background:var(--find);border-color:var(--find);color:var(--ink)}
 
 /* The check */
-.site>.check{padding-block:clamp(72px,11vh,130px);background:#ece8f1}
+.site>.check{padding-block:clamp(72px,11vh,130px);background:var(--mist)}
 .trial{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:clamp(32px,5vw,80px);margin-top:clamp(36px,6vh,64px);align-items:start}
 .claim p{font-size:clamp(26px,3vw,42px);line-height:1.5;letter-spacing:-.025em}
 .claim input,.term input{font:inherit;letter-spacing:inherit;text-align:center;color:var(--find-ink);background:#fff;border:2px solid #b9b1c4;border-radius:9px;padding:0 .12em;line-height:1.25;font-variant-numeric:tabular-nums}
@@ -165,7 +165,7 @@
 .measured .caption{max-width:78ch;font-size:17px}
 
 /* Close */
-.site>.close{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:clamp(40px,6vw,96px);padding-block:clamp(72px,11vh,130px);background:#ece8f1;align-items:start}
+.site>.close{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:clamp(40px,6vw,96px);padding-block:clamp(72px,11vh,130px);background:var(--mist);align-items:start}
 .close form{display:flex;align-items:center;background:#fff;border:2px solid var(--ink);border-radius:14px;padding:7px 7px 7px 20px;margin:34px 0 18px}
 .close form:focus-within{border-color:var(--find-ink)}
 .close input{flex:1;min-width:0;outline:none!important;font-size:19px;text-overflow:ellipsis;background:none}

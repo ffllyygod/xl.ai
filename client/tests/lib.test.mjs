@@ -5,7 +5,8 @@ import { arrange, totals, views } from '../src/lib/field.js'
 import { chartOf, compact, ticks } from '../src/lib/chart.js'
 import { summary } from '../src/lib/sent.js'
 import { ask, createEventParser } from '../src/lib/events.js'
-import { address, citedPages, columnLetter, formatNumber, linkCells, markFigures, splitCitations, unwrap } from '../src/lib/cells.js'
+import { apply, begin } from '../src/lib/turn.js'
+import { address, citedPages, columnLetter, formatNumber, grouped, linkCells, markFigures, splitCitations, unwrap } from '../src/lib/cells.js'
 
 test('events survive any chunk boundary', () => {
   const stream = 'event: token\ndata: {"type":"token","text":"a\\nb"}\n\n: keep-alive\n\nevent: done\ndata: {"type":"done"}\n\n'
@@ -127,7 +128,7 @@ test('results over time become lines in the order of time', () => {
 
 test('other results become bars of the figure they are sorted by', () => {
   const spend = chartOf(table(['month', 'invoice_count', 'total_eur'], [false, true, true], [['2026-01', 5, 9], ['2026-02', 7, 3], ['2026-03', 6, 8]]))
-  assert.equal(spend.measures[spend.first].name, 'total eur')
+  assert.equal(spend.measures[spend.first].name, 'total in EUR')
   const bars = chartOf(table(['supplier', 'invoice_no', 'invoices', 'total'], [false, true, true, true], [['A', 7, 3, 90], ['B', 8, 9, 50], ['C', 2, 4, 10]]))
   assert.deepEqual([bars.kind, bars.measures.map(m => m.name), bars.first], ['bars', ['invoices', 'total'], 1])
   const pairs = chartOf(table(['supplier', 'item', 'n'], [false, false, true], [['A', 'x', 1], ['A', 'y', 2], ['B', 'x', 3]]))
@@ -161,4 +162,14 @@ test('a mistake in our own code is not called a lost connection', async t => {
   await assert.rejects(ask('hello', 't', () => { throw new TypeError('ours') }), /ours/)
   globalThis.fetch.mock.mockImplementation(async () => { throw new TypeError('Failed to fetch') })
   await assert.rejects(ask('hello', 't', () => {}), /connection was lost/)
+})
+
+test('amounts in a sentence are grouped, years and codes are not', () => {
+  assert.equal(grouped('INV-0077 of 2026: EUR 47512.03, then 1234567.80 and 12,940.35.'), 'INV-0077 of 2026: EUR 47,512.03, then 1,234,567.80 and 12,940.35.')
+  assert.equal(grouped('version 1234.5.6, code A1234.50, 1234.50kg, 950.25'), 'version 1234.5.6, code A1234.50, 1234.50kg, 950.25')
+})
+
+test('a turn keeps every step it went through', () => {
+  const turn = ['Planning', 'Running'].reduce((t, label) => apply(t, { type: 'step', label }), begin(1, 'q'))
+  assert.deepEqual([turn.steps, turn.step], [['Planning', 'Running'], 'Running'])
 })
