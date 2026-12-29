@@ -6,6 +6,7 @@ import tempfile
 import threading
 from dataclasses import dataclass
 from datetime import date
+from functools import cached_property
 from pathlib import Path
 
 import duckdb
@@ -53,7 +54,7 @@ def parse(text, delimiter=","):
             if not row:
                 continue
             if len(row) != len(headers):
-                raise ValueError(f"Column count changed near line {reader.line_num}.")
+                raise ValueError(f"Line {reader.line_num} has {len(row)} columns, but the first row has {len(headers)}.")
             if len(rows) >= MAX_ROWS:
                 raise ValueError("Use at most 100,000 rows.")
             rows.append([cell.strip() for cell in row])
@@ -86,8 +87,16 @@ def table_name(filename):
     return f"t_{name}" if name[0].isdigit() else name
 
 
-def read_table(filename, text):
-    headers, rows = parse(text, "\t" if filename.casefold().endswith(".tsv") else ",")
+def _delimiter(filename, text):
+    if filename.casefold().endswith(".tsv"):
+        return "\t"
+    # Excel writes semicolons in countries that use a decimal comma.
+    first = text.split("\n", 1)[0]
+    return ";" if first.count(";") > first.count(",") else ","
+
+
+def read_table(filename, text, delimiter=None):
+    headers, rows = parse(text, delimiter or _delimiter(filename, text))
     types = [_column_type(row[i] for row in rows) for i in range(len(headers))]
     return Table(table_name(filename), filename, headers, types, rows)
 
@@ -150,6 +159,7 @@ class Engine:
             timer.cancel()
         return Result(columns, [list(r) for r in rows[:limit]], len(rows) > limit)
 
+    @cached_property
     def schema(self):
         """Describe tables for the model: names, types, blanks and small category lists."""
         described = []

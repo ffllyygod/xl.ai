@@ -27,7 +27,7 @@ const faq = [
   ['What data is in the demo?', 'Invented supplier invoices for 2026, six invented contracts and a purchasing policy. No real company, person or price appears in them.'],
   ['Who does the arithmetic?', 'The database. A language model writes a read-only query, the database runs it over every row, and the model describes the result.'],
   ['What if the answer contains a wrong figure?', 'Each figure is compared with the rows and pages behind it. If one is missing there, the answer is corrected once. If it is still missing, you see a warning that names the figure. This does not prove that the query itself was the right one, so the query is always shown.'],
-  ['Can I use my own files?', 'Not yet. Uploads will arrive together with accounts, so that your files stay in your own workspace.'],
+  ['Can I use my own files?', 'Yes, in your own workspace after signing in. This is a trial, so add only invented or public files: parts of them are sent to a language model hosted by NVIDIA, which may use them to improve its products. Removing a file deletes everything that was read from it.'],
 ]
 
 function describe(i) {
@@ -124,7 +124,7 @@ export default function Home() {
       <header>
         <Brand href="#top"/>
         <nav><a href="#proof">Sources</a><a href="#steps">How it works</a><a href="#faq">Questions</a></nav>
-        <Link className="open" to="/demo">Open the demo</Link>
+        <div className="doors"><Link to="/workspace">Sign in</Link><Link className="open" to="/demo">Open the demo</Link></div>
       </header>
       <div className="words">
         <h1>Ask across your spreadsheets and contracts</h1>

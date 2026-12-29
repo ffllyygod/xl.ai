@@ -47,3 +47,13 @@ The legacy Flask app was tagged `archive/legacy-flask`, checked on GitHub, then 
 **Why LangGraph here?** `interrupt()` stores the paused run in Postgres. The reply may reach another server instance and still continue. A test resumes with a separate graph and connection pool to prove it.
 
 **Interview question: how do you stop wrong citations?** Do not ask the model which source it used. The query contains the values, so code traces each one to its page and offers only those pages for citing.
+
+## Accounts and isolation
+
+**How does the server know whose data to use?** Clerk signs a short-lived token. The server checks the signature, issuer, expiry and site, then takes the workspace from the token. The browser never says which workspace it wants, so there is nothing to tamper with.
+
+**Why check the site when the signature is valid?** One Clerk instance can serve several sites. Without the check, a token issued for another site would work here. The allowed list comes from server settings, not from a request header, because a caller can write headers.
+
+**Why does removing one file delete every conversation?** LangGraph saves its state after each turn, including the rows and pages behind an answer. A deleted file would live on in there. A test uploads a unique word, asks about it, removes the file and searches every table for that word.
+
+**Interview question: why are limits in Postgres and not in memory?** Vercel runs several server instances. Each would count from zero and allow the full amount. One `INSERT ... ON CONFLICT DO UPDATE` counts for all of them without a race.

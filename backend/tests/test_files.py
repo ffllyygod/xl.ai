@@ -1,0 +1,75 @@
+import io
+import unittest
+import zipfile
+from datetime import date, datetime
+
+from openpyxl import Workbook
+
+from xlai.files import read_file, unique_names
+from xlai.suggest import questions
+from xlai.tables import Engine
+
+
+def workbook(**sheets):
+    book = Workbook()
+    book.remove(book.active)
+    for title, rows in sheets.items():
+        sheet = book.create_sheet(title)
+        for row in rows:
+            sheet.append(row)
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue()
+
+
+class FileTests(unittest.TestCase):
+    def test_excel_values_keep_their_meaning(self):
+        content = workbook(Costs=[[], ["Day", "Cost", "Paid", "Note"], [datetime(2026, 1, 2), 0.1 + 0.2, True, 'say "hi", ok'],
+                                  [date(2026, 1, 3), 1e-7, False, None], [None, None, None, None]])
+        [table] = read_file("Costs 2026.xlsx", content).tables
+        self.assertEqual((table.name, table.source), ("costs_2026", "Costs 2026.xlsx"))
+        self.assertEqual(table.rows, [["2026-01-02", "0.3", "TRUE", 'say "hi", ok'], ["2026-01-03", "0.0000001", "FALSE", ""]])
+        self.assertEqual(table.types, ["DATE", "DECIMAL(38,7)", "VARCHAR", "VARCHAR"])
+
+    def test_every_visible_sheet_becomes_a_table(self):
+        book = read_file("Book.xlsx", workbook(North=[["n"], [1]], South=[["n"], [2]], Empty=[]))
+        self.assertEqual([(t.name, t.source) for t in book.tables], [("book_north", "Book.xlsx, North"), ("book_south", "Book.xlsx, South")])
+        with Engine(book.tables) as engine:
+            self.assertEqual(engine.run("SELECT * FROM book_south").rows, [[2]])
+
+    def test_unusable_files_explain_why(self):
+        bomb = io.BytesIO()
+        with zipfile.ZipFile(bomb, "w", zipfile.ZIP_DEFLATED) as packed:
+            packed.writestr("xl/workbook.xml", b"0" * 61 * 1024 * 1024)
+        fake = io.BytesIO()
+        with zipfile.ZipFile(fake, "w") as packed:
+            packed.writestr("a.txt", "hi")
+        for name, content, reason in (
+                ("a.exe", b"x", "Use a CSV"), ("../a", b"x", "Use a CSV"), ("a" * 130 + ".csv", b"x", "120"), ("a.csv", b"", "not empty"),
+                ("a.csv", b"x" * (4 * 1024 * 1024 + 1), "4 MB"), ("a.csv", "n\nZ\xfcrich".encode("cp1252"), "UTF-8"),
+                ("a.xlsx", b"PK not a zip", "damaged"), ("a.xlsx", fake.getvalue(), "damaged"), ("a.xlsx", bomb.getvalue(), "too large"),
+                ("a.xlsx", workbook(S=[]), "no visible sheet"), ("a.xlsx", workbook(S=[["Report"], ["a", "b"]]), "wider"),
+                ("a.xlsx", workbook(S=[["a", "a"], [1, 2]]), "Sheet “S”: Column names"),
+                ("a.xlsx", workbook(S=[["a", "b"], [1, "=A2*2"]]), "formulas without saved results")):
+            with self.subTest(reason), self.assertRaisesRegex(ValueError, reason):
+                read_file(name, content)
+
+    def test_names_are_cleaned_and_unique(self):
+        self.assertEqual(read_file("C:\\temp\\or\u202eders.csv", b"n\n1").name, "orders.csv")
+        tables = [read_file(n, b"n\n1").tables[0] for n in ("a b.csv", "a-b.csv", "order.csv", "数据.csv")]
+        self.assertEqual([t.name for t in unique_names(tables, {"a_b"})], ["a_b_2", "a_b_3", "t_order", "t_table"])
+
+    def test_semicolon_csv(self):
+        [table] = read_file("eu.csv", "Name;Preis\nA;1.5\n".encode()).tables
+        self.assertEqual(table.headers, ["Name", "Preis"])
+
+    def test_suggestions_use_the_columns(self):
+        [table] = read_file("s.csv", b"order_id,region,sold,total_eur\n1,N,2026-01-01,5\n2,N,2026-01-02,6\n3,S,2026-02-01,7\n4,S,2026-02-02,7").tables
+        described = {"label": table.source, "headers": table.headers, "types": table.types, "preview": table.rows}
+        self.assertEqual(questions([described], [{"name": "p.pdf"}]), [
+            "Which region has the highest total eur?", "How does total eur change by month?", "What is the average total eur?",
+            "What are the main points of p.pdf?"])
+
+
+if __name__ == "__main__":
+    unittest.main()

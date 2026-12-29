@@ -15,7 +15,7 @@ export function createEventParser(onEvent) {
 // The server sends a keep-alive every 15 seconds, so a longer silence means that the connection is gone.
 const SILENCE = 20000
 
-export async function ask(question, thread, onEvent, signal, silence = SILENCE) {
+export async function ask(question, thread, onEvent, signal, { path = '/api/ask', token, silence = SILENCE } = {}) {
   const line = new AbortController()
   const stop = () => line.abort()
   signal?.addEventListener('abort', stop)
@@ -26,9 +26,10 @@ export async function ask(question, thread, onEvent, signal, silence = SILENCE) 
   }
   try {
     alive()
-    const response = await fetch('/api/ask', {
+    const login = token ? { Authorization: `Bearer ${await token()}` } : {}
+    const response = await fetch(path, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...login },
       body: JSON.stringify({ question, thread }),
       signal: line.signal,
     })

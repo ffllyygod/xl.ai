@@ -18,6 +18,7 @@ class Passage:
 
 
 def _tidy(text):
+    text = text.encode("utf-8", "ignore").decode()  # Some PDFs yield half characters that Postgres refuses.
     text = re.sub(r"[ \t]+", " ", text.replace("\r\n", "\n").replace("\0", ""))
     return re.sub(r"\n{3,}", "\n\n", "\n".join(line.strip() for line in text.split("\n"))).strip()
 

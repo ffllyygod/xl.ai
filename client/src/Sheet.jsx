@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import Files from './Files'
 import { columnLetter, formatNumber, markFigures, unwrap } from './lib/cells'
 
 function Grid({ columns, numeric, rows, marked }) {
@@ -49,30 +50,41 @@ function Pages({ document, page, turn }) {
   </div>
 }
 
-export default function Sheet({ tables, documents, turn, tab, onTab, marked, page }) {
+// The demo gives a link to each PDF. Private files need a login, so there `pdf` opens the file itself and may fail.
+function Open({ document, page, pdf, isPrivate }) {
+  const [problem, setProblem] = useState('')
+  if (!/\.pdf$/i.test(document.name)) return null
+  if (!isPrivate) return <a href={pdf(document, page)} target="_blank" rel="noreferrer">Open PDF</a>
+  return <button onClick={() => { setProblem(''); pdf(document, page).catch(error => setProblem(error.message)) }}>{problem || 'Open PDF'}</button>
+}
+
+export default function Sheet({ tables, documents, turn, tab, onTab, marked, page, manage, pdf }) {
   const table = tables.find(t => t.name === tab)
   const document = documents.find(d => d.name === tab)
-  const result = table || document ? null : turn?.result
-  const current = table?.name ?? document?.name ?? 'result'
+  const managing = Boolean(manage) && !table && !document && (tab === 'files' || !turn?.result)
+  const result = table || document || managing ? null : turn?.result
+  const current = table?.name ?? document?.name ?? (managing ? 'files' : 'result')
   const active = useRef(null)
   useEffect(() => { active.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [current])
-  const tabs = [...(turn?.result ? [{ id: 'result', label: 'Result' }] : []), ...tables.map(t => ({ id: t.name, label: t.file })),
+  const tabs = [...(manage ? [{ id: 'files', label: 'Your files' }] : []), ...(turn?.result ? [{ id: 'result', label: 'Result' }] : []), ...tables.map(t => ({ id: t.name, label: t.file })),
     ...documents.map(d => ({ id: d.name, label: d.name }))]
   const count = table ? table.rows : result?.rows.length
   const shown = table ? table.preview.length : result?.rows.length
-  const status = document ? (page ? `Page ${page.page} of ${document.pages.length}` : `${document.pages.length} pages`) :
+  const status = document ? (page ? `Page ${page.page} of ${document.pages.length}` : `${document.pages.length} ${document.pages.length === 1 ? 'page' : 'pages'}`) :
     count === undefined ? '' : result?.truncated ? `First ${shown} rows` : shown < count ? `Showing ${shown} of ${count} rows` :
       `${count} ${count === 1 ? 'row' : 'rows'}`
   return <section className="sheet" aria-label="Sources behind the answer">
     {result ? <Formula key={`sql-${turn.id}`} sql={turn.sql}/> : <p className="formula about">
+      {managing && 'Files in this workspace'}
       {table && `${table.file} has ${table.rows} rows and ${table.columns.length} columns`}
       {document && <><span>{page ? 'Marked figures also appear in the answer or its rows' : 'Text of the document'}</span>
-        <a href={`/api/demo/files/${document.name}#page=${page?.page ?? 1}`} target="_blank" rel="noreferrer">Open PDF</a></>}</p>}
+        <Open key={document.name} document={document} page={page?.page ?? 1} pdf={pdf} isPrivate={Boolean(manage)}/></>}</p>}
     {result && <Grid key={`rows-${turn.id}`} {...result} marked={marked}/>}
     {table && <Grid key={`table-${table.name}`} columns={table.columns.map(c => c.name)}
       numeric={table.columns.map(c => /^(BIGINT|DECIMAL)/.test(c.type))} rows={table.preview}/>}
     {document && <Pages key={`pages-${document.name}`} document={document} page={page} turn={turn}/>}
-    {!result && !table && !document && <div/>}
+    {managing && <Files {...manage}/>}
+    {!result && !table && !document && !managing && <div/>}
     <footer>
       <div className="tabs" role="group" aria-label="Sources">
         {tabs.map(({ id, label }) => <button key={id} ref={id === current ? active : null} aria-pressed={id === current} onClick={() => onTab(id)}>{label}</button>)}

@@ -60,6 +60,6 @@ class TableTests(unittest.TestCase):
     def test_schema_lists_small_categories_only(self):
         rows = "\n".join(f"id{i},{'ok' if i % 2 else 'late'}" for i in range(40))
         with Engine([read_table("s.csv", "id,status\n" + rows)]) as engine:
-            columns = engine.schema()[0]["columns"]
+            columns = engine.schema[0]["columns"]
         self.assertNotIn("values", columns[0])
         self.assertEqual(columns[1]["values"], ["late", "ok"])

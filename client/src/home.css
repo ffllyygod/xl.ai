@@ -12,6 +12,8 @@
 .site header{position:relative;z-index:2;display:flex;align-items:center;justify-content:space-between;height:84px;flex:none}
 .site nav{display:flex;gap:32px;font-size:16px;color:var(--soft)}
 .site nav a:hover{color:var(--text)}
+.site .doors{display:flex;align-items:center;gap:22px;font-size:16px}
+.site .doors a:first-child:hover{color:var(--find)}
 .words{position:relative;z-index:1;width:min(100% - 48px,1312px);margin:clamp(10px,3.4vh,44px) auto 0;pointer-events:none;display:grid;grid-template-columns:minmax(0,1fr) 17.5em;gap:40px;align-items:end}
 .words h1{font-size:clamp(42px,5vw,80px);line-height:1.02;font-weight:520;letter-spacing:-.035em;text-wrap:balance}
 .words p{font-size:clamp(17px,1.35vw,20px);line-height:1.45;color:var(--soft);max-width:29ch;padding-bottom:.5em}

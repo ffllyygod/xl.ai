@@ -23,6 +23,8 @@ function apply(turn, event) {
   }
 }
 
+const firstTab = data => data.tables[0]?.name ?? data.documents[0]?.name ?? 'files'
+
 function Line({ text, turn, onMark, onPage }) {
   return splitCitations(text, turn.pages).map((part, i) => part.page ?
     <button key={i} className="cite" title={`${part.page.document}, page ${part.page.page}`}
@@ -56,8 +58,9 @@ function Answer({ turn, onMark, onPage }) {
   </div>
 }
 
-export default function Workspace() {
-  const [demo, setDemo] = useState(null)
+// `load` returns tables, documents and suggested questions. `files` is present when the visitor may change them.
+export default function Workspace({ load, path, token, pdf, files, heading, note, account }) {
+  const [data, setData] = useState(null)
   const [failed, setFailed] = useState(false)
   const [turns, setTurns] = useState([])
   const [view, setView] = useState({ turn: null, tab: 'result', marked: null, page: null })
@@ -73,11 +76,11 @@ export default function Workspace() {
   const waiting = turns.at(-1)?.outcome === 'needs_input'
 
   useEffect(() => {
-    fetch('/api/demo').then(r => r.ok ? r.json() : Promise.reject(r)).then(data => {
-      setDemo(data)
-      setView(v => v.turn ? v : { ...v, tab: data.tables[0].name })
+    load().then(loaded => {
+      setData(loaded)
+      setView(v => v.turn ? v : { ...v, tab: firstTab(loaded) })
     }).catch(() => setFailed(true))
-  }, [])
+  }, [load])
 
   const send = useCallback(async text => {
     if (running.current || text.trim().length < 2) return
@@ -98,13 +101,13 @@ export default function Workspace() {
           if (page) setView({ turn: id, tab: page.document, marked: null, page })
         }
         if (event.type === 'done' && event.status === 'needs_input') input.current?.focus()
-      }, controller.signal)
+      }, controller.signal, { path, token })
     } catch (error) {
       update({ type: 'error', message: controller.signal.aborted ? 'Stopped.' : error.message })
     } finally {
       running.current = null
     }
-  }, [])
+  }, [path, token])
 
   // A question typed on the home page arrives with the navigation and is asked once.
   useEffect(() => {
@@ -120,24 +123,44 @@ export default function Workspace() {
     running.current?.abort()
     thread.current = crypto.randomUUID()
     setTurns([])
-    setView({ turn: null, tab: demo.tables[0].name, marked: null, page: null })
+    setView({ turn: null, tab: firstTab(data), marked: null, page: null })
     input.current?.focus()
   }
+
+  // Deleted files take their conversations with them, on the server and here.
+  const changed = async (action, forget) => {
+    await action()
+    const loaded = await load()
+    setData(loaded)
+    if (!forget) return
+    running.current?.abort()
+    thread.current = crypto.randomUUID()
+    setTurns([])
+    setView({ turn: null, tab: 'files', marked: null, page: null })
+  }
+  const manage = files && data && {
+    files: data.files, limits: data.limits, admin: data.admin, agreed: files.agreed, onAgree: files.onAgree,
+    onAdd: file => changed(() => files.add(file), data.files.some(f => f.name === file.name)),
+    onRemove: id => changed(() => files.remove(id), true),
+    onRemoveAll: () => changed(files.removeAll, true),
+  }
+  const empty = Boolean(manage) && !data.files.length
+  const closed = Boolean(files) && (!data || empty)
   const mark = (turn, { row, column }) => setView({ turn, tab: 'result', marked: { row, column }, page: null })
   const openPage = (turn, page) => setView({ turn, tab: page.document, marked: null, page })
   const shown = turns.find(t => t.id === view.turn)
 
   return <div className="desk">
-    <header><Brand href="/"/><p>Demo with invented companies and figures</p>
-      {turns.length > 0 && <button className="fresh" onClick={restart}>New conversation</button>}</header>
-    <main>
+    <header><Brand href="/"/><p>{note}</p>
+      {turns.length > 0 && <button className="fresh" onClick={restart}>New conversation</button>}{account}</header>
+    <main className={empty ? 'empty' : ''}>
       <section className="talk" aria-label="Conversation">
         <div className="log" tabIndex={0} role="region" aria-label="Questions and answers">
           {!turns.length && <div className="start">
-            <h1>Ask about these invoices and contracts</h1>
-            <p>Every answer comes with the rows and pages behind it.</p>
+            <h1>{heading}</h1>
+            <p>{files && !data && !failed ? 'Opening your workspace…' : empty ? 'Add a spreadsheet or a document to begin.' : 'Every answer comes with the rows and pages behind it.'}</p>
             {failed && <p role="alert">The workspace could not be loaded. Refresh the page to try again.</p>}
-            <ul>{demo?.questions.map(q => <li key={q}><button onClick={() => send(q)}>{q}</button></li>)}</ul>
+            <ul>{data?.questions.map(q => <li key={q}><button onClick={() => send(q)}>{q}</button></li>)}</ul>
           </div>}
           {turns.map(turn => <article key={turn.id} className={shown?.id === turn.id ? 'current' : ''}>
             <h2>{turn.question}</h2>
@@ -150,12 +173,12 @@ export default function Workspace() {
         </div>
         <p className="spoken" aria-live="polite">{busy ? turns.at(-1).step : turns.length ? turns.at(-1).error ?? 'Answer ready' : ''}</p>
         <form onSubmit={e => { e.preventDefault(); send(question) }}>
-          <input ref={input} aria-label={waiting ? 'Your reply' : 'Question'} placeholder={waiting ? 'Type your reply' : turns.length ? 'Ask a follow-up' : 'Ask a question'} value={question} maxLength={500} onChange={e => setQuestion(e.target.value)}/>
+          <input ref={input} aria-label={waiting ? 'Your reply' : 'Question'} placeholder={waiting ? 'Type your reply' : turns.length ? 'Ask a follow-up' : 'Ask a question'} value={question} disabled={closed} maxLength={500} onChange={e => setQuestion(e.target.value)}/>
           {busy ? <button type="button" aria-label="Stop" onClick={() => running.current?.abort()}><Square size={15} fill="currentColor"/></button> :
             <button aria-label="Ask" disabled={question.trim().length < 2}><ArrowUp size={20}/></button>}
         </form>
       </section>
-      {demo && <Sheet tables={demo.tables} documents={demo.documents ?? []} turn={shown} tab={view.tab} marked={view.marked} page={view.page}
+      {data && <Sheet tables={data.tables} documents={data.documents ?? []} manage={manage} pdf={pdf} turn={shown} tab={view.tab} marked={view.marked} page={view.page}
         onTab={tab => setView(v => ({ ...v, tab, marked: null, page: null }))}/>}
     </main>
   </div>

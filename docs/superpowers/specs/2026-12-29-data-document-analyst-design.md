@@ -124,3 +124,6 @@ Each phase is its own branch: small commits pushed as work lands, then a PR merg
 
 - **Phase 2, search:** full-text only. NVIDIA's `nemotron-3.5-embed-1b` and `-8b` answered "DEGRADED function cannot be invoked" and the older ones 404. No vector column was created, because its dimension is unknown. Add pgvector once a provider is available.
 - **Phase 2, home page:** a 3D field of the demo invoices replaced the dot terrain, on request.
+- **Phase 3, uploads:** the rows of a table are stored as CSV text and the original table file is not kept. PDFs and text files are kept for viewing.
+- **Phase 3, deletion:** removing or replacing a file deletes all conversations of the workspace. Saved graph state quotes rows and pages and cannot be split by file.
+- **Phase 3, teams:** Clerk organizations work as shared workspaces but are switched off in the Clerk project, so each account has a personal workspace for now.

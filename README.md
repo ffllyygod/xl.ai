@@ -11,8 +11,8 @@ In active rebuild. The [design](docs/superpowers/specs/2026-12-29-data-document-
 | 0. Clean base | Done |
 | 1. Live answers over tables | Done, [live demo](https://xl-ai.vercel.app) |
 | 2. Documents and combined questions | Done |
-| 3. Accounts and uploads | Next |
-| 4. Company definitions, charts, saved reports | Planned |
+| 3. Accounts and uploads | Done |
+| 4. Company definitions, charts, saved reports | Next |
 | 5. Published evals | Planned |
 
 ## How an answer is made
@@ -24,6 +24,19 @@ In active rebuild. The [design](docs/superpowers/specs/2026-12-29-data-document-
 5. `backend/xlai/verify.py` looks up every figure and citation of the answer in the rows and pages. A problem gets one correction, then a visible warning.
 
 If the question is unclear, the graph pauses, asks, and continues from the reply, on any server instance. A failed query returns to the model twice at most. If the model is unavailable, simple column questions are calculated directly.
+
+## Private workspaces
+
+Sign in at `/workspace` and add CSV, TSV, XLSX, PDF, TXT or MD files: 4 MB each, 20 files and 12 MB in total. Members of a Clerk organization share one workspace. Everyone else has their own.
+
+- **Login:** `backend/xlai/auth.py` verifies Clerk's session token with Clerk's public keys on every request. The backend does not need the secret key.
+- **Isolation:** the workspace comes from the token, never from the request. All storage goes through `backend/xlai/store.py`, where every method takes a workspace. A test signs in two accounts and tries to reach one from the other on every route.
+- **Deletion:** removing a file deletes its rows, its pages and all conversations of the workspace, because conversations quote them. Workspaces unused for 30 days become eligible for automatic deletion.
+- **Limits:** counted in Postgres, so they hold across server instances. The numbers are at the top of `backend/xlai/limits.py`.
+
+**Use invented or public files only.** The hosted model is an NVIDIA trial. Its terms forbid confidential, personal and financial data, and NVIDIA may use what it receives. A pilot with real company data needs a paid model provider first.
+
+## What to know
 
 **What the check does not prove.** It finds invented or miscopied figures. It cannot tell whether the query asked the right thing, so the query is always shown. Measured accuracy follows in phase 5.
 
@@ -46,7 +59,7 @@ cd backend && uv run --env-file ../.env.local uvicorn main:app --port 8000
 cd client && npm ci && npm run dev
 ```
 
-Open the address Vite prints. Check a new key or model with `uv run --env-file ../.env.local python scripts/check_model.py` from `backend/`.
+Accounts also need `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` in `.env.local`, for both the backend and the client. Open the address Vite prints. Check a new key or model with `uv run --env-file ../.env.local python scripts/check_model.py` from `backend/`.
 
 ## Test
 
