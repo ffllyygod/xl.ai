@@ -8,8 +8,15 @@ dependencies = [
   "fastapi>=0.170,<1",
   "langchain-openai>=1.8,<2",
   "langgraph>=1.3,<2",
+  "langgraph-checkpoint-postgres>=3.3,<4",
+  "psycopg[binary,pool]>=3.3,<4",
+  "pypdf>=7,<8",
   "sqlglot>=30,<31",
 ]
 
 [dependency-groups]
-dev = ["httpx", "uvicorn"]
+dev = [
+    "fpdf2>=2.8",
+    "httpx",
+    "uvicorn",
+]
