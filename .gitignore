@@ -21,6 +21,7 @@ coverage/
 # Python specific
 backend/venv/
 venv/
+.venv/
 __pycache__/
 *.pyc
 *.pyo
@@ -88,3 +89,5 @@ desktop.ini
 !/backend/samples/**/*.xlsx
 !/backend/samples/**/*.pdf
 !/backend/tests/fixtures/**
+.vercel
+.env*
