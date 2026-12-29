@@ -4,7 +4,7 @@ import io
 import re
 import tempfile
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from functools import cached_property
 from pathlib import Path
@@ -147,6 +147,16 @@ def combine(tables):
     return found
 
 
+def _same_decimals(tables):
+    """Give all decimal columns the same number of decimals.
+
+    DuckDB rounds 1.25 to 1.3 when a query puts it in one column with a DECIMAL(38,1), without an error.
+    20 digits before the point hold every accepted value and leave room for multiplying.
+    """
+    scale = max((int(k[11:-1]) for t in tables for k in t.types if k.startswith("DECIMAL")), default=0)
+    return [replace(t, types=[f"DECIMAL({20 + scale},{scale})" if k.startswith("DECIMAL") else k for k in t.types]) for t in tables]
+
+
 def text(value):
     return "'" + value.replace("'", "''") + "'"
 
@@ -155,7 +165,7 @@ class Engine:
     """One throwaway database holding only the given tables. Locked after loading."""
 
     def __init__(self, tables):
-        self.tables = list(tables)
+        self.tables = _same_decimals(list(tables))
         if len({t.name for t in self.tables}) != len(self.tables):
             raise ValueError("Two tables share a name. Rename one of the files.")
         self.db = duckdb.connect(":memory:", config={"memory_limit": "512MB", "threads": 1})
