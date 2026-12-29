@@ -1,0 +1,65 @@
+import unittest
+from decimal import Decimal
+
+from xlai.tables import Engine, QueryFailed, read_table
+
+PRICES = "Item,Unit Price,Code,Bought\nA,0.10,007,2026-01-05\nB,0.20,012,2026-02-11\nC,,100,\n"
+
+
+class TableTests(unittest.TestCase):
+    def test_types_come_from_every_value(self):
+        table = read_table("Price list.csv", PRICES)
+        self.assertEqual(table.name, "price_list")
+        self.assertEqual(table.types, ["VARCHAR", "DECIMAL(38,2)", "VARCHAR", "DATE"])
+
+    def test_decimal_sum_is_exact(self):
+        with Engine([read_table("p.csv", PRICES)]) as engine:
+            result = engine.run('SELECT SUM("Unit Price") AS total FROM p')
+        self.assertEqual(result.rows, [[Decimal("0.30")]])
+
+    def test_leading_zeros_survive(self):
+        with Engine([read_table("p.csv", PRICES)]) as engine:
+            self.assertEqual(engine.run("SELECT Code FROM p LIMIT 1").rows, [["007"]])
+
+    def test_quotes_newlines_and_unrelated_schema(self):
+        text = 'Stadt;x,Größe "m"\n"a,\n""b""",12\n'.replace('Größe "m"', '"Größe ""m"""')
+        with Engine([read_table("2 städte.csv", text)]) as engine:
+            name = engine.tables[0].name
+            self.assertEqual(engine.run(f'SELECT * FROM "{name}"').rows, [['a,\n"b"', 12]])
+
+    def test_line_breaks_inside_cells(self):
+        for value in ("x\ny", "x\r\ny", "x\ry"):
+            with self.subTest(value), Engine([read_table("a.csv", f'k,note\n1,"{value}"\n2,plain\n')]) as engine:
+                self.assertEqual(engine.run("SELECT note FROM a ORDER BY k").rows, [[value], ["plain"]])
+
+    def test_row_cap_is_reported(self):
+        text = "n\n" + "\n".join(map(str, range(1, 500)))
+        with Engine([read_table("n.csv", text)]) as engine:
+            result = engine.run("SELECT * FROM n", limit=10)
+        self.assertEqual(len(result.rows), 10)
+        self.assertTrue(result.truncated)
+
+    def test_slow_query_is_stopped(self):
+        text = "n\n" + "\n".join(map(str, range(3000)))
+        with Engine([read_table("n.csv", text)]) as engine:
+            with self.assertRaisesRegex(QueryFailed, "too long"):
+                engine.run("SELECT SUM(a.n*b.n*c.n) FROM n a, n b, n c", seconds=0.3)
+
+    def test_engine_has_no_file_access(self):
+        with Engine([read_table("p.csv", PRICES)]) as engine:
+            for sql in ("SELECT * FROM read_text('/etc/hostname')", "COPY p TO '/tmp/xlai-leak.csv'",
+                        "SET memory_limit='8GB'", "ATTACH '/tmp/xlai.db'"):
+                with self.subTest(sql), self.assertRaises(QueryFailed):
+                    engine.run(sql)
+
+    def test_bad_tables_are_refused(self):
+        for text in ("", "a,b\n1", "a,A\n1,2", 'a\n"b', "a, \n1,2"):
+            with self.subTest(text), self.assertRaises(ValueError):
+                read_table("x.csv", text)
+
+    def test_schema_lists_small_categories_only(self):
+        rows = "\n".join(f"id{i},{'ok' if i % 2 else 'late'}" for i in range(40))
+        with Engine([read_table("s.csv", "id,status\n" + rows)]) as engine:
+            columns = engine.schema()[0]["columns"]
+        self.assertNotIn("values", columns[0])
+        self.assertEqual(columns[1]["values"], ["late", "ok"])

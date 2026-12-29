@@ -1,13 +1,16 @@
+import { lazy, Suspense } from 'react'
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom'
-import { AuthProvider } from './context/AuthProvider'
 import Home from './Home'
 
+const Workspace = lazy(() => import('./Workspace'))
+
 export default function App() {
-  return <AuthProvider>
-    <Router>
+  return <Router>
+    <Suspense fallback={<div style={{ minHeight: '100dvh', background: '#100e16' }}/>}>
       <Routes>
-        <Route path="*" element={<Home />} />
+        <Route path="/demo" element={<Workspace/>}/>
+        <Route path="*" element={<Home/>}/>
       </Routes>
-    </Router>
-  </AuthProvider>
+    </Suspense>
+  </Router>
 }

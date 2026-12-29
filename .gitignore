@@ -21,6 +21,7 @@ coverage/
 # Python specific
 backend/venv/
 venv/
+.venv/
 __pycache__/
 *.pyc
 *.pyo
@@ -84,7 +85,7 @@ desktop.ini
 .vercel/
 
 # Synthetic demo data and test fixtures are part of the repo
-!/samples/**/*.csv
-!/samples/**/*.xlsx
-!/samples/**/*.pdf
-!/tests/fixtures/**
+!/backend/samples/**/*.csv
+!/backend/samples/**/*.xlsx
+!/backend/samples/**/*.pdf
+!/backend/tests/fixtures/**
