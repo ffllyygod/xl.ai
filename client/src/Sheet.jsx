@@ -4,6 +4,7 @@ import Definitions from './Definitions'
 import Files from './Files'
 import Reports from './Reports'
 import Sent from './Sent'
+import Trace from './Trace'
 import { chartOf } from './lib/chart'
 import { columnLetter, formatNumber, markFigures, unwrap } from './lib/cells'
 import { reveal } from './lib/reveal'
@@ -71,6 +72,7 @@ export default function Sheet({ tables, documents, definitions, manage, reports,
     turn?.result && { id: ':result', label: 'Result' }, // Tabs of the answer, of the workspace, then the files.
     chart && { id: ':chart', label: 'Chart' },
     turn?.sent.length > 0 && { id: ':sent', label: 'Sent to the model' },
+    turn?.trace && { id: ':trace', label: 'How it was made' },
     manage && { id: ':files', label: 'Your files', group: 1 },
     reports && { id: ':reports', label: 'Reports', group: 1 },
     definitions && { id: ':definitions', label: 'Definitions', group: 1 },
@@ -87,7 +89,7 @@ export default function Sheet({ tables, documents, definitions, manage, reports,
   const status = document ? (page ? `Page ${page.page} of ${document.pages.length}` : `${document.pages.length} ${document.pages.length === 1 ? 'page' : 'pages'}`) :
     count === undefined ? '' : result?.truncated ? `First ${shown} rows` : shown < count ? `Showing ${shown} of ${count} rows` :
       `${count} ${count === 1 ? 'row' : 'rows'}`
-  const about = { ':files': 'Files in this workspace', ':reports': 'Saved reports', ':definitions': 'Your company’s own words', ':sent': `For “${turn?.question}”` }[current]
+  const about = { ':files': 'Files in this workspace', ':reports': 'Saved reports', ':definitions': 'Your company’s own words', ':sent': `For “${turn?.question}”`, ':trace': `For “${turn?.question}”` }[current]
   return <section className="sheet" aria-label="Sources behind the answer">
     {result ? <Formula key={`sql-${turn.id}`} sql={turn.sql}/> : <p className="formula about">
       {about && <span className="fits">{about}</span>}
@@ -97,6 +99,7 @@ export default function Sheet({ tables, documents, definitions, manage, reports,
     {current === ':result' && <Grid key={`rows-${turn.id}`} {...result} marked={marked}/>}
     {current === ':chart' && <Chart key={`chart-${turn.id}`} chart={chart} rows={result.rows} onCell={cell => onCell(turn.id, cell)}/>}
     {current === ':sent' && <Sent calls={turn.sent}/>}
+    {current === ':trace' && <Trace trace={turn.trace} saved={Boolean(turn.savedAt)}/>}
     {current === ':files' && <Files {...manage}/>}
     {current === ':reports' && <Reports {...reports}/>}
     {current === ':definitions' && <Definitions {...definitions}/>}

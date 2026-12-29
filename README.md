@@ -15,7 +15,7 @@ The contract prices are in PDFs and the charges are in a spreadsheet. xl.ai read
 - **Checks its own answers.** Code looks up every figure and page number in the sources. A figure that is in none of them gets a warning.
 - **Asks when a question is unclear.** "Which supplier is the best?" gets a question back, not a guess.
 - **Says when the files do not contain the answer.**
-- **Shows what left the system.** Every answer lists the exact text that the model received.
+- **Shows its work.** Every answer lists the exact text that the model received, and the time and tokens of each step. [Live numbers](https://xl-ai.vercel.app/system) cover all demo questions.
 - **Keeps company knowledge.** Signed-in teams add their own files, define their terms and save questions as reports.
 
 In the first full test it answered 95% of 135 questions correctly. The same model without the app got 43%. [Every failure is listed](docs/EVALS.md).

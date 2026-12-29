@@ -181,6 +181,7 @@
 .faq p{padding-bottom:22px;font-size:17px;line-height:1.55;color:#4c4556;max-width:56ch}
 .site>footer{display:flex;align-items:center;justify-content:space-between;gap:24px;padding-block:36px 44px;font-size:16px;color:#4c4556}
 .site>footer .brand{color:var(--ink)}
+.site>footer .how{text-decoration:underline;text-underline-offset:4px}
 
 @media(max-width:1100px){
 .opening nav{display:none}

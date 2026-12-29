@@ -43,7 +43,9 @@ function Save({ turn, onSave, onOpen }) {
   </form>
 }
 
-export default function Answer({ turn, onMark, onPage, onTab, onSave }) {
+const when = at => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(new Date(at))
+
+export default function Answer({ turn, onMark, onPage, onTab, onSave, onAgain }) {
   const sources = citedPages(turn.text, turn.pages)
   const lines = turn.text.split('\n').filter(line => line.trim())
   return <div className="answer">
@@ -55,6 +57,7 @@ export default function Answer({ turn, onMark, onPage, onTab, onSave }) {
     {turn.problems && <Checked problems={turn.problems}/>}
     {turn.definitions?.length > 0 && <p className="aside">Uses the definition of {turn.definitions.map((d, i) => <span key={d.term}>{i > 0 && ' and '}
       <button title={d.meaning} onClick={() => onTab(':definitions')}>{d.term}</button></span>)}.</p>}
+    {turn.savedAt && !turn.running && <p className="aside">Someone asked this before, so you see the checked answer from {when(turn.savedAt)}. {onAgain && <button onClick={onAgain}>Ask the model again</button>}</p>}
     {onSave && turn.recipe && !turn.running && <Save turn={turn} onSave={onSave} onOpen={() => onTab(':reports')}/>}
     {turn.mode === 'exact' && <p className="aside">The language model is unavailable, so this was calculated directly. {turn.note}</p>}
   </div>

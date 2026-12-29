@@ -13,6 +13,7 @@ from .files import Upload, to_csv, unique_names
 from .tables import Table
 
 KEEP_THREADS = "7 days"
+KEEP_ANSWERS = "7 days"  # From when it was made, so that a poor answer cannot stay for good by being popular.
 KEEP_WORKSPACES = "30 days"
 MAX_FILES = 20
 MAX_WORKSPACE_BYTES = 12 * 1024 * 1024
@@ -201,6 +202,52 @@ class Store:
         best = sorted(scores, key=lambda key: (-scores[key], key))[:limit]
         return [{k: rows[key][k] for k in ("name", "page", "text")} for key in best]
 
+    async def add_run(self, workspace, run):
+        async with self.pool.connection() as db:
+            await db.execute(
+                "INSERT INTO runs (id, workspace_id, status, mode, saved, warned, seconds, first_word, input_tokens, output_tokens, refused, spans, calls) "
+                "VALUES (%(id)s, %(workspace)s, %(status)s, %(mode)s, %(saved)s, %(warned)s, %(seconds)s, %(first_word)s, %(input)s, %(output)s, "
+                "%(refused)s, %(spans)s, %(calls)s)",
+                {**run, "workspace": workspace, "spans": Jsonb(run["spans"]), "calls": Jsonb(run["calls"])})
+
+    async def run_stats(self, workspace, days=7):
+        """How recent questions went. Times cover answers made by the model, not saved ones."""
+        async with self.pool.connection() as db:
+            total = await (await db.execute(
+                """
+                SELECT count(*) AS questions, count(*) FILTER (WHERE saved) AS saved, count(*) FILTER (WHERE warned) AS warned,
+                    count(*) FILTER (WHERE status = 'answered' AND mode = 'model') AS answered,
+                    count(*) FILTER (WHERE status IN ('error', 'failed') OR mode IN ('rows', 'exact')) AS without_model,
+                    coalesce(sum(refused), 0) AS refused, coalesce(sum(jsonb_array_length(calls)), 0) AS calls,
+                    percentile_cont(0.5) WITHIN GROUP (ORDER BY seconds) FILTER (WHERE made) AS half,
+                    percentile_cont(0.95) WITHIN GROUP (ORDER BY seconds) FILTER (WHERE made) AS most,
+                    percentile_cont(0.5) WITHIN GROUP (ORDER BY first_word) FILTER (WHERE made) AS first_word,
+                    avg(input_tokens) FILTER (WHERE made) AS input, avg(output_tokens) FILTER (WHERE made) AS output,
+                    count(*) FILTER (WHERE made) AS made
+                FROM (SELECT *, status = 'answered' AND mode = 'model' AND NOT saved AS made FROM runs
+                      WHERE workspace_id = %s AND at > now() - make_interval(days => %s)) r
+                """, (workspace, days))).fetchone()
+            steps = await (await db.execute(
+                """
+                SELECT span->>'id' AS id, percentile_cont(0.5) WITHIN GROUP (ORDER BY (span->>'seconds')::real) AS seconds, count(*) AS times
+                FROM runs, jsonb_array_elements(spans) span
+                WHERE workspace_id = %s AND at > now() - make_interval(days => %s) AND NOT saved AND status = 'answered' AND mode = 'model'
+                GROUP BY 1
+                """, (workspace, days))).fetchall()
+        numbers = {k: round(float(v), 2) if k in ("half", "most", "first_word", "input", "output") and v is not None else v for k, v in total.items()}
+        return {"days": days, **numbers, "steps": {s["id"]: {"seconds": round(s["seconds"], 3), "times": s["times"]} for s in steps}}
+
+    async def saved_answer(self, workspace, key):
+        async with self.pool.connection() as db:
+            return await (await db.execute("SELECT events, trace, made_at FROM answers WHERE workspace_id = %s AND key = %s "
+                                           f"AND made_at > now() - interval '{KEEP_ANSWERS}'", (workspace, key))).fetchone()
+
+    async def save_answer(self, workspace, key, events, trace):
+        async with self.pool.connection() as db:
+            await db.execute("INSERT INTO answers (workspace_id, key, events, trace) VALUES (%s, %s, %s, %s) "
+                             "ON CONFLICT (workspace_id, key) DO UPDATE SET events = excluded.events, trace = excluded.trace, made_at = now()",
+                             (workspace, key, Jsonb(events), Jsonb(trace)))
+
     async def use_thread(self, workspace, thread):
         """Claim a thread for this workspace. False means it belongs to another one."""
         async with self.pool.connection() as db:
@@ -220,7 +267,7 @@ class Store:
                 await _forget(db, [thread])
 
     async def clean_up(self, limit=20):
-        """Delete old conversations, workspaces nobody has used for a month, and finished counters."""
+        """Delete old conversations, saved answers and run records, workspaces nobody has used for a month, and finished counters."""
         async with self.pool.connection() as db, db.transaction():
             old = await (await db.execute(
                 f"DELETE FROM threads WHERE id IN (SELECT id FROM threads WHERE used_at < now() - interval "
@@ -233,6 +280,8 @@ class Store:
                 await self._forget_all(db, row["id"])
                 await db.execute("DELETE FROM workspaces WHERE id = %s", (row["id"],))
             await db.execute("DELETE FROM usage WHERE ends_at < now()")
+            await db.execute(f"DELETE FROM answers WHERE made_at < now() - interval '{KEEP_ANSWERS}'")
+            await db.execute(f"DELETE FROM runs WHERE at < now() - interval '{KEEP_WORKSPACES}'")
 
 
 class SharedCounter:

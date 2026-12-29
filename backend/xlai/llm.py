@@ -4,14 +4,52 @@ import json
 import logging
 import os
 import re
+import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import cache
 from typing import Literal, get_args
 
 import openai
+from langchain_core.callbacks import AsyncCallbackHandler
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field, ValidationError, create_model, field_validator
 
 log = logging.getLogger("xlai")
+
+
+CALLS = ContextVar("calls", default=None)
+
+
+@contextmanager
+def recorded():
+    """Collect every model call made inside, with its time and tokens."""
+    calls = []
+    token = CALLS.set(calls)
+    try:
+        yield calls
+    finally:
+        CALLS.reset(token)
+
+
+@contextmanager
+def _call(purpose, chat):
+    call = {"purpose": purpose, "model": chat.model_name, "at": time.monotonic(), "seconds": None, "input": None, "output": None, "error": None}
+    if (calls := CALLS.get()) is not None:
+        calls.append(call)
+    try:
+        yield call
+    finally:
+        call["seconds"] = round(time.monotonic() - call["at"], 3)
+
+
+class Tokens(AsyncCallbackHandler):
+    """Adds the tokens that the provider reports to the running call."""
+
+    async def on_llm_end(self, response, **_):
+        message = getattr(response.generations[0][0], "message", None)
+        if (calls := CALLS.get()) and (used := getattr(message, "usage_metadata", None)):
+            calls[-1].update(input=used["input_tokens"], output=used["output_tokens"])
 
 
 class ModelUnavailable(Exception):
@@ -139,6 +177,7 @@ class Model:
             model=name,
             extra_body=json.loads(os.getenv("LLM_EXTRA_BODY") or "null"),
             temperature=0, timeout=30, max_retries=0, use_responses_api=False,
+            stream_usage=True, callbacks=[Tokens()],
         ) for name in names))
 
     async def plan(self, question, schema, failures, documents=(), passages=(), earlier=(), searched=(),
@@ -159,15 +198,17 @@ class Model:
             sent(messages)
         problem = None
         for chat in self.chats:
-            try:
-                async with asyncio.timeout(self.PLAN_SECONDS):
-                    plan = await chat.with_structured_output(
-                        offered(can_search, can_clarify), method="function_calling").ainvoke(messages)
-                if plan is not None:
-                    return plan
-                problem = ValueError("NoPlan")
-            except (openai.OpenAIError, ValidationError, ValueError, TimeoutError) as error:
-                problem = error
+            with _call("plan", chat) as call:
+                try:
+                    async with asyncio.timeout(self.PLAN_SECONDS):
+                        plan = await chat.with_structured_output(
+                            offered(can_search, can_clarify), method="function_calling").ainvoke(messages)
+                    if plan is not None:
+                        return plan
+                    problem = ValueError("NoPlan")
+                except (openai.OpenAIError, ValidationError, ValueError, TimeoutError) as error:
+                    problem = error
+                call["error"] = type(problem).__name__
             log.warning("plan failed on %s: %s", chat.model_name, type(problem).__name__)
         raise ModelUnavailable(type(problem).__name__) from problem
 
@@ -180,20 +221,22 @@ class Model:
         for attempt, chat in enumerate(self.chats, 1):
             begun = False
             stream = chat.astream(messages)
-            try:
-                while True:
-                    async with asyncio.timeout(self.NEXT_WORDS_SECONDS if begun else self.FIRST_WORDS_SECONDS):
-                        chunk = await anext(stream, None)
-                    if chunk is None:
-                        break
-                    if text := chunk.text:
-                        begun = True
-                        yield text
-                if begun:
-                    return
-                problem = ValueError("NoAnswer")
-            except (openai.OpenAIError, TimeoutError) as error:
-                problem = error
+            with _call("answer", chat) as call:
+                try:
+                    while True:
+                        async with asyncio.timeout(self.NEXT_WORDS_SECONDS if begun else self.FIRST_WORDS_SECONDS):
+                            chunk = await anext(stream, None)
+                        if chunk is None:
+                            break
+                        if text := chunk.text:
+                            begun = True
+                            yield text
+                    if begun:
+                        return
+                    problem = ValueError("NoAnswer")
+                except (openai.OpenAIError, TimeoutError) as error:
+                    problem = error
+                call["error"] = type(problem).__name__
             log.warning("answer failed on %s: %s", chat.model_name, type(problem).__name__)
             if begun and attempt < len(self.chats):
                 yield None
