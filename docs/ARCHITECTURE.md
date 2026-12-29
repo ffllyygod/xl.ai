@@ -1,0 +1,62 @@
+# Architecture
+
+One Vercel project with two services: a React client (Vite) and a FastAPI backend that owns `/api`. Neon Postgres holds everything that must survive a restart. Clerk handles login. The language model is any OpenAI-compatible provider, chosen by environment variables.
+
+```mermaid
+flowchart LR
+  browser[React client] -- question, session token --> api[FastAPI]
+  api -- progress, rows, words --> browser
+  api --> graph[LangGraph]
+  graph -- column names, pages, result rows --> model[Language model]
+  graph -- checked SELECT --> duck[(DuckDB, one per question)]
+  graph -- searches, saved state --> pg[(Neon Postgres)]
+  api -- verifies token --> clerk[Clerk public keys]
+```
+
+## One question
+
+```mermaid
+flowchart TD
+  start((question)) --> plan
+  start -- saved report --> search
+  plan -- needs a document --> search[search pages]
+  search --> plan
+  search -- saved report --> run
+  plan -- unclear --> clarify[ask the user and wait]
+  clarify --> plan
+  plan -- query --> run[check and run SQL]
+  run -- failed, at most twice --> plan
+  run --> answer[write the answer]
+  plan -- pages are enough --> answer
+  answer --> verify[check figures and citations]
+  verify -- problem, once --> answer
+  verify --> done((finish))
+  plan -- not in the files --> reply[say what is missing]
+```
+
+The graph is in `backend/xlai/graph.py`. The model is called in two places only, `plan` and `answer`. All other steps are plain code.
+
+## Why it is built this way
+
+| Decision | Reason | Cost |
+|---|---|---|
+| The model writes SQL and never calculates | A sum over all rows must be exact and repeatable. [Measured](EVALS.md) against the same model without the app. | Questions that SQL cannot express are refused |
+| Code checks the answer, not a second model | A lookup is cheap, repeatable and cannot be talked into agreeing | It finds invented figures, not a query that asked the wrong thing. So the query is always shown |
+| Document values are copied into the query | One query joins contract prices to all invoices, and code can trace each copied value to its page | Works for prices, limits and rates, not for long passages |
+| A new DuckDB for every question | It holds one workspace's tables only, so a query cannot reach other data | Tables load again each time, limited by the 4 MB per file |
+| Postgres for files, search, limits and paused questions | One system to back up and to delete from. A reply can reach any server instance | Search matches words, not meaning |
+| Reports store the query, not the answer | Next month's run uses the same method | A changed contract price means planning again, which the check detects |
+
+## Trust boundaries
+
+- **Who is asking:** the workspace comes from the verified token. The browser never names it.
+- **What the model wrote:** `guard.py` accepts one read-only `SELECT` over known tables and functions. DuckDB runs with file and network access off, and with limits on memory and time.
+- **What files say:** text in files is data. The model has no tool that could change or send anything. One eval document contains an instruction to the assistant, to test that it is ignored.
+- **What leaves the system:** column names, small category lists, up to 50 result rows and the pages found. Each answer shows the exact messages.
+
+## Before real company data
+
+- A paid model provider. The NVIDIA trial forbids confidential, personal and financial data.
+- An operating system sandbox around DuckDB. Its settings reduce risk but are not a full sandbox.
+- A production Clerk instance on an own domain.
+- A separate database for previews. Previews and production share one today.

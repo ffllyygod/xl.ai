@@ -11,31 +11,51 @@ const wanted = [
   { label: 'Something not in the files', question: 'How many employees does Harrow Lane Manufacturing have?' },
 ]
 
+const pause = ms => new Promise(done => setTimeout(done, ms))
+
+class Unavailable extends Error {}
+
 async function hear(question, thread) {
+  await pause(11000) // The demo allows 6 questions a minute.
   const events = []
   const started = performance.now()
   await ask(question, thread, event => events.push(event), undefined, { path: `${base}/api/ask` })
   const last = events.at(-1)
-  if (last.type !== 'done' || last.mode !== 'model') throw new Error(`${question}: ${JSON.stringify(last)}`)
+  if (last.type !== 'done' || last.mode !== 'model') throw new Unavailable(`${question}: ${JSON.stringify(last)}`)
   return { question, seconds: Math.round((performance.now() - started) / 1000), events: events.filter(e => e.type !== 'recipe') }
 }
 
 const { tables, documents, definitions } = await (await fetch(`${base}/api/demo`)).json()
 const examples = []
-for (const { label, question, replies } of wanted) {
+async function record({ label, question, replies = [] }) {
   const thread = crypto.randomUUID()
   const example = { label, ...await hear(question, thread) }
-  if (replies) {
-    if (example.events.at(-1).status !== 'needs_input') throw new Error(`${question} was not asked back`)
-    example.replies = [await hear(replies[0], thread)]
-    for (const reply of replies.slice(1)) {
-      const again = crypto.randomUUID()
-      await hear(question, again)
-      example.replies.push(await hear(reply, again))
+  if (!replies.length) return example
+  if (example.events.at(-1).status !== 'needs_input') throw new Error(`${question} was not asked back`)
+  example.replies = [await hear(replies[0], thread)]
+  for (const reply of replies.slice(1)) {
+    const again = crypto.randomUUID()
+    await hear(question, again)
+    example.replies.push(await hear(reply, again))
+  }
+  return example
+}
+
+for (const each of wanted) {
+  // Only a provider that does not answer is asked again. An answer is kept as it is, good or bad.
+  for (let tries = 1; ; tries++) {
+    try {
+      const example = await record(each)
+      examples.push(example)
+      const said = [example, ...example.replies ?? []].map(turn => turn.events.filter(e => e.type === 'token').map(e => e.text).join('').slice(0, 200))
+      console.log(example.seconds, 's', each.question, '→', said.join('\n   → '))
+      break
+    } catch (error) {
+      if (!(error instanceof Unavailable) || tries === 12) throw error
+      console.log('waiting for the provider:', error.message.slice(0, 160))
+      await pause(90000)
     }
   }
-  examples.push(example)
-  console.log(example.seconds, 's', question, '→', example.events.filter(e => e.type === 'token').map(e => e.text).join('').slice(0, 140))
 }
 const on = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
 writeFileSync(new URL('../src/lib/recording.json', import.meta.url), JSON.stringify({ on, data: { tables, documents, definitions }, examples }) + '\n')

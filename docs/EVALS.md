@@ -40,13 +40,14 @@ Written by `backend/evals/report.py` from the saved replies in `backend/evals/re
 - **Expected answers:** calculated in plain Python from the files or copied from a document. Neither the model nor the app's SQL engine takes part. A test calculates several of them a second time in SQL.
 - **Grading:** fixed rules in `backend/evals/grade.py`, no model as judge. A figure must be exact or correctly rounded. A list must name exactly the right records. The app must also cite a right page and no wrong one.
 - **Order:** the questions and rules were committed before the first run. A smoke test of four questions then showed that the grader counted bike numbers as rentals. That was corrected before the first full run.
+- **Interruptions:** the first attempt at a second run, after changes to the app, ended when the provider refused further calls. Its replies were not saved, so that run has to start from the beginning. A run now keeps its replies and continues later, on the same app code only.
 - **Model alone:** the same model with all files pasted into its prompt, so it had everything it needed. It cannot cite pages, so its answers are compared without sources.
 
 ## What these numbers do not show
 
 - The questions were written by the people who built the app. Your files and questions will differ.
 - Three rounds of 45 questions are a small sample. A difference of a few percent means nothing.
-- The second dataset was unseen only in the first run. Later changes were made with its failures known.
+- The second dataset was unseen only in the first run. Later changes were made with its failures known. A change counts as measured only when a run on this page is newer than it.
 - Both datasets are clean and small. Scanned documents, large workbooks and messy exports are not measured.
 
 ## Run it again

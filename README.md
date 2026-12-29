@@ -4,7 +4,7 @@ Ask questions across your tables and documents, and check where every answer com
 
 ## Status
 
-In active rebuild. The [design](docs/superpowers/specs/2026-12-29-data-document-analyst-design.md) lists the phases and what each must prove.
+A public demo on invented data, not yet ready for company data. The [design](docs/superpowers/specs/2026-12-29-data-document-analyst-design.md) lists the phases and what each must prove.
 
 | Phase | State |
 |---|---|
@@ -13,7 +13,9 @@ In active rebuild. The [design](docs/superpowers/specs/2026-12-29-data-document-
 | 2. Documents and combined questions | Done |
 | 3. Accounts and uploads | Done |
 | 4. Company definitions, charts, saved reports | Done |
-| 5. Published evals | Next |
+| 5. Published evals | Done, [results](docs/EVALS.md) |
+
+See the [architecture](docs/ARCHITECTURE.md) for the reasons behind the design and the [demo script](docs/DEMO.md) for a five-minute tour.
 
 ## How an answer is made
 
@@ -43,7 +45,9 @@ Sign in at `/workspace` and add CSV, TSV, XLSX, PDF, TXT or MD files: 4 MB each,
 
 ## What to know
 
-**What the check does not prove.** It finds invented or miscopied figures. It cannot tell whether the query asked the right thing, so the query is always shown. Measured accuracy follows in phase 5.
+**What the check does not prove.** It finds invented or miscopied figures. It cannot tell whether the query asked the right thing, so the query is always shown. In the first full eval run 10 of 135 answers were wrong or cited a wrong page, and none of them carried a warning.
+
+**How often it is right.** 45 questions over two invented companies, asked three times each: 95% right answers, and 93% when the cited pages must be right too. The same model with all files pasted into its prompt got 43%. The [results](docs/EVALS.md) list every failure and what the numbers do not show.
 
 **Known limits.** Document search matches words, not meaning: vector search is postponed because the embedding models tried at NVIDIA were unavailable. The DuckDB settings reduce risk but are not a full sandbox, so an operating system sandbox is required before real company data.
 
@@ -74,6 +78,14 @@ cd client && npm test && npm run lint && npm run build
 ```
 
 No test calls a model provider. Set `TEST_DATABASE_URL` to include the Postgres tests, as CI does.
+
+The evals do call the provider, 270 questions in a full run. They need a key and a local Postgres:
+
+```bash
+cd backend && uv run --env-file ../.env.local python -m evals.run --rounds 3 --alone
+```
+
+The NVIDIA trial may refuse calls halfway. The run then stops and `--resume FILE` continues it.
 
 ## Earlier version
 

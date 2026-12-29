@@ -67,3 +67,13 @@ The legacy Flask app was tagged `archive/legacy-flask`, checked on GitHub, then 
 **Why were sheets read four times?** The Excel library scans a sheet once to measure it and again to read it, and finding formulas without results needed a second pass over both. Now a pattern search in the raw XML finds the formulas. A workbook with 430,000 cells went from 15.6 to 6.6 seconds on a laptop.
 
 **Interview question: a lost network and a bug looked the same. Why?** The client treated every `TypeError` as a lost connection, because that is what `fetch` throws. A `TypeError` from its own code got the same message. Now only errors raised by the network calls are marked as lost.
+
+## Evals
+
+**Why test the model without the app?** A score of 95% says little alone. The same model with every file pasted into its prompt got 43%, and 11 of 51 on table questions. The difference is what the app adds: the database calculates, not the model.
+
+**How do you grade without a second model?** Fixed rules. A figure must be exact or correctly rounded, a list must name exactly the right records, and an unclear question must be asked back. Expected values come from plain Python, not from the app's own SQL engine, so both cannot share a mistake.
+
+**Did that find anything?** Yes, a real bug. DuckDB rounded a price of 1.25 to 1.3 when a query joined columns with different numbers of decimals. The answer check cannot notice that, because the rounded figure is in the rows it compares with. The separate calculation in the eval tests showed it.
+
+**Interview question: what do you do when the eval shows failures?** Publish the first result, fix the cause and measure again. Do not loosen the grader, and do not drop the question. Ten answers were wrong and none carried a warning, which is the most useful line in the report.

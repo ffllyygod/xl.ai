@@ -130,3 +130,5 @@ Each phase is its own branch: small commits pushed as work lands, then a PR merg
 - **Phase 4, workbooks:** the limit of 10 sheets was too low for real files and is now 60. Sheets with the same columns are combined, so a year of monthly sheets costs the model one table description.
 - **Phase 4, reports:** a report stores the query and not the answer. Removing a file deletes the reports that use it, because a query can contain values copied from a document. Replacing it keeps them.
 - **Phase 4, charts:** drawn without a chart library and without the model. The kind of chart follows from the columns.
+- **Phase 5, evals:** 45 questions, each asked three times, also to the same model without the app. The provider's limit is lower than the reported 40 calls a minute at times, so a run can pause and continue.
+- **Phase 5, home page:** rebuilt around working examples, on request. It replays recorded answers of the demo, so it works while the model provider does not.

@@ -35,7 +35,7 @@ from .cases import DEFINITIONS, bikes, invoices
 from .grade import grade
 
 HERE = Path(__file__).parent
-EVERY = 6  # Seconds between two questions. The provider allows about 40 calls a minute.
+EVERY = 9  # Seconds between two questions. At 6 the provider refused all calls after about 200 questions.
 TRIES = 3  # A silent provider says nothing about an answer, so the question is asked again and this is counted.
 
 PASTED = """Answer the question from the files below. Calculate carefully over all rows.
