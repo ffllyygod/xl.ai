@@ -151,7 +151,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
   const shown = turns.find(t => t.id === view.turn)
 
   return <div className="desk">
-    <header><Brand href="/"/><p>{note}</p>
+    <header><Brand href="/"/>{note && <p>{note}</p>}
       {turns.length > 0 && <button className="fresh" onClick={restart}>New conversation</button>}{account}</header>
     <main className={empty ? 'empty' : ''}>
       <section className="talk" aria-label="Conversation">
