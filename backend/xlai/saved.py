@@ -1,0 +1,46 @@
+"""Answers of the open demo that can be shown again.
+
+Most visitors ask the suggested questions about files that never change. A checked answer to the very same question
+is as good the second time, costs nothing, and still works while the model provider is down.
+"""
+import hashlib
+import json
+import re
+from pathlib import Path
+
+# An answer is only reused while everything that shaped it is the same, including this code.
+SHAPING = ("describe", "documents", "graph", "guard", "llm", "tables", "verify")
+
+
+def version(model, tables, documents, definitions):
+    """Changes whenever the model, the files, the definitions or the answering code change."""
+    code = [(Path(__file__).parent / f"{name}.py").read_text("utf-8") for name in SHAPING]
+    names = [chat.model_name for chat in getattr(model, "chats", ())]
+    data = [[t.name, t.headers, t.types, t.rows] for t in tables]
+    return hashlib.sha256(json.dumps([code, names, data, documents, definitions]).encode()).hexdigest()
+
+
+def key(version, question):
+    """Capitals, spacing and closing punctuation do not change a question. Any other difference might."""
+    plain = re.sub(r"\s+", " ", question.casefold()).strip(" ?.!")
+    return hashlib.sha256(f"{version}\n{plain}".encode()).hexdigest()
+
+
+def keepable(events):
+    """The events to show again, or None. Only complete answers that passed the check are kept."""
+    last = events[-1]
+    if last["type"] != "done" or last["mode"] != "model" or last["status"] not in ("answered", "not_in_data"):
+        return None
+    if any(e["type"] == "checked" and e["problems"] for e in events):
+        return None
+    kept, text = [], ""
+    for event in events:
+        if event["type"] == "restart":
+            text = ""
+        elif event["type"] == "token":
+            text += event["text"]
+        else:
+            kept.append(event)
+    # The text goes where the check follows it, or right before the end.
+    place = next((i for i, e in enumerate(kept) if e.get("id") == "verify"), len(kept) - 1)
+    return [*kept[:place], {"type": "token", "text": text}, *kept[place:]]

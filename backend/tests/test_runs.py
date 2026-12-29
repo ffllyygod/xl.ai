@@ -1,0 +1,190 @@
+"""Traces, run records and saved answers."""
+import asyncio
+import json
+import unittest
+import uuid
+from types import SimpleNamespace
+
+import httpx
+import openai
+import psycopg
+from fastapi.testclient import TestClient
+
+from test_accounts import DATABASE, login, token
+from test_api import Scripted, query
+from test_llm import Chat, Quick
+from xlai import saved
+from xlai.api import create_app
+from xlai.llm import CALLS, ModelUnavailable, Plan, Tokens, recorded
+from xlai.migrate import migrate
+from xlai.tables import read_table
+from xlai.trace import Trace
+
+
+class TraceTests(unittest.TestCase):
+    def test_a_step_lasts_until_the_next(self):
+        now = [100.0]
+        trace = Trace(lambda: now[0])
+        for at, event in ((0, {"type": "step", "id": "plan", "label": "Planning"}),
+                          (2, {"type": "call", "purpose": "plan", "model": "m", "at": 100.5, "seconds": 1.5, "input": 900, "output": 40, "error": None}),
+                          (2, {"type": "step", "id": "answer", "label": "Writing"}), (3, {"type": "token", "text": "secret"}),
+                          (4, {"type": "token", "text": "words"})):
+            now[0] = 100 + at
+            trace.see(event)
+        now[0] = 105
+        end = trace.end()
+        self.assertEqual([(s["id"], s["start"], s["seconds"]) for s in end["spans"]], [("plan", 0, 2), ("answer", 2, 3)])
+        self.assertEqual((end["seconds"], end["first_word"], end["input"], end["output"]), (5, 3, 900, 40))
+        self.assertEqual((end["calls"][0]["start"], end["calls"][0]["step"]), (.5, 0))
+        self.assertNotIn("secret", json.dumps(end))
+
+    def test_unknown_tokens_are_not_zero(self):
+        self.assertIsNone(Trace().end()["input"])
+
+
+class CallTests(unittest.TestCase):
+    def test_failed_and_repeated_calls_are_recorded(self):
+        async def collect(*chats):
+            with recorded() as calls:
+                try:
+                    [_ async for _ in Quick(*chats).answer("?", {})]
+                except ModelUnavailable:
+                    pass
+            return [c["error"] for c in calls]
+        self.assertEqual(asyncio.run(collect(Chat(60), Chat("ok"))), ["TimeoutError", None])
+        self.assertEqual(asyncio.run(collect(Chat(), Chat())), ["ValueError", "ValueError"])
+
+    def test_reported_tokens_reach_the_running_call(self):
+        message = SimpleNamespace(usage_metadata={"input_tokens": 812, "output_tokens": 33, "total_tokens": 845})
+        response = SimpleNamespace(generations=[[SimpleNamespace(message=message)]])
+
+        async def finish():
+            with recorded() as calls:
+                calls.append({"input": None, "output": None})
+                await asyncio.create_task(Tokens().on_llm_end(response))  # The provider library reports from its own task.
+                return calls
+        self.assertEqual(asyncio.run(finish()), [{"input": 812, "output": 33}])
+        self.assertIsNone(CALLS.get())
+
+
+class SavedTests(unittest.TestCase):
+    DONE = {"type": "done", "status": "answered", "mode": "model"}
+
+    def test_the_version_follows_files_and_definitions(self):
+        table = read_table("a.csv", "x\n1\n")
+        first = saved.version(None, [table], [], [])
+        self.assertEqual(first, saved.version(None, [table], [], []))
+        self.assertNotEqual(first, saved.version(None, [read_table("a.csv", "x\n2\n")], [], []))
+        self.assertNotEqual(first, saved.version(None, [table], [], [{"term": "x", "meaning": "y"}]))
+
+    def test_only_spelling_details_are_ignored(self):
+        self.assertEqual(saved.key("v", "Total  spend?"), saved.key("v", "total spend"))
+        self.assertNotEqual(saved.key("v", "Spend above 10"), saved.key("v", "Spend above 1"))
+        self.assertNotEqual(saved.key("v", "Total spend"), saved.key("w", "Total spend"))
+
+    def test_only_checked_answers_are_kept_and_drafts_are_dropped(self):
+        events = [{"type": "token", "text": "wrong"}, {"type": "restart"}, {"type": "token", "text": "It is "}, {"type": "token", "text": "7."},
+                  {"type": "step", "id": "verify", "label": "Checking"}, {"type": "checked", "problems": []}, self.DONE]
+        self.assertEqual([e.get("text", e["type"]) for e in saved.keepable(events)], ["It is 7.", "step", "checked", "done"])
+        self.assertIsNone(saved.keepable([{"type": "checked", "problems": ["Not found: 7"]}, self.DONE]))
+        for last in ({**self.DONE, "status": "needs_input"}, {**self.DONE, "mode": "exact"}, {"type": "error", "message": ""}):
+            self.assertIsNone(saved.keepable([last]))
+
+
+@unittest.skipUnless(DATABASE, "TEST_DATABASE_URL is not set")
+class RunTests(unittest.TestCase):
+    SQL = "SELECT COUNT(*) AS n FROM invoices"
+
+    @classmethod
+    def setUpClass(cls):
+        asyncio.run(migrate(DATABASE))
+
+    def setUp(self):
+        with psycopg.connect(DATABASE) as db:
+            for table in ("usage", "answers", "runs"):
+                db.execute(f"DELETE FROM {table}")
+        self.model = Scripted(words=("There are 132 invoices.",))
+        client = TestClient(create_app(self.model, database=DATABASE, login=login()))
+        client.__enter__()
+        self.addCleanup(client.__exit__, None, None, None)
+        self.client = client
+
+    def ask(self, question, *plans, thread=None, path="/api/ask", headers=None):
+        self.model.plans, self.model.calls = list(plans), []
+        response = self.client.post(path, json={"question": question, "thread": thread or str(uuid.uuid4())}, headers=headers)
+        return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+
+    def test_a_repeated_question_is_answered_without_the_model(self):
+        first = self.ask("How many invoices?", query(self.SQL))
+        thread = str(uuid.uuid4())
+        again = self.ask("how many  invoices", thread=thread)
+        self.assertEqual((again[0]["type"], self.model.calls), ("saved", []))
+        shown = lambda events, kind: [e for e in events if e["type"] == kind]
+        for kind in ("rows", "sql", "checked", "recipe", "trace", "done"):
+            self.assertEqual(shown(first, kind), shown(again, kind))
+        self.assertEqual(shown(again, "token")[0]["text"], "There are 132 invoices.")
+
+        # A follow-up knows the saved answer, and asking the same again in that conversation reaches the model.
+        self.ask("And how many in May?", query(self.SQL), thread=thread)
+        self.assertEqual([t["answer"] for t in self.model.calls[0]["earlier"]], ["There are 132 invoices."])
+        self.ask("How many invoices?", query(self.SQL), thread=thread)
+        self.assertEqual(len(self.model.calls), 1)
+
+    def test_saved_answers_expire(self):
+        self.ask("How many invoices?", query(self.SQL))
+        with psycopg.connect(DATABASE) as db:
+            db.execute("UPDATE answers SET made_at = now() - interval '8 days'")
+        self.assertNotEqual(self.ask("How many invoices?", query(self.SQL))[0]["type"], "saved")
+        self.assertEqual(self.ask("How many invoices?")[0]["type"], "saved")
+
+    def test_refused_calls_are_counted(self):
+        class Refusing:
+            model_name = "m"
+            def with_structured_output(self, *_, **__): return self
+            async def ainvoke(self, _): raise openai.RateLimitError("", response=httpx.Response(429, request=httpx.Request("POST", "http://x")), body=None)
+        with TestClient(create_app(Quick(Refusing(), Refusing()), database=DATABASE, login=login())) as client:
+            self.assertIn("not available right now", client.post("/api/ask", json={"question": "Why are some late?"}).text)
+            self.assertEqual({k: client.get("/api/demo/stats").json()[k] for k in ("calls", "refused", "without_model")},
+                             {"calls": 2, "refused": 2, "without_model": 1})
+
+    def test_saved_answers_do_not_use_up_the_shared_limit(self):
+        def ask(question, visitor):
+            self.model.plans = [query(self.SQL)]
+            return self.client.post("/api/ask", json={"question": question}, headers={"x-real-ip": visitor}).status_code
+        self.assertEqual([ask("How many invoices?", f"10.0.0.{i}") for i in range(20)], [200] * 20)
+        self.assertEqual([ask(f"How many in month {i}?", f"10.0.1.{i}") for i in range(9)], [200] * 7 + [429] * 2)
+        self.assertEqual(ask("How many invoices?", "10.0.2.1"), 200)
+        self.assertEqual([ask("How many invoices?", "10.0.3.1") for _ in range(7)], [200] * 6 + [429])
+
+    def test_a_doubtful_answer_is_asked_again(self):
+        self.model.words = ("There are 999 invoices.",)
+        self.assertTrue([e for e in self.ask("How many?", query(self.SQL), query(self.SQL)) if e["type"] == "checked"][0]["problems"])
+        self.ask("How many?", query(self.SQL), query(self.SQL))
+        self.assertTrue(self.model.calls)
+
+    def test_private_answers_are_never_saved(self):
+        headers = {"Authorization": f"Bearer {token(f'user_{uuid.uuid4().hex}')}"}
+        self.client.post("/api/workspace/files", params={"name": "invoices.csv"}, content=b"id\n1\n", headers=headers)
+        for _ in range(2):
+            self.model.words = ("It is 1.",)
+            self.ask("How many?", query(self.SQL), path="/api/workspace/ask", headers=headers)
+            self.assertTrue(self.model.calls)
+        with psycopg.connect(DATABASE) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM answers").fetchone(), (0,))
+
+    def test_records_count_questions_without_their_content(self):
+        for _ in range(2):
+            self.ask("How many invoices?", query(self.SQL))
+        self.ask("Why is Zoe late?", ModelUnavailable("Timeout"))
+        stats = self.client.get("/api/demo/stats").json()
+        self.assertEqual({k: stats[k] for k in ("questions", "saved", "made", "answered", "without_model", "warned")},
+                         {"questions": 3, "saved": 1, "made": 1, "answered": 2, "without_model": 1, "warned": 0})
+        self.assertEqual(set(stats["steps"]), {"plan", "query", "answer", "verify"})
+        with psycopg.connect(DATABASE) as db:
+            stored = str(db.execute("SELECT * FROM runs").fetchall())
+        for word in ("Zoe", "132", "invoices"):
+            self.assertNotIn(word, stored)
+
+
+if __name__ == "__main__":
+    unittest.main()
