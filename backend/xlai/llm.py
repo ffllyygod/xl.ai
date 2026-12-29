@@ -49,6 +49,8 @@ Rules:
 - To combine both, search, then put the values from the pages in a CTE, for example
   WITH rates(supplier, item, rate) AS (VALUES ('Name', 'Item', CAST(1.50 AS DECIMAL(18,2)))), and join it to the table.
   Copy names and numbers exactly, include every matching page, and select the document value next to the table value.
+- Answer the question as asked. If a document also states a tolerance, limit or exception that the question does not
+  mention, do not filter by it: "above the contract rate" means any amount above it.
 - "earlier" holds previous turns. Use it to resolve short replies and words like "those" or "that supplier".
 - If the question ends with a reply that is really a new question, answer the new one.
 - Write one DuckDB SELECT using only the listed tables and columns. Put double quotes around names with spaces or capitals.
@@ -65,9 +67,9 @@ ANSWER_RULES = """You write the final answer for a business reader from query ro
 Rules:
 - Use only the rows and pages provided. Do not calculate new figures or add outside knowledge.
 - Start with the direct answer. At most 90 words. Plain text without markdown,
-  except lines starting with "- " when naming several items.
+  except lines starting with "- ". Put each item on its own line when naming more than two.
 - The reader sees all rows next to your answer. With more than 6 rows, give row_count and name
-  only the leading 3 items, without mentioning rows or the table. A time series needs its high, its low and its last value instead.
+  only the leading 3 items, each on its own line starting with "- ", without mentioning rows or the table. A time series needs its high, its low and its last value instead.
 - Put the "number" of the entry in "pages" in square brackets after each statement that comes from a document, like [2].
   A price, rate or limit named from a document needs its number too, also when it appears in a row.
 - Copy numbers exactly. Add units or currency only if a column name states them.
