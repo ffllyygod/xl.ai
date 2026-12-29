@@ -103,12 +103,12 @@ def analyze(text, format, question):
         unit = "Data row"
     elif format in ("txt", "md"):
         lines = text.splitlines()
-        if SUMMARY.fullmatch(q) and not os.getenv("INSIPREDICT_OLLAMA_MODEL"):
+        if SUMMARY.fullmatch(q) and not os.getenv("XLAI_OLLAMA_MODEL"):
             return {"answer": f"{len(lines)} lines · {len(text.split())} words", "evidence": "Opening excerpt: " + text[:400]}
         records, unit = lines, "Line"
     else:
         raise ValueError("Choose CSV, TSV, TXT or Markdown.")
-    model = os.getenv("INSIPREDICT_OLLAMA_MODEL")
+    model = os.getenv("XLAI_OLLAMA_MODEL")
     explicit = re.fullmatch(r"(?:find|search for|search|show rows containing) (.+)", q)
     if model and not explicit:
         return _ask_model(model, text, question)

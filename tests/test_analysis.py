@@ -7,7 +7,7 @@ from backend.analysis import analyze
 TABLE = "Item,Unit Price\nA,0.10\nB,0.20\nC,\n"
 
 
-@patch.dict(os.environ, {"INSIPREDICT_OLLAMA_MODEL": ""})
+@patch.dict(os.environ, {"XLAI_OLLAMA_MODEL": ""})
 class AnalysisTests(unittest.TestCase):
     def test_totals(self):
         result = analyze(TABLE, "csv", "What is the average of Unit Price?")

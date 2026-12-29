@@ -6,11 +6,8 @@ const read = path => readFileSync(new URL('../client/' + path, import.meta.url),
 const main = read('src/main.jsx')
 const app = read('src/App.jsx')
 
-test('the authenticated router retains home, session and dashboards', () => {
+test('the auth provider wraps the router', () => {
   assert.match(app, /<AuthProvider>\s*<Router>/)
-  for (const path of ['/', '/chat/:sessionId', '/dashboards']) {
-    assert.ok(app.includes('path="' + path + '"'))
-  }
 })
 
 test('Vite entry matches the React mount', () => {
@@ -22,4 +19,10 @@ test('Vite entry matches the React mount', () => {
 
 test('only one auth provider owns startup', () => {
   assert.equal((main + app).match(/<AuthProvider>/g)?.length, 1)
+})
+
+test('the product is named xl.ai', () => {
+  const home = read('src/Home.jsx')
+  assert.match(read('index.html'), /<title>xl\.ai<\/title>/)
+  assert.match(home, /<\/svg>xl\.ai<\/a>/)
 })

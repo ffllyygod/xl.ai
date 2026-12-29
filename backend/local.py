@@ -40,11 +40,11 @@ def preview(raw, kind):
 
 
 class Local(BaseHTTPRequestHandler):
-    database = Path.home() / '.local/share/insipredict/accounts.sqlite3'
+    database = Path.home() / '.local/share/xl-ai/accounts.sqlite3'
 
     def token(self):
         try:
-            return SimpleCookie(self.headers.get('Cookie', ''))['insipredict'].value
+            return SimpleCookie(self.headers.get('Cookie', ''))['xlai'].value
         except (KeyError, CookieError):
             return ''
 
@@ -57,7 +57,7 @@ class Local(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(data)))
         self.send_header('Cache-Control', 'no-store')
         if cookie is not None:
-            self.send_header('Set-Cookie', f'insipredict={cookie}; HttpOnly; SameSite=Strict; Path=/')
+            self.send_header('Set-Cookie', f'xlai={cookie}; HttpOnly; SameSite=Strict; Path=/')
         self.end_headers()
         self.wfile.write(data)
 
@@ -111,7 +111,7 @@ class Local(BaseHTTPRequestHandler):
                 user_id, name, token, ttl = result
                 if data.get('rememberMe') is True:
                     token += f'; Max-Age={ttl}'
-                return self.reply(200, {'success': True, 'user_insipredict_id': user_id,
+                return self.reply(200, {'success': True, 'user_id': user_id,
                                         'first_name': name}, cookie=token)
             if not accounts.current_user(self.database, self.token()):
                 return self.reply(401, {'error': 'Sign in to analyze data'})

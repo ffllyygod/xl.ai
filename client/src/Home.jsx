@@ -7,7 +7,7 @@ import './home.css'
 function Brand() {
   return <a className="brand" href="#top"><svg width="34" height="32" viewBox="0 0 34 32" aria-hidden="true">
     {[9,19,28,19,9].map((h,i)=><rect key={i} x={2+6*i} y={(32-h)/2} width="4" height={h} rx="2" transform="rotate(19 16 16)" fill="currentColor"/>)}
-  </svg>Insipredict</a>
+  </svg>xl.ai</a>
 }
 
 const sample = {name:'Observations.csv',format:'csv',text:'Station,Temperature,Humidity\nNorth,18,54\nEast,22,62\nWest,20,61\nSouth,24,52'}
@@ -47,8 +47,7 @@ export default function Home() {
     setBusy(true)
     try {
       if(mode === 'signup') {
-        const response = await register(fields.get('name'), '', email, password)
-        if(response.requires_verification) throw new Error('Check your email to verify your account.')
+        await register(fields.get('name'), email, password)
       }
       await login(email,password)
       dialog.current.close()
@@ -107,7 +106,7 @@ export default function Home() {
     input.current.scrollIntoView({block:'center'})
   }
 
-  return <main id="top" className="ip">
+  return <main id="top" className="site">
     <section className="sky">
       <Terrain/>
       <header>
@@ -137,7 +136,7 @@ export default function Home() {
           {result && <article><strong>{result.answer}</strong><p>{result.evidence}</p></article>}
         </div>
       </div>
-      <a className="down" href="#workflow" aria-label="Explore Insipredict"><ArrowDown size={20}/></a>
+      <a className="down" href="#workflow" aria-label="Explore xl.ai"><ArrowDown size={20}/></a>
     </section>
     <section className="below" id="workflow">
       <h2>From file to <em>finding.</em></h2>

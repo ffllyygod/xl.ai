@@ -1,4 +1,4 @@
-# Insipredict · General-purpose AI data analyst
+# xl.ai · General-purpose AI data analyst
 
 A user brings their own data, asks a question in ordinary language and can inspect the evidence behind the answer. No required business sector, column names, currency or reporting interval. Ask before choosing a customer segment, prioritizing a file family or adding a specialized workflow.
 
