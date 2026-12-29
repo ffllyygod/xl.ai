@@ -2,6 +2,8 @@
 
 Needs a model key and Postgres. Run from backend/:
     uv run --env-file ../.env.local python -m evals.run --rounds 3
+
+If the provider refuses further calls, the run stops and keeps what it has. Continue it later with --resume FILE.
 """
 import argparse
 import asyncio
@@ -91,13 +93,30 @@ async def through_model_alone(case, files, model):
     return {"status": status, "text": text, "rows": [], "cited": []}
 
 
-async def main(rounds, only, alone):
+def git(*words):
+    return subprocess.run(["git", *words], capture_output=True, text=True, check=False).stdout.strip()
+
+
+async def main(rounds, only, alone, resume):
     model, url = Model.from_env(), os.getenv("DATABASE_URL")
     if not model or not url:
         sys.exit("Set LLM_API_KEY and DATABASE_URL first.")
     if "neon.tech" in url:
         sys.exit("Use a local database. This run writes a workspace.")
-    commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=False).stdout.strip()
+    if git("status", "--porcelain", "--", "xlai", "evals/cases.py", "evals/grade.py"):
+        sys.exit("Commit the app, the questions and the grader first, so that the result belongs to a commit.")
+    now = datetime.now(UTC)
+    run = {"at": now.isoformat(timespec="minutes"), "commit": git("rev-parse", "--short", "HEAD"), "app": git("rev-parse", "HEAD:./xlai"),
+           "model": model.chats[0].model_name, "rounds": rounds, "alone": alone, "results": []}
+    path = HERE / "results" / f"{now:%Y-%m-%d-%H%M}.json"
+    if resume:
+        path = Path(resume)
+        earlier = json.loads(path.read_text("utf-8"))
+        if (earlier["app"], earlier["model"]) != (run["app"], run["model"]):
+            sys.exit("The app or the model has changed since that run. Start a new one.")
+        run = {**earlier, "results": [r for r in earlier["results"] if not r["status"].startswith("unavailable")]}
+        rounds, alone = run["rounds"], run["alone"]
+    kept = {(r["way"], r["id"], r["round"]) for r in run["results"]}
     await migrate(url)
     cases = [c for c in (*invoices(), *bikes()) if not only or c.id in only]
     async with pool(url) as connections:
@@ -112,8 +131,12 @@ async def main(rounds, only, alone):
         workspaces = {"invoices": (DEMO, names("invoices"), DEMO_DEFINITIONS), "bikes": (await store.tables("bikes"), names("bikes"), DEFINITIONS["bikes"])}
         files = {name: pasted_files(name, documents[name]) for name in documents}
 
+        refused = asyncio.Event()
+
         async def one(order, case, number, way):
             await asyncio.sleep(order * EVERY / (3 if way == "alone" else 1))
+            if refused.is_set():
+                return
             for attempt in range(1, TRIES + 1):
                 started = time.monotonic()
                 try:
@@ -121,21 +144,24 @@ async def main(rounds, only, alone):
                     break
                 except (ModelUnavailable, openai.OpenAIError) as error:
                     reply = {"status": f"unavailable: {type(error).__name__}", "text": "", "rows": [], "cited": []}
-                    await asyncio.sleep(5)
+                    await asyncio.sleep(5 * attempt)
+                    if attempt == TRIES and "RateLimit" in f"{type(error).__name__} {error}":
+                        refused.set()
+                        return
             wrong = grade(case, reply, sources=way == "app")
             print(f"{way:5} {number} {'ok   ' if not wrong else 'WRONG'} {case.id} {'; '.join(wrong)}", flush=True)
-            return {"id": case.id, "data": case.data, "kind": case.kind, "way": way, "round": number, "question": " / ".join(case.asks), "wrong": wrong,
-                    "wrong_content": grade(case, reply, sources=False), "seconds": round(time.monotonic() - started, 1), "attempts": attempt, **reply}
+            run["results"].append({
+                "id": case.id, "data": case.data, "kind": case.kind, "way": way, "round": number, "question": " / ".join(case.asks), "wrong": wrong,
+                "wrong_content": grade(case, reply, sources=False), "seconds": round(time.monotonic() - started, 1), "attempts": attempt, **reply})
 
-        results = []
         for way in (["app", "alone"] if alone else ["app"]):
-            jobs = [(case, number) for number in range(1, rounds + 1) for case in cases]
-            results += await asyncio.gather(*(one(i, case, number, way) for i, (case, number) in enumerate(jobs)))
-    now = datetime.now(UTC)
-    path = HERE / "results" / f"{now:%Y-%m-%d-%H%M}.json"
-    path.write_text(json.dumps({"at": now.isoformat(timespec="minutes"), "commit": commit, "model": model.chats[0].model_name, "rounds": rounds,
-                                "results": results}, indent=1, ensure_ascii=False, default=str) + "\n", "utf-8")
-    print("saved", path)
+            jobs = [(case, number) for number in range(1, rounds + 1) for case in cases if (way, case.id, number) not in kept]
+            await asyncio.gather(*(one(i, case, number, way) for i, (case, number) in enumerate(jobs)))
+    ways = ["app", "alone"] if alone else ["app"]
+    run["results"].sort(key=lambda r: (ways.index(r["way"]), r["round"], [c.id for c in cases].index(r["id"])))
+    run["complete"] = len(run["results"]) == len(ways) * rounds * len(cases)
+    path.write_text(json.dumps(run, indent=1, ensure_ascii=False, default=str) + "\n", "utf-8")
+    print("saved" if run["complete"] else "The provider refuses further calls. Continue later with --resume", path)
 
 
 if __name__ == "__main__":
@@ -144,5 +170,6 @@ if __name__ == "__main__":
     options.add_argument("--rounds", type=int, default=3)
     options.add_argument("--only", nargs="*", help="case ids")
     options.add_argument("--alone", action="store_true", help="also ask the model alone, with all files pasted into its prompt")
+    options.add_argument("--resume", metavar="FILE", help="continue a run that the provider interrupted")
     chosen = options.parse_args()
-    asyncio.run(main(chosen.rounds, chosen.only, chosen.alone))
+    asyncio.run(main(chosen.rounds, chosen.only, chosen.alone, chosen.resume))
