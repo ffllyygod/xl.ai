@@ -54,7 +54,7 @@ def parse(text, delimiter=","):
             if not row:
                 continue
             if len(row) != len(headers):
-                raise ValueError(f"Column count changed near line {reader.line_num}.")
+                raise ValueError(f"Line {reader.line_num} has {len(row)} columns, but the first row has {len(headers)}.")
             if len(rows) >= MAX_ROWS:
                 raise ValueError("Use at most 100,000 rows.")
             rows.append([cell.strip() for cell in row])

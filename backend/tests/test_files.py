@@ -67,7 +67,7 @@ class FileTests(unittest.TestCase):
         [table] = read_file("s.csv", b"order_id,region,sold,total_eur\n1,N,2026-01-01,5\n2,N,2026-01-02,6\n3,S,2026-02-01,7\n4,S,2026-02-02,7").tables
         described = {"label": table.source, "headers": table.headers, "types": table.types, "preview": table.rows}
         self.assertEqual(questions([described], [{"name": "p.pdf"}]), [
-            "Which region has the highest total total eur?", "How does total eur change by month?", "What is the average total eur?",
+            "Which region has the highest total eur?", "How does total eur change by month?", "What is the average total eur?",
             "What are the main points of p.pdf?"])
 
 

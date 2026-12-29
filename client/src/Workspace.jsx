@@ -145,6 +145,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
     onRemoveAll: () => changed(files.removeAll, true),
   }
   const empty = Boolean(manage) && !data.files.length
+  const closed = Boolean(files) && (!data || empty)
   const mark = (turn, { row, column }) => setView({ turn, tab: 'result', marked: { row, column }, page: null })
   const openPage = (turn, page) => setView({ turn, tab: page.document, marked: null, page })
   const shown = turns.find(t => t.id === view.turn)
@@ -157,7 +158,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
         <div className="log" tabIndex={0} role="region" aria-label="Questions and answers">
           {!turns.length && <div className="start">
             <h1>{heading}</h1>
-            <p>{empty ? 'Add a spreadsheet or a document to begin.' : 'Every answer comes with the rows and pages behind it.'}</p>
+            <p>{files && !data && !failed ? 'Opening your workspace…' : empty ? 'Add a spreadsheet or a document to begin.' : 'Every answer comes with the rows and pages behind it.'}</p>
             {failed && <p role="alert">The workspace could not be loaded. Refresh the page to try again.</p>}
             <ul>{data?.questions.map(q => <li key={q}><button onClick={() => send(q)}>{q}</button></li>)}</ul>
           </div>}
@@ -172,7 +173,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
         </div>
         <p className="spoken" aria-live="polite">{busy ? turns.at(-1).step : turns.length ? turns.at(-1).error ?? 'Answer ready' : ''}</p>
         <form onSubmit={e => { e.preventDefault(); send(question) }}>
-          <input ref={input} aria-label={waiting ? 'Your reply' : 'Question'} placeholder={waiting ? 'Type your reply' : turns.length ? 'Ask a follow-up' : 'Ask a question'} value={question} disabled={empty} maxLength={500} onChange={e => setQuestion(e.target.value)}/>
+          <input ref={input} aria-label={waiting ? 'Your reply' : 'Question'} placeholder={waiting ? 'Type your reply' : turns.length ? 'Ask a follow-up' : 'Ask a question'} value={question} disabled={closed} maxLength={500} onChange={e => setQuestion(e.target.value)}/>
           {busy ? <button type="button" aria-label="Stop" onClick={() => running.current?.abort()}><Square size={15} fill="currentColor"/></button> :
             <button aria-label="Ask" disabled={question.trim().length < 2}><ArrowUp size={20}/></button>}
         </form>

@@ -77,7 +77,11 @@ def _login():
     # Vercel sets these addresses itself. They cannot be changed by a request.
     vercel = [os.getenv(name) for name in ("VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL")]
     sites = vercel if any(vercel) else ["localhost:5173", "127.0.0.1:5173"]
-    return Login(key, [*sites, *os.getenv("EXTRA_SITES", "").split(",")]) if key else None
+    if not key:
+        return None
+    login = Login(key, [*sites, *os.getenv("EXTRA_SITES", "").split(",")])
+    log.info("accounts work on: %s", ", ".join(sorted(login.sites)))
+    return login
 
 
 def _described(name, label, count, headers, types, preview):

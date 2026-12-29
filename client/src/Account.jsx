@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ClerkProvider, OrganizationSwitcher, Show, SignIn, UserButton, useAuth, useOrganizationList } from '@clerk/react'
+import { ClerkProvider, OrganizationSwitcher, Show, SignIn, UserButton, useAuth, useUser } from '@clerk/react'
 import Brand from './Brand'
 import Workspace from './Workspace'
 import * as mine from './lib/workspace'
@@ -14,6 +14,12 @@ const appearance = {
     colorMutedForeground: '#b5afbd', colorInput: '#2b2834', colorInputForeground: '#f6f3f1', colorNeutral: '#f6f3f1',
     colorDanger: '#ff9d85', borderRadius: '9px', fontFamily: 'inherit',
   },
+}
+
+const TITLE = 'Sign in or create an account'
+const localization = {
+  signIn: { start: { title: TITLE, titleCombined: TITLE, subtitle: 'With Google or your email address', subtitleCombined: 'With Google or your email address' } },
+  signUp: { start: { title: TITLE, titleCombined: TITLE, subtitle: 'With Google or your email address', subtitleCombined: 'With Google or your email address' } },
 }
 
 function Mine() {
@@ -33,10 +39,10 @@ function Mine() {
     account={<div className="account"><Link to="/demo">Demo</Link><Teams/><UserButton/></div>}/>
 }
 
-// Shown only to people who already belong to an organization or may create one.
+// Appears once somebody belongs to an organization. Its members share one workspace.
 function Teams() {
-  const { isLoaded, userMemberships } = useOrganizationList({ userMemberships: true })
-  return isLoaded && userMemberships?.count > 0 ? <OrganizationSwitcher afterSelectOrganizationUrl="/workspace" afterCreateOrganizationUrl="/workspace"/> : null
+  const { user } = useUser()
+  return user?.organizationMemberships.length > 0 ? <OrganizationSwitcher afterSelectOrganizationUrl="/workspace" afterCreateOrganizationUrl="/workspace"/> : null
 }
 
 function Signed() {
@@ -54,7 +60,7 @@ export default function Account() {
   const navigate = useNavigate()
   useEffect(() => { document.title = 'Your workspace, xl.ai' ; return () => { document.title = 'xl.ai' } }, [])
   if (!KEY) return <Door><p role="alert">Accounts are not set up on this server.</p></Door>
-  return <ClerkProvider publishableKey={KEY} appearance={appearance} afterSignOutUrl="/"
+  return <ClerkProvider publishableKey={KEY} appearance={appearance} localization={localization} afterSignOutUrl="/"
     routerPush={to => navigate(to)} routerReplace={to => navigate(to, { replace: true })}>
     <Show when="signed-in"><Signed/></Show>
     <Show when="signed-out"><Door><SignIn routing="hash" withSignUp fallbackRedirectUrl="/workspace" signUpFallbackRedirectUrl="/workspace"/></Door></Show>

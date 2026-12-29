@@ -9,6 +9,11 @@ def _said(name):
     return re.sub(r"[\s_]+", " ", name).strip()
 
 
+def _total(name):
+    said = _said(name)
+    return said if said.casefold().startswith("total") else f"total {said}"
+
+
 def questions(tables, documents):
     """`tables` hold name, label, headers, types and preview. Returns at most four questions."""
     found = []
@@ -23,7 +28,7 @@ def questions(tables, documents):
         for i, (header, kind) in enumerate(columns):
             values = [row[i] for row in table["preview"] if row[i]]
             if kind == "VARCHAR" and 1 < len(set(values)) <= len(values) / 2:
-                found.append(f"Which {_said(header)} has the highest total {_said(amount)}?")
+                found.append(f"Which {_said(header)} has the highest {_total(amount)}?")
                 break
         if any(kind == "DATE" for _, kind in columns):
             found.append(f"How does {_said(amount)} change by month?")

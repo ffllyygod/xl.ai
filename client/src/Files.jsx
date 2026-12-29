@@ -37,7 +37,7 @@ export default function Files({ files, limits, admin, agreed, onAgree, onAdd, on
     <div className="notice">
       <p><strong>This is a trial. Add only invented or public files.</strong> Column names, result rows and matching pages are sent to a language model
         hosted by NVIDIA, which may use them to improve its products.</p>
-      <label><input type="checkbox" checked={agreed} onChange={e => onAgree(e.target.checked)}/>My files contain nothing confidential, personal or financial</label>
+      <label><input type="checkbox" checked={agreed} onChange={e => onAgree(e.target.checked)}/>My files contain no confidential, personal or real financial data</label>
     </div>
     <div className={`drop${over ? ' over' : ''}`} onDragOver={e => { e.preventDefault(); setOver(agreed) }} onDragLeave={() => setOver(false)}
       onDrop={e => { e.preventDefault(); setOver(false); if (agreed) add([...e.dataTransfer.files]) }}>
