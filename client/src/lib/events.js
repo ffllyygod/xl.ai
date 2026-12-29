@@ -12,11 +12,11 @@ export function createEventParser(onEvent) {
   }
 }
 
-export async function ask(question, onEvent, signal) {
+export async function ask(question, thread, onEvent, signal) {
   const response = await fetch('/api/ask', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify({ question, thread }),
     signal,
   })
   if (!response.ok) {

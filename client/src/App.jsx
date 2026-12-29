@@ -6,7 +6,7 @@ const Workspace = lazy(() => import('./Workspace'))
 
 export default function App() {
   return <Router>
-    <Suspense fallback={<div style={{ minHeight: '100dvh', background: '#100e16' }}/>}>
+    <Suspense fallback={<div style={{ minHeight: '100dvh', background: '#131217' }}/>}>
       <Routes>
         <Route path="/demo" element={<Workspace/>}/>
         <Route path="*" element={<Home/>}/>

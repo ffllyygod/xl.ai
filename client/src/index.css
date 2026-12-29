@@ -1,10 +1,36 @@
 @import "tailwindcss";
 
+/* Instrument Sans, SIL Open Font License. See fonts/OFL.txt. */
+@font-face {
+  font-family: "Instrument Sans";
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("./fonts/latin.woff2") format("woff2");
+}
+
+:root {
+  --ground: #131217;
+  --raised: #201e27;
+  --text: #f6f3f1;
+  --soft: #b5afbd;
+  --rule: #ffffff21;
+  --find: #ffb48f;
+  --paper: #faf9fb;
+  --ink: #1c1922;
+  --grid: #e0dce6;
+  --band: #efecf3;
+  --quiet: #635c6e;
+  --find-ink: #a8431b;
+  --find-paper: #ffe0cf;
+}
+
 html {
   scroll-behavior: smooth;
+  background: var(--ground);
 }
 
 body {
+  font-family: "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
