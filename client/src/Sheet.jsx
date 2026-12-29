@@ -6,11 +6,12 @@ import Reports from './Reports'
 import Sent from './Sent'
 import { chartOf } from './lib/chart'
 import { columnLetter, formatNumber, markFigures, unwrap } from './lib/cells'
+import { reveal } from './lib/reveal'
 
 function Grid({ columns, numeric, rows, marked }) {
   const target = useRef(null)
   useEffect(() => {
-    if (marked) target.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    if (marked) reveal(target.current, target.current?.closest('.grid'))
   }, [marked])
   return <div className="grid" tabIndex={0} role="region" aria-label="Rows">
     <table>
@@ -44,7 +45,7 @@ function Formula({ sql }) {
 
 function Pages({ document, page, turn }) {
   const target = useRef(null)
-  useEffect(() => { target.current?.scrollIntoView({ block: 'start' }) }, [page])
+  useEffect(() => { reveal(target.current, target.current?.closest('.pages'), true) }, [page])
   return <div className="pages" tabIndex={0} role="region" aria-label={document.name}>
     {document.pages.map(unwrap).map((text, i) => {
       const cited = page?.page === i + 1
@@ -80,7 +81,7 @@ export default function Sheet({ ref, tables, documents, definitions, manage, rep
   const document = documents.find(d => d.name === current)
   const result = [':result', ':chart'].includes(current) ? turn.result : null
   const active = useRef(null)
-  useEffect(() => { active.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [current])
+  useEffect(() => { reveal(active.current, active.current?.closest('.tabs')) }, [current])
   const count = table ? table.rows : result?.rows.length
   const shown = table ? table.preview.length : result?.rows.length
   const status = document ? (page ? `Page ${page.page} of ${document.pages.length}` : `${document.pages.length} ${document.pages.length === 1 ? 'page' : 'pages'}`) :

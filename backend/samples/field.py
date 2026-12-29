@@ -1,4 +1,4 @@
-"""Write the invoice data behind the 3D field on the home page, from the same CSV the demo uses.
+"""Write the invoice data behind the examples on the home page, from the same CSV the demo uses.
 
 Run from backend/: python samples/field.py
 """
@@ -19,7 +19,7 @@ def rows():
             late = (date.fromisoformat(row["paid_date"]) - date.fromisoformat(row["due_date"])).days if row["paid_date"] else 0
             yield {"id": row["invoice_id"], "supplier": row["supplier"], "item": row["item"], "total": row["total_eur"],
                    "price": str(price), "rate": str(rate), "over": str((price - rate) * int(row["quantity"])),
-                   "late": max(late, 0)}
+                   "late": max(late, 0), "month": int(row["invoice_date"][5:7])}
 
 
 if __name__ == "__main__":

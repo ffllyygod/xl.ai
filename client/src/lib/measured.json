@@ -1,0 +1,100 @@
+{
+ "at": "2026-12-29",
+ "questions": 45,
+ "rounds": 3,
+ "all": {
+  "app": [
+   128,
+   135
+  ],
+  "alone": [
+   58,
+   135
+  ]
+ },
+ "sources": [
+  125,
+  135
+ ],
+ "kinds": [
+  {
+   "name": "Tables",
+   "app": [
+    48,
+    51
+   ],
+   "alone": [
+    11,
+    51
+   ]
+  },
+  {
+   "name": "Documents",
+   "app": [
+    27,
+    27
+   ],
+   "alone": [
+    24,
+    27
+   ]
+  },
+  {
+   "name": "Tables and documents together",
+   "app": [
+    22,
+    24
+   ],
+   "alone": [
+    5,
+    24
+   ]
+  },
+  {
+   "name": "Follow-up questions",
+   "app": [
+    6,
+    6
+   ],
+   "alone": [
+    0,
+    6
+   ]
+  },
+  {
+   "name": "Company definitions",
+   "app": [
+    6,
+    6
+   ],
+   "alone": [
+    0,
+    6
+   ]
+  },
+  {
+   "name": "Unclear, must ask back",
+   "app": [
+    4,
+    6
+   ],
+   "alone": [
+    3,
+    6
+   ]
+  },
+  {
+   "name": "Not in the files, must say so",
+   "app": [
+    15,
+    15
+   ],
+   "alone": [
+    15,
+    15
+   ]
+  }
+ ],
+ "wrong": 10,
+ "warned": 0
+}

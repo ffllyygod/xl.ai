@@ -3,6 +3,7 @@ const CODE = /(^|[\s_-])(id|no|nr|number|code|zip|phone)$/i
 const PERIOD = /(^|[\s_-])(year|quarter|month|week|day)$/i
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 const MAX_BARS = 40
+const COUNT = /^(count|number) of |(^| )count$/i
 
 export const spoken = name => name.replace(/_/g, ' ').trim()
 
@@ -56,7 +57,9 @@ export function chartOf(result) {
   if (line) points.sort((a, b) => a.at - b.at)
   // The rows usually come ordered by the figure that was asked for.
   const ordered = line ? -1 : measures.findIndex(m => rows.length > 2 && steady(column(m.column).map(Number)))
-  return { kind: line ? 'line' : 'bars', label: label.name, points, measures, first: Math.max(0, ordered) }
+  // Otherwise a count next to another figure is usually only context.
+  const first = ordered >= 0 ? ordered : measures.findIndex(m => !COUNT.test(m.name))
+  return { kind: line ? 'line' : 'bars', label: label.name, points, measures, first: Math.max(0, first) }
 }
 
 // Round steps for an axis from `low` to `high`.

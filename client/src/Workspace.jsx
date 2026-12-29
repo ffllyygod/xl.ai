@@ -1,91 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { ArrowUp, Check, Square, TriangleAlert } from 'lucide-react'
+import { ArrowUp, Square } from 'lucide-react'
+import Answer from './Answer'
 import Brand from './Brand'
 import Sheet from './Sheet'
 import { ask } from './lib/events'
 import { chartOf } from './lib/chart'
-import { address, citedPages, linkCells, splitCitations } from './lib/cells'
+import { citedPages } from './lib/cells'
+import { apply, begin } from './lib/turn'
 import './workspace.css'
 
-function apply(turn, event) {
-  switch (event.type) {
-    case 'step': return { ...turn, step: event.label }
-    case 'sql': return { ...turn, sql: event.sql }
-    case 'rows': return { ...turn, result: event }
-    case 'token': return { ...turn, text: turn.text + event.text }
-    case 'passages': return { ...turn, pages: event.passages }
-    case 'restart': return { ...turn, text: '' }
-    case 'checked': return { ...turn, problems: event.problems }
-    case 'note': return { ...turn, note: event.text }
-    case 'sent': return { ...turn, sent: [...turn.sent, event] }
-    case 'definitions': return { ...turn, definitions: event.used }
-    case 'recipe': return { ...turn, recipe: event }
-    case 'done': return { ...turn, running: false, outcome: event.status, mode: event.mode }
-    case 'error': return { ...turn, running: false, error: event.message }
-    default: return turn
-  }
-}
-
 const firstTab = data => data.tables[0]?.name ?? data.documents[0]?.name ?? ':files'
-
-function Line({ text, turn, onMark, onPage }) {
-  return splitCitations(text, turn.pages).map((part, i) => part.page ?
-    <button key={i} className="cite" title={`${part.page.document}, page ${part.page.page}`}
-      aria-label={`Source: ${part.page.document}, page ${part.page.page}`} onClick={() => onPage(turn.id, part.page)}>{part.page.number}</button> :
-    <Cells key={i} text={part} turn={turn} onMark={onMark}/>)
-}
-
-function Cells({ text, turn, onMark }) {
-  return linkCells(text, turn.result).map((part, i) => typeof part === 'string' ? part :
-    <button key={i} className="cell" title={`Cell ${address(part.row, part.column)}`}
-      aria-label={`${part.text}, cell ${address(part.row, part.column)}`}
-      onMouseEnter={() => onMark(turn.id, part)} onFocus={() => onMark(turn.id, part)} onClick={() => onMark(turn.id, part)}>{part.text}</button>)
-}
-
-function Checked({ problems }) {
-  return problems.length ? <p className="checked doubt"><TriangleAlert size={17} aria-hidden="true"/>Check this answer yourself. {problems.join(' ')}</p> :
-    <p className="checked"><Check size={17} aria-hidden="true"/>Every figure was found in the rows or pages.</p>
-}
-
-function Save({ turn, onSave, onOpen }) {
-  const [title, setTitle] = useState(null)
-  const [state, setState] = useState('')
-  if (state === 'saved') return <p className="aside" role="status">Saved. <button onClick={onOpen}>Open reports</button></p>
-  if (title === null) return <button className="reopen" onClick={() => setTitle(turn.question.slice(0, 120))}>Save as report</button>
-  const save = async event => {
-    event.preventDefault()
-    setState('saving')
-    try {
-      await onSave(title.trim(), turn.recipe)
-      setState('saved')
-    } catch (error) {
-      setState(error.message)
-    }
-  }
-  return <form className="save" onSubmit={save}>
-    <input autoFocus aria-label="Report title" value={title} maxLength={120} onChange={e => setTitle(e.target.value)} onKeyDown={e => e.key === 'Escape' && setTitle(null)}/>
-    <button disabled={!title.trim() || state === 'saving'}>Save</button>
-    {state && state !== 'saving' && <p role="alert">{state}</p>}
-  </form>
-}
-
-function Answer({ turn, onMark, onPage, onTab, onSave }) {
-  const sources = citedPages(turn.text, turn.pages)
-  const lines = turn.text.split('\n').filter(line => line.trim())
-  return <div className="answer">
-    {lines.map((line, i) => <p key={i} className={/^[-•] /.test(line) ? 'item' : ''}>
-      <Line text={line.replace(/^[-•] /, '')} turn={turn} onMark={onMark} onPage={onPage}/>
-    </p>)}
-    {!turn.running && sources.length > 0 && <ul className="sources">{sources.map(page => <li key={page.number}>
-      <button onClick={() => onPage(turn.id, page)}><span>{page.number}</span>{page.document}, page {page.page}</button></li>)}</ul>}
-    {turn.problems && <Checked problems={turn.problems}/>}
-    {turn.definitions?.length > 0 && <p className="aside">Uses the definition of {turn.definitions.map((d, i) => <span key={d.term}>{i > 0 && ' and '}
-      <button title={d.meaning} onClick={() => onTab(':definitions')}>{d.term}</button></span>)}.</p>}
-    {onSave && turn.recipe && !turn.running && <Save turn={turn} onSave={onSave} onOpen={() => onTab(':reports')}/>}
-    {turn.mode === 'exact' && <p className="aside">The language model is unavailable, so this was calculated directly. {turn.note}</p>}
-  </div>
-}
 
 // `load` returns tables, documents and suggested questions. `files` is present when the visitor may change them.
 export default function Workspace({ load, path, token, pdf, files, heading, note, account }) {
@@ -120,7 +45,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
     const update = event => setTurns(all => all.map(t => t.id === id ? apply(t, event) : t))
     setQuestion('')
     let written = { text: '', sent: [] }
-    setTurns(all => [...all, { id, question: text.trim(), text: '', sent: [], report, running: true, step: report ? 'Opening the report' : 'Sending the question' }])
+    setTurns(all => [...all, begin(id, text.trim(), report && { report, step: 'Opening the report' })])
     try {
       await ask(text.trim(), thread.current, event => {
         update(event)

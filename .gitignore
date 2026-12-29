@@ -90,3 +90,6 @@ desktop.ini
 !/backend/samples/**/*.xlsx
 !/backend/samples/**/*.pdf
 !/backend/tests/fixtures/**
+
+# The files of the evals are part of the repository
+!/backend/evals/data/*
