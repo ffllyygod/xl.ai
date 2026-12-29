@@ -1,5 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import Chart from './Chart'
+import Definitions from './Definitions'
 import Files from './Files'
+import Reports from './Reports'
+import Sent from './Sent'
+import { chartOf } from './lib/chart'
 import { columnLetter, formatNumber, markFigures, unwrap } from './lib/cells'
 
 function Grid({ columns, numeric, rows, marked }) {
@@ -58,33 +63,46 @@ function Open({ document, page, pdf, isPrivate }) {
   return <button onClick={() => { setProblem(''); pdf(document, page).catch(error => setProblem(error.message)) }}>{problem || 'Open PDF'}</button>
 }
 
-export default function Sheet({ tables, documents, turn, tab, onTab, marked, page, manage, pdf }) {
-  const table = tables.find(t => t.name === tab)
-  const document = documents.find(d => d.name === tab)
-  const managing = Boolean(manage) && !table && !document && (tab === 'files' || !turn?.result)
-  const result = table || document || managing ? null : turn?.result
-  const current = table?.name ?? document?.name ?? (managing ? 'files' : 'result')
+// Tabs that are not files start with a colon, which no file or table name can.
+export default function Sheet({ ref, tables, documents, definitions, manage, reports, turn, tab, onTab, onCell, marked, page, pdf }) {
+  const chart = useMemo(() => chartOf(turn?.result), [turn?.result])
+  const tabs = [
+    turn?.result && { id: ':result', label: 'Result' },
+    chart && { id: ':chart', label: 'Chart' },
+    turn?.sent.length > 0 && { id: ':sent', label: 'Sent to the model' },
+    manage && { id: ':files', label: 'Your files' },
+    reports && { id: ':reports', label: 'Reports' },
+    definitions && { id: ':definitions', label: 'Definitions' },
+    ...tables.map(t => ({ id: t.name, label: t.file })), ...documents.map(d => ({ id: d.name, label: d.name })),
+  ].filter(Boolean)
+  const current = tabs.some(t => t.id === tab) ? tab : tabs[0]?.id
+  const table = tables.find(t => t.name === current)
+  const document = documents.find(d => d.name === current)
+  const result = [':result', ':chart'].includes(current) ? turn.result : null
   const active = useRef(null)
   useEffect(() => { active.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [current])
-  const tabs = [...(manage ? [{ id: 'files', label: 'Your files' }] : []), ...(turn?.result ? [{ id: 'result', label: 'Result' }] : []), ...tables.map(t => ({ id: t.name, label: t.file })),
-    ...documents.map(d => ({ id: d.name, label: d.name }))]
   const count = table ? table.rows : result?.rows.length
   const shown = table ? table.preview.length : result?.rows.length
   const status = document ? (page ? `Page ${page.page} of ${document.pages.length}` : `${document.pages.length} ${document.pages.length === 1 ? 'page' : 'pages'}`) :
     count === undefined ? '' : result?.truncated ? `First ${shown} rows` : shown < count ? `Showing ${shown} of ${count} rows` :
       `${count} ${count === 1 ? 'row' : 'rows'}`
-  return <section className="sheet" aria-label="Sources behind the answer">
+  const about = { ':files': 'Files in this workspace', ':reports': 'Saved reports', ':definitions': 'Your company’s own words', ':sent': `For “${turn?.question}”` }[current]
+  return <section ref={ref} className="sheet" aria-label="Sources behind the answer">
     {result ? <Formula key={`sql-${turn.id}`} sql={turn.sql}/> : <p className="formula about">
-      {managing && 'Files in this workspace'}
+      {about && <span className="fits">{about}</span>}
       {table && `${table.file} has ${table.rows} rows and ${table.columns.length} columns`}
       {document && <><span>{page ? 'Marked figures also appear in the answer or its rows' : 'Text of the document'}</span>
         <Open key={document.name} document={document} page={page?.page ?? 1} pdf={pdf} isPrivate={Boolean(manage)}/></>}</p>}
-    {result && <Grid key={`rows-${turn.id}`} {...result} marked={marked}/>}
+    {current === ':result' && <Grid key={`rows-${turn.id}`} {...result} marked={marked}/>}
+    {current === ':chart' && <Chart key={`chart-${turn.id}`} chart={chart} rows={result.rows} onCell={cell => onCell(turn.id, cell)}/>}
+    {current === ':sent' && <Sent calls={turn.sent}/>}
+    {current === ':files' && <Files {...manage}/>}
+    {current === ':reports' && <Reports {...reports}/>}
+    {current === ':definitions' && <Definitions {...definitions}/>}
     {table && <Grid key={`table-${table.name}`} columns={table.columns.map(c => c.name)}
       numeric={table.columns.map(c => /^(BIGINT|DECIMAL)/.test(c.type))} rows={table.preview}/>}
     {document && <Pages key={`pages-${document.name}`} document={document} page={page} turn={turn}/>}
-    {managing && <Files {...manage}/>}
-    {!result && !table && !document && !managing && <div/>}
+    {!current && <div/>}
     <footer>
       <div className="tabs" role="group" aria-label="Sources">
         {tabs.map(({ id, label }) => <button key={id} ref={id === current ? active : null} aria-pressed={id === current} onClick={() => onTab(id)}>{label}</button>)}

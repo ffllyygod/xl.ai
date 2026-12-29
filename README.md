@@ -12,8 +12,8 @@ In active rebuild. The [design](docs/superpowers/specs/2026-12-29-data-document-
 | 1. Live answers over tables | Done, [live demo](https://xl-ai.vercel.app) |
 | 2. Documents and combined questions | Done |
 | 3. Accounts and uploads | Done |
-| 4. Company definitions, charts, saved reports | Next |
-| 5. Published evals | Planned |
+| 4. Company definitions, charts, saved reports | Done |
+| 5. Published evals | Next |
 
 ## How an answer is made
 
@@ -29,9 +29,14 @@ If the question is unclear, the graph pauses, asks, and continues from the reply
 
 Sign in at `/workspace` and add CSV, TSV, XLSX, PDF, TXT or MD files: 4 MB each, 20 files and 12 MB in total. Members of a Clerk organization share one workspace. Everyone else has their own.
 
+- **Workbooks:** up to 60 visible sheets. Column names may sit below a title. Sheets with the same columns, such as one per month, are combined into one table with a `sheet_name` column. A sheet that cannot be read is skipped, and the upload says why.
+- **Definitions:** a term and its meaning, such as "net revenue: revenue minus refunds". The model is told to use it whenever a question contains the term, and its numbers count as given in the check of the answer.
+- **Reports:** a saved question with its query, never its rows. A run skips the planning, reads the current files and describes the new result. The question is planned again if the query no longer fits, a document value has changed, or a definition it used has changed.
+- **Charts:** drawn from the result rows by plain code in `client/src/lib/chart.js`. A result that was cut off is never drawn.
+- **Sent to the model:** every answer shows the exact messages that the language model received.
 - **Login:** `backend/xlai/auth.py` verifies Clerk's session token with Clerk's public keys on every request. The backend does not need the secret key.
 - **Isolation:** the workspace comes from the token, never from the request. All storage goes through `backend/xlai/store.py`, where every method takes a workspace. A test signs in two accounts and tries to reach one from the other on every route.
-- **Deletion:** removing a file deletes its rows, its pages and all conversations of the workspace, because conversations quote them. Workspaces unused for 30 days become eligible for automatic deletion.
+- **Deletion:** removing a file deletes its rows, its pages, the reports that use it and all conversations of the workspace, because conversations quote them. Replacing a file keeps the reports. Workspaces unused for 30 days become eligible for automatic deletion.
 - **Limits:** counted in Postgres, so they hold across server instances. The numbers are at the top of `backend/xlai/limits.py`.
 
 **Use invented or public files only.** The hosted model is an NVIDIA trial. Its terms forbid confidential, personal and financial data, and NVIDIA may use what it receives. A pilot with real company data needs a paid model provider first.

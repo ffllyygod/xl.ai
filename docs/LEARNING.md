@@ -57,3 +57,13 @@ The legacy Flask app was tagged `archive/legacy-flask`, checked on GitHub, then 
 **Why does removing one file delete every conversation?** LangGraph saves its state after each turn, including the rows and pages behind an answer. A deleted file would live on in there. A test uploads a unique word, asks about it, removes the file and searches every table for that word.
 
 **Interview question: why are limits in Postgres and not in memory?** Vercel runs several server instances. Each would count from zero and allow the full amount. One `INSERT ... ON CONFLICT DO UPDATE` counts for all of them without a race.
+
+## Definitions and reports
+
+**Why does a report skip the model for planning?** The same question can lead to a slightly different query on another day. A report that is compared month by month must not change its method, so the checked query is stored. The model only describes the new rows.
+
+**What if a contract price changes after the report was saved?** The stored query contains the old price. On each run the pages are searched again and every copied value must be on one of them. The old price is not, so the query is rejected and planned again. No extra code was needed: the check that stops invented values also notices outdated ones.
+
+**Why were sheets read four times?** The Excel library scans a sheet once to measure it and again to read it, and finding formulas without results needed a second pass over both. Now a pattern search in the raw XML finds the formulas. A workbook with 430,000 cells went from 15.6 to 6.6 seconds on a laptop.
+
+**Interview question: a lost network and a bug looked the same. Why?** The client treated every `TypeError` as a lost connection, because that is what `fetch` throws. A `TypeError` from its own code got the same message. Now only errors raised by the network calls are marked as lost.

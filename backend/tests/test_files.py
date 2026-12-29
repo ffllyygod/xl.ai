@@ -48,11 +48,22 @@ class FileTests(unittest.TestCase):
                 ("a.exe", b"x", "Use a CSV"), ("../a", b"x", "Use a CSV"), ("a" * 130 + ".csv", b"x", "120"), ("a.csv", b"", "not empty"),
                 ("a.csv", b"x" * (4 * 1024 * 1024 + 1), "4 MB"), ("a.csv", "n\nZ\xfcrich".encode("cp1252"), "UTF-8"),
                 ("a.xlsx", b"PK not a zip", "damaged"), ("a.xlsx", fake.getvalue(), "damaged"), ("a.xlsx", bomb.getvalue(), "too large"),
-                ("a.xlsx", workbook(S=[]), "no visible sheet"), ("a.xlsx", workbook(S=[["Report"], ["a", "b"]]), "wider"),
-                ("a.xlsx", workbook(S=[["a", "a"], [1, 2]]), "Sheet “S”: Column names"),
+                ("a.xlsx", workbook(S=[]), "no visible sheet"), ("a.xlsx", workbook(S=[["a", "b"]]), "no rows below"),
+                ("a.xlsx", workbook(**{f"S{i}": [["a"], [1]] for i in range(61)}), "61 visible sheets"),
                 ("a.xlsx", workbook(S=[["a", "b"], [1, "=A2*2"]]), "formulas without saved results")):
             with self.subTest(reason), self.assertRaisesRegex(ValueError, reason):
                 read_file(name, content)
+
+    def test_a_real_workbook_with_titles_gaps_and_a_broken_sheet(self):
+        upload = read_file("Year.xlsx", workbook(
+            January=[["Sales report"], [], ["Printed", "by Ada"], ["Region", "Sold", None, "Sold", None, "Note"], ["N", 5, None, 6, None, "ok"], ["S", 7, None, 8, 9]],
+            Sums=[["a", "b"], [1, "=A2*2"]], Cover=[["Welcome"]], **{f"M{i}": [["Region", "Sold"], ["N", i]] for i in range(20)}))
+        first = upload.tables[0]
+        self.assertEqual(first.headers, ["Region", "Sold", "Sold 2", "Column E", "Note"])
+        self.assertEqual(first.rows, [["N", "5", "6", "", "ok"], ["S", "7", "8", "9", ""]])
+        self.assertEqual(len(upload.tables), 21)
+        self.assertEqual([n.split(".")[0] for n in upload.notes], ["Sheet “January”: column names were taken from row 4",
+                                                                  "Sheet “Sums” was skipped", "Sheet “Cover” was skipped"])
 
     def test_names_are_cleaned_and_unique(self):
         self.assertEqual(read_file("C:\\temp\\or\u202eders.csv", b"n\n1").name, "orders.csv")

@@ -162,6 +162,16 @@ export default function Home() {
       </ol>
     </section>
 
+    <section className="steps again">
+      <h2>Made for questions that come back every month</h2>
+      <ul>
+        <li><h3>Your own words</h3><p>Write down once that net revenue means revenue minus refunds. Questions that use the term are answered that way, and the answer says so.</p></li>
+        <li><h3>Saved reports</h3><p>A report keeps the query behind an answer. Replace the file with next month’s and run it again. The same query reads the new rows.</p></li>
+        <li><h3>Whole workbooks</h3><p>An Excel file with one sheet per month is read as one table, so a question can span the year.</p></li>
+        <li><h3>What was sent</h3><p>Each answer lists what the language model received, down to the exact text.</p></li>
+      </ul>
+    </section>
+
     <section className="faq" id="faq">
       <h2>Good to know</h2>
       <div>{faq.map(([q, a]) => <details key={q}><summary>{q}<Plus size={20} aria-hidden="true"/></summary><p>{a}</p></details>)}</div>

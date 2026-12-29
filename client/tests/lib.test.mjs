@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { arrange, totals, views } from '../src/lib/field.js'
+import { chartOf, compact, ticks } from '../src/lib/chart.js'
+import { summary } from '../src/lib/sent.js'
 import { ask, createEventParser } from '../src/lib/events.js'
 import { address, citedPages, columnLetter, formatNumber, linkCells, markFigures, splitCitations, unwrap } from '../src/lib/cells.js'
 
@@ -111,4 +113,50 @@ test('a silent connection ends with a message, a normal one does not', async t =
   const user = new AbortController()
   setTimeout(() => user.abort(), 10)
   await assert.rejects(run(user.signal), error => !/lost/.test(error.message))
+})
+
+const table = (columns, numeric, rows, truncated = false) => ({ columns, numeric, rows, truncated })
+
+test('results over time become lines in the order of time', () => {
+  const months = chartOf(table(['month', 'spend_eur'], [false, true], [['2026-03-01T00:00:00', '5.10'], ['2026-01-01', '9.00'], ['2026-02-01', '7']]))
+  assert.deepEqual([months.kind, months.label, months.points.map(p => p.text), months.points[0].row], ['line', 'month', ['Jan 2026', 'Feb 2026', 'Mar 2026'], 1])
+  assert.deepEqual(chartOf(table(['sheet_name', 'net'], [false, true], [['January', 1], ['March', 3], ['February', 2]])).points.map(p => p.text), ['January', 'February', 'March'])
+  assert.deepEqual(chartOf(table(['month', 'net'], [true, true], [[1, 1], [2, 3], [3, 2]])).points.map(p => p.text), ['Jan', 'Feb', 'Mar'])
+  assert.equal(chartOf(table(['Day', 'net'], [false, true], [['2026-01-01', 1], ['2026-01-09', 3], ['2026-01-02', 2]])).points[1].text, '2 Jan 2026')
+})
+
+test('other results become bars of the figure they are sorted by', () => {
+  const bars = chartOf(table(['supplier', 'invoice_no', 'invoices', 'total'], [false, true, true, true], [['A', 7, 3, 90], ['B', 8, 9, 50], ['C', 2, 4, 10]]))
+  assert.deepEqual([bars.kind, bars.measures.map(m => m.name), bars.first], ['bars', ['invoices', 'total'], 1])
+  const pairs = chartOf(table(['supplier', 'item', 'n'], [false, false, true], [['A', 'x', 1], ['A', 'y', 2], ['B', 'x', 3]]))
+  assert.deepEqual([pairs.label, pairs.points[1].text], ['supplier and item', 'A, y'])
+})
+
+test('what cannot be drawn honestly is not drawn', () => {
+  const rows = [['A', 1], ['B', 2]]
+  for (const result of [null, table(['s', 'n'], [false, true], rows, true), table(['s', 'n'], [false, true], [rows[0]]), table(['s', 'id'], [false, true], rows),
+    table(['s', 'n'], [false, true], [['A', 1], ['A', 2]]), table(['s', 't'], [false, false], [['A', 'x'], ['B', 'y']]),
+    table(['s', 'n'], [false, true], Array.from({ length: 41 }, (_, i) => [`r${i}`, i]))]) assert.equal(chartOf(result), null)
+})
+
+test('axis steps are round and cover the values', () => {
+  assert.deepEqual(ticks(0, 38000), [0, 10000, 20000, 30000, 40000])
+  assert.deepEqual(ticks(0, .3), [0, .1, .2, .3])
+  assert.deepEqual(ticks(-5, 12), [-5, 0, 5, 10, 15])
+  assert.deepEqual([compact(20000, 40000), compact(2500, 7500)], ['20K', '2,500'])
+})
+
+test('the summary of a call says how many rows and pages left', () => {
+  const answer = summary({ purpose: 'answer', messages: ['rules', JSON.stringify({ question: '?', columns: ['a'], rows: [[1], [2]], row_count: 2, truncated: false, pages: [{ document: 'c.pdf', page: 2 }] })] })
+  assert.deepEqual(answer, { title: 'To write the answer', lines: ['The question and fixed instructions', '2 of 2 result rows, with the query', 'Text of 1 passage: c.pdf page 2'] })
+  const plan = summary({ purpose: 'plan', messages: ['rules', JSON.stringify({ tables: [{ table: 'pay' }], definitions: [{ term: 'net' }] }), 'This SQL failed. Fix it.'] })
+  assert.equal(plan.lines.length, 4)
+})
+
+test('a mistake in our own code is not called a lost connection', async t => {
+  const reply = () => new Response('data: {"type":"done"}\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
+  t.mock.method(globalThis, 'fetch', async () => reply())
+  await assert.rejects(ask('hello', 't', () => { throw new TypeError('ours') }), /ours/)
+  globalThis.fetch.mock.mockImplementation(async () => { throw new TypeError('Failed to fetch') })
+  await assert.rejects(ask('hello', 't', () => {}), /connection was lost/)
 })

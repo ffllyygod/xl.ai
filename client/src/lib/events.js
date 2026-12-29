@@ -15,6 +15,13 @@ export function createEventParser(onEvent) {
 // The server sends a keep-alive every 15 seconds, so a longer silence means that the connection is gone.
 const SILENCE = 20000
 
+// Marks failures of the network itself, so that a mistake in our own code is never reported as one.
+const LOST = Symbol('lost')
+const reach = promise => promise.catch(error => {
+  if (error instanceof TypeError) error[LOST] = true
+  throw error
+})
+
 export async function ask(question, thread, onEvent, signal, { path = '/api/ask', token, silence = SILENCE } = {}) {
   const line = new AbortController()
   const stop = () => line.abort()
@@ -27,12 +34,12 @@ export async function ask(question, thread, onEvent, signal, { path = '/api/ask'
   try {
     alive()
     const login = token ? { Authorization: `Bearer ${await token()}` } : {}
-    const response = await fetch(path, {
+    const response = await reach(fetch(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...login },
       body: JSON.stringify({ question, thread }),
       signal: line.signal,
-    })
+    }))
     if (!response.ok) {
       const body = await response.json().catch(() => null)
       throw new Error(typeof body?.detail === 'string' ? body.detail : 'The question could not be sent. Check it and try again.')
@@ -44,15 +51,14 @@ export async function ask(question, thread, onEvent, signal, { path = '/api/ask'
     })
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
     while (!finished) {
-      const { done, value } = await reader.read()
+      const { done, value } = await reach(reader.read())
       if (done) break
       alive()
       parse(value)
     }
     if (!finished) throw new Error('The connection closed before the answer was complete.')
   } catch (error) {
-    // fetch reports a lost network as TypeError and our own timer as AbortError.
-    if (!signal?.aborted && (line.signal.aborted || error instanceof TypeError)) {
+    if (!signal?.aborted && (line.signal.aborted || error[LOST])) {
       throw new Error('The connection was lost. Check your network.', { cause: error })
     }
     throw error

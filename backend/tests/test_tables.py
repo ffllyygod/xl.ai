@@ -1,6 +1,9 @@
+import json
 import unittest
+from dataclasses import replace
 from decimal import Decimal
 
+from xlai.describe import fit
 from xlai.tables import Engine, QueryFailed, read_table
 
 PRICES = "Item,Unit Price,Code,Bought\nA,0.10,007,2026-01-05\nB,0.20,012,2026-02-11\nC,,100,\n"
@@ -63,3 +66,33 @@ class TableTests(unittest.TestCase):
             columns = engine.schema[0]["columns"]
         self.assertNotIn("values", columns[0])
         self.assertEqual(columns[1]["values"], ["late", "ok"])
+
+
+class CombinedSheetTests(unittest.TestCase):
+    def sheets(self, **texts):
+        return [replace(read_table(f"year {name}.csv", text), file="Year.xlsx", sheet=name) for name, text in texts.items()]
+
+    def test_sheets_with_the_same_columns_become_one_table(self):
+        tables = self.sheets(Jan="Region,Sold\nN,5\n", Feb="region,sold\nN,6.25\nS,\n", Mar="Region,Sold\nN,\n", Notes="Text\nhello\n")
+        with Engine(tables) as engine:
+            result = engine.run('SELECT sheet_name, sum("Sold") FROM year_all_sheets GROUP BY ALL ORDER BY min(sheet_number)')
+            self.assertEqual(result.rows, [["Jan", Decimal("5")], ["Feb", Decimal("6.25")], ["Mar", None]])
+            notes, combined = engine.schema
+            self.assertEqual((notes["table"], combined["table"], combined["rows"]), ("year_notes", "year_all_sheets", 4))
+            self.assertEqual([c["type"] for c in combined["columns"]], ["VARCHAR", "BIGINT", "VARCHAR", "DECIMAL(38,2)"])
+            self.assertEqual(engine.files({"year_all_sheets"}), {"Year.xlsx"})
+            self.assertIn("year_jan", engine.names)
+
+    def test_names_that_are_taken_or_need_quotes(self):
+        with Engine(self.sheets(**{"It's": "sheet_name,A B\nx,1\n", "B": "sheet_name,A B\ny,2\n"})) as engine:
+            self.assertEqual(engine.run("SELECT sheet_name_, sheet_name FROM year_all_sheets ORDER BY 1").rows, [["B", "y"], ["It's", "x"]])
+
+    def test_a_large_workspace_is_shortened_around_the_question(self):
+        schema = [{"table": f"t{i}", "rows": 1, "columns": [{"name": f"col {i} {c}", "type": "BIGINT", "blank": 0} for c in range(20)]}
+                  for i in range(50)]
+        schema[40]["columns"][0]["name"] = "Suppliers"
+        self.assertIs(fit(schema, "?", 10**6), schema)
+        short = fit(schema, "Which supplier is late?", room=6000)
+        self.assertEqual((len(short), short[40]), (50, schema[40]))
+        self.assertLess(len(json.dumps(short)), 6000 * 2 + 50 * 40)
+        self.assertEqual(short[49], {"table": "t49", "rows": 1})

@@ -11,6 +11,7 @@ from pathlib import PurePath
 
 import duckdb
 from openpyxl import load_workbook
+from openpyxl.utils import get_column_letter
 from openpyxl.utils.exceptions import InvalidFileException
 
 from .documents import read_pages
@@ -18,8 +19,13 @@ from .tables import MAX_BYTES, MAX_ROWS, Table, read_table
 
 TABLES = (".csv", ".tsv", ".xlsx")
 DOCUMENTS = (".pdf", ".txt", ".md")
-MAX_SHEETS = 10
+MAX_SHEETS = 60
 MAX_UNPACKED = 60 * 1024 * 1024
+MAX_TEXT = 12 * 1024 * 1024
+HEADER_WITHIN = 20
+# Looked for in the raw XML, because parsing every sheet a second time doubles the time for a large workbook.
+FORMULA = re.compile(rb"<(?!xm:)(?:\w+:)?f[\s>/]")
+RESULT = re.compile(rb"(?:</(?:\w+:)?f>|<(?!xm:)(?:\w+:)?f\s[^>]*/>)\s*<(?:\w+:)?v(?:\s[^>]*)?>[^<]")
 RESERVED = {row[0] for row in duckdb.connect(":memory:").execute(
     "SELECT keyword_name FROM duckdb_keywords() WHERE keyword_category = 'reserved'").fetchall()}
 
@@ -34,6 +40,7 @@ class Upload:
     size: int
     pages: list[str] = field(default_factory=list)
     tables: list[Table] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
 
 def clean_name(name):
@@ -52,15 +59,16 @@ def read_file(name, content):
         raise ValueError("Use a file that is not empty and at most 4 MB.")
     if name.casefold().endswith(DOCUMENTS):
         return Upload(name, len(content), pages=read_pages(name, content))
+    notes = []
     if name.casefold().endswith(".xlsx"):
-        tables = _sheets(name, content)
+        tables, notes = _sheets(name, content)
     else:
         try:
             text = content.decode("utf-8-sig")
         except UnicodeDecodeError:
             raise ValueError("This file is not UTF-8. In Excel, save it as “CSV UTF-8” or as XLSX.") from None
         tables = [read_table(name, text)]
-    return Upload(name, max(len(content), sum(len(to_csv(t.rows)) for t in tables)), tables=tables)
+    return Upload(name, max(len(content), sum(len(to_csv(t.rows)) for t in tables)), tables=tables, notes=notes)
 
 
 def unique_names(tables, taken):
@@ -97,21 +105,37 @@ def _cell(value):
     return str(value).replace("\0", "").strip()
 
 
-def _open(content, values):
-    return load_workbook(io.BytesIO(content), read_only=True, data_only=values, keep_links=False)
-
-
 def _sheets(name, content):
+    """Return (tables, notes). A sheet that cannot be used is skipped and named in the notes."""
     try:
         with zipfile.ZipFile(io.BytesIO(content)) as packed:
             if sum(item.file_size for item in packed.infolist()) > MAX_UNPACKED:
                 raise Refused("This workbook is too large when unpacked. Split it into smaller files.")
-        book = _open(content, values=True)
-        sheets = [s for s in book.worksheets if s.sheet_state == "visible"]
+        sheets = [s for s in load_workbook(io.BytesIO(content), read_only=True, data_only=True, keep_links=False).worksheets
+                  if s.sheet_state == "visible"]
         if len(sheets) > MAX_SHEETS:
-            raise Refused(f"Use a workbook with at most {MAX_SHEETS} visible sheets.")
-        found = [(sheet.title, rows) for sheet in sheets if (rows := _rows(sheet))]
-        _refuse_uncalculated(content, {sheet.title for sheet in sheets})
+            raise Refused(f"This workbook has {len(sheets)} visible sheets. Use at most {MAX_SHEETS}, or hide the ones you do not need.")
+        found, notes, size = [], [], 0
+        for sheet in sheets:
+            if _uncalculated(sheet):
+                notes.append(f"Sheet “{sheet.title}” was skipped. It has formulas without saved results. Open the file in Excel, "
+                             "save it and add it again.")
+                continue
+            try:
+                rows, start = _rows(sheet)
+            except Refused as error:
+                notes.append(f"Sheet “{sheet.title}” was skipped. {error}")
+                continue
+            if len(rows) < 2:
+                if rows:
+                    notes.append(f"Sheet “{sheet.title}” was skipped. It has no rows below the column names.")
+                continue
+            size += sum(len(cell) for row in rows for cell in row)
+            if size > MAX_TEXT:
+                raise Refused("This workbook holds more than 12 MB of text. Split it into smaller files.")
+            if start > 1:
+                notes.append(f"Sheet “{sheet.title}”: column names were taken from row {start}.")
+            found.append((sheet.title, rows))
     except Refused:
         raise
     except (zipfile.BadZipFile, InvalidFileException, ValueError, KeyError, TypeError, AttributeError, IndexError,
@@ -119,21 +143,19 @@ def _sheets(name, content):
         # Openpyxl reports damage in many ways. SyntaxError covers damaged XML, ValueError forbidden XML entities.
         raise Refused("Could not read this workbook. It may be damaged or password protected.") from None
     if not found:
-        raise Refused("This workbook has no visible sheet with data.")
+        raise Refused(" ".join(["This workbook has no visible sheet with a table.", *notes[:3]]))
     tables = []
     for title, rows in found:
         label = name if len(found) == 1 else f"{name}, {title}"
         source = name if len(found) == 1 else f"{PurePath(name).stem} {title}.xlsx"
-        try:
-            tables.append(replace(read_table(source, to_csv(rows), ","), source=label))
-        except ValueError as error:
-            raise Refused(f"Sheet “{title}”: {error}") from None
-    return tables
+        tables.append(replace(read_table(source, to_csv(rows), ","), source=label))
+    return tables, notes
 
 
 def _rows(sheet):
-    """Rows as text. The first row with content holds the column names."""
-    rows, width, size = [], 0, 0
+    """Return (rows as text, number of the row with the column names). The names come first."""
+    sheet.reset_dimensions()  # Some programs save a wrong size, which would cut off rows.
+    kept, numbers, size = [], [], 0
     for number, values in enumerate(sheet.iter_rows(values_only=True), 1):
         cells = [_cell(v) for v in values]
         while cells and not cells[-1]:
@@ -142,31 +164,46 @@ def _rows(sheet):
             if number > 2 * MAX_ROWS:
                 break
             continue
-        if not rows:
-            width = len(cells)
-        elif len(cells) > width:
-            raise Refused(f"Sheet “{sheet.title}”: row {number} is wider than the first row. "
-                             "The first row must hold the column names.")
         size += sum(map(len, cells))
-        if len(rows) > MAX_ROWS or size > MAX_BYTES:
-            raise Refused(f"Sheet “{sheet.title}”: use at most 100,000 rows and 4 MB of text.")
-        rows.append(cells + [""] * (width - len(cells)))
-    return rows
+        if len(kept) > MAX_ROWS or size > MAX_BYTES:
+            raise Refused("It has more than 100,000 rows or 4 MB of text.")
+        kept.append(cells)
+        numbers.append(number)
+    if not kept:
+        return [], 1
+    header = _header(kept[:HEADER_WITHIN])
+    kept, start = kept[header:], numbers[header]
+    width = max(map(len, kept))
+    filled = [i for i in range(width) if any(i < len(row) and row[i] for row in kept)]
+    if len(filled) > 200:
+        raise Refused("It has more than 200 columns.")
+    names = _names([kept[0][i] if i < len(kept[0]) else "" for i in filled], filled)
+    return [names, *([row[i] if i < len(row) else "" for i in filled] for row in kept[1:])], start
 
 
-def _refuse_uncalculated(content, titles):
-    """Files written by other programs can hold formulas without results. Those cells would look empty."""
-    formulas = {}
-    for sheet in _open(content, values=False).worksheets:
-        if sheet.title in titles:
-            for row in sheet.iter_rows():
-                for cell in row:
-                    if cell.data_type == "f":
-                        formulas.setdefault(sheet.title, set()).add((cell.row, cell.column))
-    if not formulas:
-        return
-    for sheet in _open(content, values=True).worksheets:
-        cells = formulas.get(sheet.title)
-        if cells and not any(cell.value is not None and (cell.row, cell.column) in cells
-                             for row in sheet.iter_rows() for cell in row):
-            raise Refused(f"Sheet “{sheet.title}” has formulas without saved results. Open it in Excel, save it and try again.")
+def _header(rows):
+    """Index of the row with the column names: the first one that is about as full as the fullest row near the top.
+
+    Titles and notes above a table fill only one or two cells.
+    """
+    counts = [sum(1 for cell in row if cell) for row in rows]
+    return next(i for i, count in enumerate(counts) if count * 4 >= max(counts) * 3)
+
+
+def _names(cells, positions):
+    names, taken = [], set()
+    for cell, position in zip(cells, positions):
+        base = " ".join(cell.split())[:120] or f"Column {get_column_letter(position + 1)}"
+        name, number = base, 2
+        while name.casefold() in taken:
+            name, number = f"{base} {number}", number + 1
+        taken.add(name.casefold())
+        names.append(name)
+    return names
+
+
+def _uncalculated(sheet):
+    """Whether the sheet has formulas but no saved results. Other programs write such files, and the cells would look empty."""
+    with sheet._get_source() as source:
+        xml = source.read()
+    return bool(FORMULA.search(xml)) and not RESULT.search(xml)

@@ -31,8 +31,12 @@ function Mine() {
     agreed,
     onAgree: value => { localStorage.setItem(agreement, value ? 'yes' : 'no'); setAgreed(value) },
     add: file => mine.addFile(getToken, file),
-    remove: id => mine.removeFile(getToken, id),
+    remove: id => mine.remove(getToken, '/files', id),
     removeAll: () => mine.removeAll(getToken),
+    define: definition => mine.post(getToken, '/definitions', definition),
+    removeDefinition: id => mine.remove(getToken, '/definitions', id),
+    save: report => mine.post(getToken, '/reports', report),
+    removeReport: id => mine.remove(getToken, '/reports', id),
   }), [agreed, agreement, getToken])
   const pdf = useCallback((document, page) => mine.openPdf(getToken, document.id, page), [getToken])
   return <Workspace load={load} path="/api/workspace/ask" token={getToken} pdf={pdf} files={files} heading="Ask about your files"
