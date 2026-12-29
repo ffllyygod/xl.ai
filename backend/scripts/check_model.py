@@ -30,7 +30,7 @@ async def question(model, text):
                 status = event.get("status", status)
     except ModelUnavailable as error:
         status = f"unavailable: {error} ({str(error.__cause__)[:300]})"
-    print(f"\n{text}\n  {status}, first words {first or 0:.1f}s, total {time.monotonic() - started:.1f}s\n  {sql}\n  {answer}")
+    print(f"\n{text}\n  {status}, first words {first or 0:.1f}s, total {time.monotonic() - started:.1f}s\n  {sql}\n  {answer}", flush=True)
 
 
 async def main():
@@ -38,8 +38,8 @@ async def main():
     if not model:
         sys.exit("Set LLM_API_KEY in .env.local first.")
     print("model:", model.chat.model_name)
-    for text in [*QUESTIONS, "Which supplier is the best?", "How many employees do we have?"]:
-        await question(model, text)
+    texts = [*QUESTIONS, "Which supplier is the best?", "How many employees do we have?"]
+    await asyncio.gather(*(question(model, text) for text in texts))
     client = openai.AsyncOpenAI(api_key=os.environ["LLM_API_KEY"], base_url=str(model.chat.openai_api_base))
     name = os.getenv("EMBED_MODEL", "nvidia/nemotron-3.5-embed-1b")
     try:

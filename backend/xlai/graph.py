@@ -79,6 +79,7 @@ async def answer(state: State, runtime: Runtime[Context]):
     result = state["result"]
     seen = {
         "columns": result["columns"],
+        "row_count": len(result["rows"]),
         "rows": result["rows"][:ROWS_FOR_MODEL],
         "truncated": result["truncated"] or len(result["rows"]) > ROWS_FOR_MODEL,
     }

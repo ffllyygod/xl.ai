@@ -85,6 +85,7 @@ class GraphTests(unittest.TestCase):
         events = run("All", [table], model)
         self.assertEqual(len(events[3]["rows"]), 120)
         self.assertEqual(len(model.answered_with["rows"]), 50)
+        self.assertEqual(model.answered_with["row_count"], 120)
         self.assertTrue(model.answered_with["truncated"])
 
 
