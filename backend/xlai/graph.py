@@ -115,6 +115,10 @@ def _plain(value):
     return str(value)
 
 
+def plain_rows(rows):
+    return [[_plain(value) for value in row] for row in rows]
+
+
 def _numeric(rows, index):
     values = [row[index] for row in rows if row[index] is not None]
     return bool(values) and all(isinstance(v, (int, float, Decimal)) and not isinstance(v, bool) for v in values)
@@ -174,7 +178,7 @@ async def run_sql(state: State, runtime: Runtime[Context]):
     shown = {
         "columns": result.columns,
         "numeric": [_numeric(result.rows, i) for i in range(len(result.columns))],
-        "rows": [[_plain(v) for v in row] for row in result.rows],
+        "rows": plain_rows(result.rows),
         "truncated": result.truncated,
     }
     runtime.stream_writer({"type": "sql", "sql": sql})

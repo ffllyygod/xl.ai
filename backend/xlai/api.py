@@ -16,13 +16,15 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from pydantic import BaseModel, Field, StringConstraints
+from starlette.routing import Route
 
 from . import exact, saved
+from .assistants import Desk, Endpoint, Refused, key_hash, new_key
 from .auth import Login, LoginUnavailable, Member, NotSignedIn
 from .documents import read_pages
 from .graph import Context, ask, build, is_new, remember
 from .files import read_file
-from .limits import MemoryCounter, anonymous, question_rules, refusal, upload_rules
+from .limits import MemoryCounter, anonymous, lookup_rules, question_rules, refusal, upload_rules
 from .llm import Model, ModelUnavailable
 from .store import MAX_FILES, MAX_WORKSPACE_BYTES, SharedCounter, Store, WorkspaceFull, pool
 from .tables import MAX_BYTES, Engine, read_table
@@ -76,6 +78,10 @@ class Report(BaseModel):
     searches: list[_text(300)] = Field(max_length=6)
     definitions: list[Definition] = Field(max_length=40)
     files: list[_text(120)] = Field(max_length=20)
+
+
+class NewKey(BaseModel):
+    name: _text(60)
 
 
 class Rerun(BaseModel):
@@ -133,6 +139,14 @@ def _login():
 def _described(name, label, count, headers, types, preview):
     return {"name": name, "file": label, "rows": count, "preview": preview,
             "columns": [{"name": h, "type": k} for h, k in zip(headers, types)]}
+
+
+def _outline(documents):
+    return [{"name": d["name"], "pages": len(d["pages"])} for d in documents]
+
+
+def _terms(definitions):
+    return [{"term": d["term"], "meaning": d["meaning"]} for d in definitions]
 
 
 def _sse(event):
@@ -248,11 +262,12 @@ def create_app(model=None, counter=None, database=None, login=None):
         except psycopg.Error as error:
             log.warning("run not recorded: %s", type(error).__name__)
 
-    async def stream(asked):
+    async def told(asked):
+        """The events of an answer, with a record of how it went."""
         async with watched() as mark:
             trace, seen, found = Trace(), [], asked.found
             if found:
-                yield _sse({"type": "saved", "at": found["made_at"].isoformat()})
+                yield {"type": "saved", "at": found["made_at"].isoformat()}
             async for event in _each(found["events"]) if found else events(asked):
                 trace.see(event)
                 if event["type"] == "call":
@@ -265,8 +280,8 @@ def create_app(model=None, counter=None, database=None, login=None):
                 if event["type"] in ("done", "error") and trace.spans:  # Without a step there was no work to report.
                     summary = trace.end()
                     await keep(asked, summary, event, seen)
-                    yield _sse({"type": "trace", **(found["trace"] if found else summary)})
-                yield _sse(event)
+                    yield {"type": "trace", **(found["trace"] if found else summary)}
+                yield event
 
     async def within(rules):
         ready = await services.ready()
@@ -303,11 +318,17 @@ def create_app(model=None, counter=None, database=None, login=None):
 
     # Limits and login run as dependencies: once a stream has started, its status code can no longer change.
     async def demo_question(request: Request, body: Question):
+        return await demo_asked(visitor(request), body.question.strip(), str(body.thread))
+
+    def visitor(request):
         address = request.headers.get("x-real-ip") or (request.client.host if request.client else "unknown")
-        own, *shared = question_rules(visitor=anonymous(address, database or "local"))
+        return anonymous(address, database or "local")
+
+    async def demo_asked(who, question, thread):
+        own, *shared = question_rules(visitor=who)
         await within([own])
-        documents = [{"name": d["name"], "pages": len(d["pages"])} for d in DOCUMENTS] if database else []
-        asked = Asked(body.question.strip(), str(body.thread), DEMO_WORKSPACE, DEMO, documents, DEMO_DEFINITIONS)
+        documents = _outline(DOCUMENTS) if database else []
+        asked = Asked(question, thread, DEMO_WORKSPACE, DEMO, documents, DEMO_DEFINITIONS)
         await recall(asked)
         if not asked.found:  # The shared limits protect the model provider, which a saved answer does not need.
             await within(shared)
@@ -315,8 +336,8 @@ def create_app(model=None, counter=None, database=None, login=None):
 
     @app.post("/api/ask", response_class=EventSourceResponse)
     async def ask_demo(asked: Annotated[Asked, Depends(demo_question)]):
-        async for event in stream(asked):
-            yield event
+        async for event in told(asked):
+            yield _sse(event)
 
     # ---- Private workspaces. Every route on this router requires a login. ----
 
@@ -344,9 +365,9 @@ def create_app(model=None, counter=None, database=None, login=None):
     @private.get("")
     async def workspace(member: SignedIn):
         saved = await store()
-        files, tables, documents, definitions, reports = await asyncio.gather(*(read(member.workspace) for read in (
-            saved.files, saved.table_list, saved.documents, saved.definitions, saved.reports)))
-        return {"files": files, "documents": documents, "definitions": definitions, "reports": reports, "admin": member.admin,
+        files, tables, documents, definitions, reports, keys = await asyncio.gather(*(read(member.workspace) for read in (
+            saved.files, saved.table_list, saved.documents, saved.definitions, saved.reports, saved.keys)))
+        return {"files": files, "documents": documents, "definitions": definitions, "reports": reports, "keys": keys, "admin": member.admin,
                 "tables": [_described(t["name"], t["label"], t["row_count"], t["headers"], t["types"], t["preview"]) for t in tables],
                 "limits": {"files": MAX_FILES, "bytes": MAX_WORKSPACE_BYTES, "file_bytes": MAX_BYTES},
                 "questions": questions(tables, documents)}
@@ -404,18 +425,88 @@ def create_app(model=None, counter=None, database=None, login=None):
         if not await (await store()).remove_report(member.workspace, id):
             raise HTTPException(404, "This report was already removed.")
 
+    @private.post("/keys", status_code=201)
+    async def add_key(body: NewKey, member: SignedIn):
+        if not member.admin:
+            raise HTTPException(403, "Only an admin of the organization can create keys.")
+        key = new_key()
+        await (await store()).add_key(member.workspace, body.name, key_hash(key))
+        return {"key": key}  # The only time it is shown.
+
+    @private.delete("/keys/{id}", status_code=204)
+    async def delete_key(id: UUID, member: SignedIn):
+        if not member.admin:
+            raise HTTPException(403, "Only an admin of the organization can remove keys.")
+        if not await (await store()).remove_key(member.workspace, id):
+            raise HTTPException(404, "This key was already removed.")
+
+    # ---- AI assistants. Without a key they reach the demo, with a key the workspace it was made in. ----
+
+    async def open_desk(request):
+        ready = await services.ready()
+        given = request.headers.get("authorization")
+        if given is None:
+            who = visitor(request)
+
+            async def sources():
+                return DEMO, _outline(DOCUMENTS) if database else [], DEMO_DEFINITIONS
+
+            async def ask_demo_events(question, thread):
+                async for event in told(await demo_asked(who, question, thread)):
+                    yield event
+            return _desk(ready, DEMO_WORKSPACE, sources, ask_demo_events, lookup_rules(visitor=who))
+
+        scheme, _, key = given.partition(" ")
+        try:
+            owner = await ready.store.use_key(key_hash(key.strip())) if ready.store and scheme.lower() == "bearer" else None
+        except psycopg.Error as error:
+            log.error("database unavailable: %s", type(error).__name__)
+            raise HTTPException(503, "The key could not be checked. Please try again in a moment.") from None
+        if not owner:
+            raise HTTPException(401, "This key is not valid. It may have expired or been removed.", {"WWW-Authenticate": "Bearer"})
+        member = Member(f"key {owner['id']}", owner["workspace"], False)
+
+        async def sources():
+            tables, documents, definitions = await asyncio.gather(*(read(member.workspace) for read in (
+                ready.store.tables, ready.store.documents, ready.store.definitions)))
+            return tables, _outline(documents), _terms(definitions)
+
+        async def ask_events(question, thread):
+            await within(question_rules(member=member))
+            async for event in from_workspace(member.workspace, thread, question):
+                yield event
+        return _desk(ready, member.workspace, sources, ask_events, lookup_rules(member=member))
+
+    def _desk(ready, workspace, sources, ask_events, rules):
+        async def allow():
+            if message := await refusal(ready.counter, rules):
+                raise Refused(message)
+
+        async def search(queries):
+            return await ready.store.search(workspace, queries) if ready.store else []
+
+        async def asking(question, thread):
+            try:
+                async for event in ask_events(question, thread):
+                    yield event
+            except HTTPException as error:
+                raise Refused(error.detail) from None
+        return Desk(sources, search, asking, allow)
+
+    app.router.routes.append(Route("/api/mcp", Endpoint(open_desk)))
+
     async def member_allowed(member: SignedIn):
         await within(question_rules(member=member))
 
     @private.post("/ask", response_class=EventSourceResponse, dependencies=[Depends(member_allowed)])
     async def ask_workspace(body: Question, member: SignedIn):
         async for event in from_workspace(member.workspace, body.thread, body.question.strip()):
-            yield event
+            yield _sse(event)
 
     @private.post("/reports/{id}/ask", response_class=EventSourceResponse, dependencies=[Depends(member_allowed)])
     async def run_report(id: UUID, body: Rerun, member: SignedIn):
         async for event in from_workspace(member.workspace, body.thread, report=id):
-            yield event
+            yield _sse(event)
 
     async def from_workspace(workspace, thread, question="", report=None):
         try:
@@ -423,23 +514,22 @@ def create_app(model=None, counter=None, database=None, login=None):
             tables, documents, definitions = await asyncio.gather(
                 saved.tables(workspace), saved.documents(workspace), saved.definitions(workspace))
             if report and not (report := await saved.use_report(workspace, report)):
-                yield ServerSentEvent(event="error", data={"type": "error", "message": "This report was removed."})
+                yield {"type": "error", "message": "This report was removed."}
                 return
         except psycopg.Error as error:
             log.error("database unavailable: %s", type(error).__name__)
             tables, documents = None, None
         if tables is None or not (tables or documents):
             message = "Add a file first." if tables is not None else "Your files could not be loaded. Please try again."
-            yield ServerSentEvent(event="error", data={"type": "error", "message": message})
+            yield {"type": "error", "message": message}
             return
-        documents = [{"name": d["name"], "pages": len(d["pages"])} for d in documents]
-        definitions = [{"term": d["term"], "meaning": d["meaning"]} for d in definitions]
+        documents, definitions = _outline(documents), _terms(definitions)
         if report:
             question = report["question"]
             # The saved query follows the definitions of its day. If one has changed, the question is planned again.
             same = all(d in definitions for d in report["definitions"])
             report = {"searches": report["searches"], "sql": report["sql"] if same else "", "used": report["definitions"] if same else []}
-        async for event in stream(Asked(question, str(thread), workspace, tables, documents, definitions, report)):
+        async for event in told(Asked(question, str(thread), workspace, tables, documents, definitions, report)):
             yield event
 
     @app.exception_handler(WorkspaceFull)

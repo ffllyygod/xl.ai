@@ -30,6 +30,13 @@ def question_rules(visitor=None, member=None):
             Rule("everyone", 12, MINUTE, BUSY)]
 
 
+def lookup_rules(visitor=None, member=None):
+    """Rules for reading without the model. These protect the server, not the model provider."""
+    who = f"member:{member.user}" if member else f"visitor:{visitor}"
+    return [Rule(f"lookups:{who}", 30, MINUTE, "At most 30 lookups a minute. Please wait a moment."),
+            Rule(f"lookups:{'members' if member else 'demo'}", 120, MINUTE, BUSY)]
+
+
 def upload_rules(member):
     return [Rule(f"uploads:{member.workspace}", 40, HOUR, "You can add 40 files an hour. Please try again later."),
             Rule("uploads", 500, DAY, "Uploads are paused for today. Please try again tomorrow.")]
