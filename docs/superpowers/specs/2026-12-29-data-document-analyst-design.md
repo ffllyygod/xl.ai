@@ -127,3 +127,6 @@ Each phase is its own branch: small commits pushed as work lands, then a PR merg
 - **Phase 3, uploads:** the rows of a table are stored as CSV text and the original table file is not kept. PDFs and text files are kept for viewing.
 - **Phase 3, deletion:** removing or replacing a file deletes all conversations of the workspace. Saved graph state quotes rows and pages and cannot be split by file.
 - **Phase 3, teams:** Clerk organizations work as shared workspaces but are switched off in the Clerk project, so each account has a personal workspace for now.
+- **Phase 4, workbooks:** the limit of 10 sheets was too low for real files and is now 60. Sheets with the same columns are combined, so a year of monthly sheets costs the model one table description.
+- **Phase 4, reports:** a report stores the query and not the answer. Removing a file deletes the reports that use it, because a query can contain values copied from a document. Replacing it keeps them.
+- **Phase 4, charts:** drawn without a chart library and without the model. The kind of chart follows from the columns.
