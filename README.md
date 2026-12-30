@@ -21,7 +21,7 @@ The contract prices are in PDFs and the charges are in a spreadsheet. xl.ai read
 - **Shows its work.** Every answer lists the exact text that the model received, and the time and tokens of each step. [Live numbers](https://xl-ai.vercel.app/system) cover all demo questions.
 - **Keeps company knowledge.** Signed-in teams add their own files, define their terms and save questions as reports.
 
-In the latest full test, 97% of 135 answers were right. The same model without the app got 43% in the first test. [Every failure is listed](docs/EVALS.md).
+In the latest full test, 99% of 135 answers were right, and 97% also cited the right pages. The same model without the app got 43% in the first test. [Every failure is listed](docs/EVALS.md).
 
 ## Engineering in short
 
@@ -115,9 +115,9 @@ A server offers this once `CONNECTIONS_KEY` is set. Losing the key means that ev
 
 ## What to know
 
-**What the check does not prove.** It finds invented or miscopied figures. It cannot tell whether the query asked the right thing, so the query is always shown. In the latest eval run 7 of 135 answers were wrong or cited a wrong page, and none of them carried a warning.
+**What the check does not prove.** It finds invented or miscopied figures. It cannot tell whether the query asked the right thing, so the query is always shown. In the latest eval run 4 of 135 answers were wrong or cited a wrong page, and none of them carried a warning.
 
-**How often it is right.** 45 questions over two invented companies, asked three times each: 97% right answers, and 95% when the cited pages must be right too. The first run, before any changes that its failures led to, got 95% and 93%. The same model with all files pasted into its prompt got 43%. The [results](docs/EVALS.md) list every failure and what the numbers do not show.
+**How often it is right.** 45 questions over two invented companies, asked three times each: 99% right answers, and 97% when the cited pages must be right too. The first run, before any changes that its failures led to, got 95% and 93%. The same model with all files pasted into its prompt got 43%. The [results](docs/EVALS.md) list every failure and what the numbers do not show.
 
 **Known limits.** Document search matches words, not meaning. That is enough for a few short documents, and vector search has to prove itself on a larger set first. Queries written by the model run inside the server in a locked DuckDB, which is not a full sandbox, so they need one before real company data.
 
