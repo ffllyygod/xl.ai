@@ -6,6 +6,7 @@ import { chartOf, compact, ticks } from '../src/lib/chart.js'
 import { summary } from '../src/lib/sent.js'
 import { ask, createEventParser } from '../src/lib/events.js'
 import { setup } from '../src/lib/connect.js'
+import { about, addressOf, carry, chosen, groups, summary as sourcesUsed, without } from '../src/lib/sources.js'
 import { described, seconds, timeline } from '../src/lib/trace.js'
 import { apply, begin } from '../src/lib/turn.js'
 import { address, citedPages, columnLetter, formatNumber, grouped, linkCells, markFigures, splitCitations, unwrap } from '../src/lib/cells.js'
@@ -192,4 +193,31 @@ test('the texts that connect an assistant carry the address and the key', () => 
   assert.equal(JSON.parse(own.config).mcpServers['xl-ai'].headers.Authorization, 'Bearer xl_abc')
   const demo = setup('https://x.example', null)
   assert.ok(!demo.command.includes('Bearer') && !demo.config.includes('Bearer'))
+})
+
+test('a question uses every source except those left out', () => {
+  const sources = [['1', 'a.csv', 'Files'], ['2', 'b.pdf', 'Files'], ['3', 'orders', 'Shop'], ['4', 'returns', 'Shop']].map(([id, name, group]) => ({ id, name, group }))
+  assert.equal(sourcesUsed(sources, new Set()), 'all 4 sources')
+  assert.equal(sourcesUsed(sources, new Set(['1'])), '3 of 4: b.pdf, orders and 1 more')
+  assert.equal(sourcesUsed(sources, new Set(['1', '2', '3', '4'])), 'no source chosen')
+  assert.deepEqual(chosen([...sources, { id: '5' }], new Set(['1', '2', '3', 'gone'])).map(s => s.id), ['4', '5'])
+  assert.deepEqual([...without(new Set(['1', '2']), ['2'])], ['1'])
+  assert.deepEqual(groups(sources, 'shop').map(g => [g.name, g.items.length]), [['Shop', 2]])
+  assert.deepEqual(groups(sources, 'B.').map(g => g.items[0].name), ['b.pdf'])
+})
+
+test('a source that was replaced stays left out, and a removal never brings one back', () => {
+  const [a, b, c] = ['a', 'b', 'c'].map(name => ({ id: name + 1, name, group: 'Files' }))
+  assert.deepEqual([...carry(new Set(['b1']), [a, b], [a, { ...b, id: 'b2' }, c])], ['b2'])
+  assert.deepEqual([...carry(new Set(['b1']), [a, b], [b])], ['b1'])
+  assert.deepEqual([...carry(new Set(['b1']), [a, b], [a])], [])
+})
+
+test('a database address survives any password', () => {
+  const address = addressOf({ host: ' db.example.com ', port: '', database: 'my shop', user: 'ann', password: ' p@ss/w:rd#?% ' })
+  assert.equal(address, 'postgresql://ann:%20p%40ss%2Fw%3Ard%23%3F%25%20@db.example.com:5432/my%20shop')
+  assert.equal(about({ rows: 1234 }), 'about 1,234 rows')
+  assert.equal(about({ rows: null }), '')
+  assert.equal(about({ rows: null, view: true }), 'view')
+  assert.match(about({ rows: 200000 }), /too many/)
 })

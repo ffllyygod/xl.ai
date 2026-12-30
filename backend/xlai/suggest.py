@@ -16,7 +16,7 @@ def _total(name):
 
 def _amount(table):
     """The number column people most likely ask about."""
-    numbers = [h for h, kind in zip(table["headers"], table["types"]) if kind.startswith(("DECIMAL", "BIGINT")) and not CODE.search(h)]
+    numbers = [h for h, kind in zip(table["headers"], table["types"]) if kind.startswith(("DECIMAL", "BIGINT", "DOUBLE")) and not CODE.search(h)]
     return next((h for h in numbers if MONEY.search(h)), numbers[-1] if numbers else None)
 
 
@@ -43,7 +43,7 @@ def questions(tables, documents):
             if kind == "VARCHAR" and 1 < len(set(values)) <= len(values) / 2:
                 found.append(f"Which {_said(header)} has the highest {_total(amount)}?")
                 break
-        if any(kind == "DATE" for _, kind in columns):
+        if any(kind in ("DATE", "TIMESTAMP") for _, kind in columns):
             found.append(f"How does {_said(amount)} change by month?")
         found.append(f"What is the average {_said(amount)}?")
     pages = [f"What are the main points of {d['name']}?" for d in documents[:2]]

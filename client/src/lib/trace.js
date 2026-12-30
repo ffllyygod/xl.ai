@@ -3,7 +3,7 @@ export const seconds = value => value === null || value === undefined ? '' : val
 export const whole = value => Math.round(value).toLocaleString('en-US')
 
 // Who does each step. The model has two jobs, everything else is plain code.
-export const WORKER = { plan: 'Model', search: 'Postgres', query: 'DuckDB', answer: 'Model', verify: 'Code' }
+export const WORKER = { database: 'Your database', plan: 'Model', search: 'Postgres', query: 'DuckDB', answer: 'Model', verify: 'Code' }
 
 // Steps with their place on a common time axis, in percent, and the model calls made during each.
 export function timeline({ seconds: total, spans, calls }) {

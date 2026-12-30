@@ -9,6 +9,7 @@ import Trace from './Trace'
 import { chartOf } from './lib/chart'
 import { columnLetter, formatNumber, markFigures, unwrap } from './lib/cells'
 import { reveal } from './lib/reveal'
+import { day } from './lib/connect'
 
 function Grid({ columns, numeric, rows, marked }) {
   const target = useRef(null)
@@ -74,11 +75,12 @@ export default function Sheet({ tables, documents, definitions, manage, reports,
     chart && { id: ':chart', label: 'Chart' },
     turn?.sent.length > 0 && { id: ':sent', label: 'Sent to the model' },
     turn?.trace && { id: ':trace', label: 'How it was made' },
-    manage && { id: ':files', label: 'Your files', group: 1 },
+    manage && { id: ':files', label: 'Your data', group: 1 },
     reports && { id: ':reports', label: 'Reports', group: 1 },
     definitions && { id: ':definitions', label: 'Definitions', group: 1 },
     connect && { id: ':connect', label: 'Connect an assistant', group: 1 },
-    ...tables.map(t => ({ id: t.name, label: t.file, group: 2 })), ...documents.map(d => ({ id: d.name, label: d.name, group: 2 })),
+    ...tables.filter(t => !t.database).map(t => ({ id: t.name, label: t.file, group: 2 })), ...documents.map(d => ({ id: d.name, label: d.name, group: 2 })),
+    ...tables.filter(t => t.database).map(t => ({ id: t.name, label: t.file, group: 3 })),
   ].filter(Boolean)
   const current = tabs.some(t => t.id === tab) ? tab : tabs[0]?.id
   const table = tables.find(t => t.name === current)
@@ -91,11 +93,11 @@ export default function Sheet({ tables, documents, definitions, manage, reports,
   const status = document ? (page ? `Page ${page.page} of ${document.pages.length}` : `${document.pages.length} ${document.pages.length === 1 ? 'page' : 'pages'}`) :
     count === undefined ? '' : result?.truncated ? `First ${shown} rows` : shown < count ? `Showing ${shown} of ${count} rows` :
       `${count} ${count === 1 ? 'row' : 'rows'}`
-  const about = { ':files': 'Files in this workspace', ':reports': 'Saved reports', ':definitions': 'Your company’s own words', ':connect': 'Use these sources from another program', ':sent': `For “${turn?.question}”`, ':trace': `For “${turn?.question}”` }[current]
+  const about = { ':files': 'Files and databases of this workspace', ':reports': 'Saved reports', ':definitions': 'Your company’s own words', ':connect': 'Use these sources from another program', ':sent': `For “${turn?.question}”`, ':trace': `For “${turn?.question}”` }[current]
   return <section className="sheet" aria-label="Sources behind the answer">
     {result ? <Formula key={`sql-${turn.id}`} sql={turn.sql}/> : <p className="formula about">
       {about && <span className="fits">{about}</span>}
-      {table && `${table.file} has ${table.rows} rows and ${table.columns.length} columns`}
+      {table && (table.database ? `${table.file} from ${table.database}, as it was on ${day(table.read_at)}. Questions read it live.` : `${table.file} has ${table.rows} rows and ${table.columns.length} columns`)}
       {document && <><span>{page ? 'Marked figures also appear in the answer or its rows' : 'Text of the document'}</span>
         <Open key={document.name} document={document} page={page?.page ?? 1} pdf={pdf} isPrivate={Boolean(manage)}/></>}</p>}
     {current === ':result' && <Grid key={`rows-${turn.id}`} {...result} marked={marked}/>}
@@ -107,7 +109,7 @@ export default function Sheet({ tables, documents, definitions, manage, reports,
     {current === ':definitions' && <Definitions {...definitions}/>}
     {current === ':connect' && <Connect {...connect}/>}
     {table && <Grid key={`table-${table.name}`} columns={table.columns.map(c => c.name)}
-      numeric={table.columns.map(c => /^(BIGINT|DECIMAL)/.test(c.type))} rows={table.preview}/>}
+      numeric={table.columns.map(c => /^(BIGINT|DECIMAL|DOUBLE)/.test(c.type))} rows={table.preview}/>}
     {document && <Pages key={`pages-${document.name}`} document={document} page={page} turn={turn}/>}
     {!current && <div/>}
     <footer>

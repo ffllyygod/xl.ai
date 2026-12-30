@@ -42,6 +42,12 @@ def upload_rules(member):
             Rule("uploads", 500, DAY, "Uploads are paused for today. Please try again tomorrow.")]
 
 
+def connection_rules(member):
+    """Rules for reaching out to a customer's database. Without them, this server could be used to try passwords."""
+    return [Rule(f"connections:{member.workspace}", 20, HOUR, "You can try 20 connections an hour. Please try again later."),
+            Rule("connections", 300, DAY, "Connecting databases is paused for today. Please try again tomorrow.")]
+
+
 def anonymous(address, secret):
     """A stand-in for an IP address that cannot be turned back into it without the secret."""
     return hashlib.blake2b(address.encode(), key=hashlib.sha256(secret.encode()).digest(), digest_size=16).hexdigest()

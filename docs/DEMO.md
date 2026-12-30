@@ -17,11 +17,15 @@ About five minutes on <https://xl-ai.vercel.app>. No login is needed for steps 1
 6. **Sign in and upload a workbook with one sheet per month.** Use an invented one.
    Ask for a total over the year, save the answer as a report, upload a changed file under the same name and run the report again.
 
+7. **Connect a Postgres database under "Your data".** Use one with invented data and a login that can only read.
+   Tick two tables, ask a question, change a row in the database and ask again. The answer follows. Then choose a single table under "Answer from" and show that the others are not used.
+
 ## Questions people ask
 
 - **How often is it right?** See the [measured results](EVALS.md), including what went wrong.
 - **Can it be wrong without a warning?** Yes. The check finds invented figures, not a query that misread the question. That is why the query is shown.
 - **Can we use our real data?** Not yet. The hosted model is a trial that forbids it. The [architecture page](ARCHITECTURE.md) lists what a pilot needs.
+- **Can it change our database?** No. It runs a few fixed queries in a read-only transaction. SQL written by the model never reaches your database.
 - **Which model is it?** An open model hosted by NVIDIA. The provider is a setting, so it can be replaced.
 
 If the model provider is slow, ask again. The demo allows 6 questions a minute per visitor.

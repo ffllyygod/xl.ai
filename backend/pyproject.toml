@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "Ask questions across tables and documents, with checkable answers"
 requires-python = ">=3.12"
 dependencies = [
+  "certifi",
+  "cryptography>=46",
   "defusedxml>=0.7,<1",
   "duckdb>=2.0,<3",
   "fastapi>=0.170,<1",

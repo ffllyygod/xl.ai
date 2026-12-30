@@ -37,11 +37,16 @@ function Mine() {
     removeDefinition: id => mine.remove(getToken, '/definitions', id),
     save: report => mine.post(getToken, '/reports', report),
     addKey: name => mine.addKey(getToken, name),
+    look: (address, trust) => mine.look(getToken, address, trust),
+    connect: connection => mine.post(getToken, '/connections', connection),
+    tablesOf: id => mine.tablesOf(getToken, id),
+    changeTables: (id, tables) => mine.changeTables(getToken, id, tables),
+    disconnect: id => mine.remove(getToken, '/connections', id),
     removeKey: id => mine.remove(getToken, '/keys', id),
     removeReport: id => mine.remove(getToken, '/reports', id),
   }), [agreed, agreement, getToken])
   const pdf = useCallback((document, page) => mine.openPdf(getToken, document.id, page), [getToken])
-  return <Workspace load={load} path="/api/workspace/ask" token={getToken} pdf={pdf} files={files} heading="Ask about your files"
+  return <Workspace load={load} path="/api/workspace/ask" token={getToken} pdf={pdf} files={files} heading="Ask about your data"
     account={<div className="account"><Link to="/demo">Demo</Link><Teams/><UserButton/></div>}/>
 }
 
@@ -58,8 +63,8 @@ function Signed() {
 
 function Door({ children }) {
   return <main className="door"><header><Brand href="/"/><Link to="/demo">Open the demo</Link></header>
-    <div><section><h1>Your own files, your own workspace</h1>
-      <p>Add spreadsheets and documents, then ask across them. Only your workspace can see them, and removing a file deletes everything read from it.</p></section>{children}</div></main>
+    <div><section><h1>Your own data, your own workspace</h1>
+      <p>Add spreadsheets and documents or connect a Postgres database, then ask across them. Only your workspace can see them, and removing a file deletes everything read from it.</p></section>{children}</div></main>
 }
 
 export default function Account() {
