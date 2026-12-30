@@ -20,6 +20,8 @@ MAX_WORKSPACE_BYTES = 12 * 1024 * 1024
 PREVIEW = 50
 MAX_DEFINITIONS = 40
 MAX_REPORTS = 50
+MAX_KEYS = 10
+KEEP_KEYS = "90 days"
 
 
 class WorkspaceFull(Exception):
@@ -176,8 +178,8 @@ class Store:
             held = await (await db.execute(f"SELECT count(*) AS n FROM {table} WHERE workspace_id = %s AND {counted}",
                                            (workspace, *values))).fetchone()
             if held["n"] >= most:
-                raise WorkspaceFull(f"A workspace holds {most} {table}. Remove one first.")
-            await db.execute(sql, row)
+                raise WorkspaceFull(f"A workspace holds {most} {table.removeprefix('api_')}. Remove one first.")
+            return await (await db.execute(sql, row)).fetchone() if "RETURNING" in sql else await db.execute(sql, row)
 
     async def _remove(self, workspace, table, id):
         async with self.pool.connection() as db:
@@ -201,6 +203,29 @@ class Store:
                     scores[row["id"]] = scores.get(row["id"], 0) + 1 / (60 + rank)
         best = sorted(scores, key=lambda key: (-scores[key], key))[:limit]
         return [{k: rows[key][k] for k in ("name", "page", "text")} for key in best]
+
+    async def keys(self, workspace):
+        async with self.pool.connection() as db:
+            return await (await db.execute("SELECT id::text, name, made_by, created_at, expires_at, used_at FROM api_keys "
+                                           "WHERE workspace_id = %s AND expires_at > now() ORDER BY created_at DESC", (workspace,))).fetchall()
+
+    async def add_key(self, workspace, name, hash, user):
+        made = await self._insert(workspace, "api_keys", MAX_KEYS, "expires_at > now()", (),
+                           f"INSERT INTO api_keys (workspace_id, name, hash, made_by, expires_at) VALUES (%s, %s, %s, %s, now() + interval '{KEEP_KEYS}') RETURNING id::text",
+                           (workspace, name, hash, user))
+        return made["id"]
+
+    async def remove_key(self, workspace, id):
+        return await self._remove(workspace, "api_keys", id)
+
+    async def use_key(self, hash):
+        """The key and its workspace, or None. This is the only place where a key chooses a workspace."""
+        async with self.pool.connection() as db, db.transaction():
+            # The workspace is locked before the key, as when a workspace is deleted. The other way round, both could wait forever.
+            await db.execute("UPDATE workspaces SET used_at = now() WHERE id = "
+                             "(SELECT workspace_id FROM api_keys WHERE hash = %s AND expires_at > now())", (hash,))
+            return await (await db.execute("UPDATE api_keys SET used_at = now() WHERE hash = %s AND expires_at > now() "
+                                           "RETURNING id::text, workspace_id AS workspace", (hash,))).fetchone()
 
     async def add_run(self, workspace, run):
         async with self.pool.connection() as db:
@@ -281,6 +306,7 @@ class Store:
                 await db.execute("DELETE FROM workspaces WHERE id = %s", (row["id"],))
             await db.execute("DELETE FROM usage WHERE ends_at < now()")
             await db.execute(f"DELETE FROM answers WHERE made_at < now() - interval '{KEEP_ANSWERS}'")
+            await db.execute("DELETE FROM api_keys WHERE expires_at < now()")
             await db.execute(f"DELETE FROM runs WHERE at < now() - interval '{KEEP_WORKSPACES}'")
 
 

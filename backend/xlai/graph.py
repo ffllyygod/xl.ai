@@ -10,11 +10,9 @@
 A saved report starts at search or run_sql. It reaches plan only if its query no longer fits the files.
 """
 import asyncio
-import math
 import re
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, TypedDict
 
@@ -25,7 +23,7 @@ from langgraph.types import Command, interrupt
 from .describe import fit
 from .guard import SqlRejected, check, tables_in
 from .llm import recorded
-from .tables import Engine, QueryFailed
+from .tables import Engine, QueryFailed, plain_rows
 from .verify import check_answer, check_copied_values, pages_behind
 
 MAX_REPAIRS = 2
@@ -101,20 +99,6 @@ def _timed(runtime):
                 runtime.stream_writer({"type": "call", **call})
 
 
-def _plain(value):
-    if isinstance(value, Decimal):
-        whole, _, decimals = format(value, "f").partition(".")
-        # Columns share their number of decimals, so a price may arrive as 12.5000000.
-        return f"{whole}.{decimals[:2]}{decimals[2:].rstrip('0')}" if decimals else whole
-    if isinstance(value, (date, datetime)):
-        return value.isoformat()
-    if isinstance(value, float) and math.isfinite(value):
-        return float(f"{value:.12g}")  # An average of 2811.415 arrives as 2811.4150000000004.
-    if value is None or isinstance(value, (bool, int, float, str)):
-        return value
-    return str(value)
-
-
 def _numeric(rows, index):
     values = [row[index] for row in rows if row[index] is not None]
     return bool(values) and all(isinstance(v, (int, float, Decimal)) and not isinstance(v, bool) for v in values)
@@ -174,7 +158,7 @@ async def run_sql(state: State, runtime: Runtime[Context]):
     shown = {
         "columns": result.columns,
         "numeric": [_numeric(result.rows, i) for i in range(len(result.columns))],
-        "rows": [[_plain(v) for v in row] for row in result.rows],
+        "rows": plain_rows(result.rows),
         "truncated": result.truncated,
     }
     runtime.stream_writer({"type": "sql", "sql": sql})

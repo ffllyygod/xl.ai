@@ -125,6 +125,13 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
     reports: data.reports, busy: Boolean(busy), onRemove: id => changed(() => files.removeReport(id)),
     onRun: report => send(report.title, `/api/workspace/reports/${report.id}/ask`),
   }
+  const connect = data && {
+    keys: data.keys ?? [], admin: data.admin, onCreate: files && (async name => {
+      const made = await files.addKey(name)
+      load().then(setData, () => {}) // The key is shown only once, so it must not wait for the list or get lost with it.
+      return made
+    }), onRemove: id => changed(() => files.removeKey(id)),
+  }
   const definitions = data && {
     definitions: data.definitions, onDefine: files && (d => changed(() => files.define(d))), onRemove: id => changed(() => files.removeDefinition(id)),
   }
@@ -178,7 +185,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
             <button aria-label="Ask" disabled={question.trim().length < 2}><ArrowUp size={20}/></button>}
         </form>
       </section>
-      {data && <Sheet tables={data.tables} documents={data.documents ?? []} definitions={definitions} manage={manage} reports={reports} onCell={mark} pdf={pdf} turn={shown} tab={view.tab} marked={view.marked} page={view.page}
+      {data && <Sheet tables={data.tables} documents={data.documents ?? []} definitions={definitions} manage={manage} reports={reports} connect={connect} onCell={mark} pdf={pdf} turn={shown} tab={view.tab} marked={view.marked} page={view.page}
         onTab={tab => setView(v => ({ ...v, tab, marked: null, page: null }))}/>}
     </main>
   </div>

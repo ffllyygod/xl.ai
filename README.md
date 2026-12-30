@@ -15,6 +15,7 @@ The contract prices are in PDFs and the charges are in a spreadsheet. xl.ai read
 - **Checks its own answers.** Code looks up every figure and page number in the sources. A figure that is in none of them gets a warning.
 - **Asks when a question is unclear.** "Which supplier is the best?" gets a question back, not a guess.
 - **Says when the files do not contain the answer.**
+- **Works inside AI assistants.** Claude and others can query it through MCP. Try the demo: `claude mcp add --transport http xl-ai https://xl-ai.vercel.app/api/mcp`
 - **Shows its work.** Every answer lists the exact text that the model received, and the time and tokens of each step. [Live numbers](https://xl-ai.vercel.app/system) cover all demo questions.
 - **Keeps company knowledge.** Signed-in teams add their own files, define their terms and save questions as reports.
 

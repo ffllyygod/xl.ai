@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Chart from './Chart'
+import Connect from './Connect'
 import Definitions from './Definitions'
 import Files from './Files'
 import Reports from './Reports'
@@ -66,7 +67,7 @@ function Open({ document, page, pdf, isPrivate }) {
 }
 
 // Tabs that are not files start with a colon, which no file or table name can.
-export default function Sheet({ tables, documents, definitions, manage, reports, turn, tab, onTab, onCell, marked, page, pdf }) {
+export default function Sheet({ tables, documents, definitions, manage, reports, connect, turn, tab, onTab, onCell, marked, page, pdf }) {
   const chart = useMemo(() => chartOf(turn?.result), [turn?.result])
   const tabs = [
     turn?.result && { id: ':result', label: 'Result' }, // Tabs of the answer, of the workspace, then the files.
@@ -76,6 +77,7 @@ export default function Sheet({ tables, documents, definitions, manage, reports,
     manage && { id: ':files', label: 'Your files', group: 1 },
     reports && { id: ':reports', label: 'Reports', group: 1 },
     definitions && { id: ':definitions', label: 'Definitions', group: 1 },
+    connect && { id: ':connect', label: 'Connect an assistant', group: 1 },
     ...tables.map(t => ({ id: t.name, label: t.file, group: 2 })), ...documents.map(d => ({ id: d.name, label: d.name, group: 2 })),
   ].filter(Boolean)
   const current = tabs.some(t => t.id === tab) ? tab : tabs[0]?.id
@@ -89,7 +91,7 @@ export default function Sheet({ tables, documents, definitions, manage, reports,
   const status = document ? (page ? `Page ${page.page} of ${document.pages.length}` : `${document.pages.length} ${document.pages.length === 1 ? 'page' : 'pages'}`) :
     count === undefined ? '' : result?.truncated ? `First ${shown} rows` : shown < count ? `Showing ${shown} of ${count} rows` :
       `${count} ${count === 1 ? 'row' : 'rows'}`
-  const about = { ':files': 'Files in this workspace', ':reports': 'Saved reports', ':definitions': 'Your company’s own words', ':sent': `For “${turn?.question}”`, ':trace': `For “${turn?.question}”` }[current]
+  const about = { ':files': 'Files in this workspace', ':reports': 'Saved reports', ':definitions': 'Your company’s own words', ':connect': 'Use these sources from another program', ':sent': `For “${turn?.question}”`, ':trace': `For “${turn?.question}”` }[current]
   return <section className="sheet" aria-label="Sources behind the answer">
     {result ? <Formula key={`sql-${turn.id}`} sql={turn.sql}/> : <p className="formula about">
       {about && <span className="fits">{about}</span>}
@@ -103,6 +105,7 @@ export default function Sheet({ tables, documents, definitions, manage, reports,
     {current === ':files' && <Files {...manage}/>}
     {current === ':reports' && <Reports {...reports}/>}
     {current === ':definitions' && <Definitions {...definitions}/>}
+    {current === ':connect' && <Connect {...connect}/>}
     {table && <Grid key={`table-${table.name}`} columns={table.columns.map(c => c.name)}
       numeric={table.columns.map(c => /^(BIGINT|DECIMAL)/.test(c.type))} rows={table.preview}/>}
     {document && <Pages key={`pages-${document.name}`} document={document} page={page} turn={turn}/>}

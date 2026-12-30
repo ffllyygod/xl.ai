@@ -1,11 +1,13 @@
 """Typed, isolated SQL over uploaded tables."""
 import csv
 import io
+import math
 import re
 import tempfile
 import threading
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, datetime
+from decimal import Decimal
 from functools import cached_property
 from pathlib import Path
 
@@ -159,6 +161,24 @@ def _same_decimals(tables):
 
 def text(value):
     return "'" + value.replace("'", "''") + "'"
+
+
+def _plain(value):
+    if isinstance(value, Decimal):
+        whole, _, decimals = format(value, "f").partition(".")
+        # Columns share their number of decimals, so a price may arrive as 12.5000000.
+        return f"{whole}.{decimals[:2]}{decimals[2:].rstrip('0')}" if decimals else whole
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if isinstance(value, float):  # An average of 2811.415 arrives as 2811.4150000000004. JSON knows no infinity.
+        return float(f"{value:.12g}") if math.isfinite(value) else str(value)
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    return str(value)
+
+
+def plain_rows(rows):
+    return [[_plain(value) for value in row] for row in rows]
 
 
 class Engine:
