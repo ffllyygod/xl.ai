@@ -219,9 +219,11 @@ class RunTests(unittest.TestCase):
                          {"questions": 3, "saved": 1, "made": 1, "answered": 2, "without_model": 1, "warned": 0})
         self.assertEqual(set(stats["steps"]), {"plan", "query", "answer", "verify"})
         with psycopg.connect(DATABASE) as db:
-            stored = str(db.execute("SELECT * FROM runs").fetchall())
-        for word in ("Zoe", "132", "invoices"):
+            stored = str(db.execute("SELECT to_jsonb(runs) - 'id' - 'at' FROM runs").fetchall())
+        for word in ("Zoe", "invoices"):
             self.assertNotIn(word, stored)
+        # The answer's figure as a whole number. A random id, a time or 0.132 seconds may contain the same digits.
+        self.assertNotRegex(stored, r"(?<![\w.])132(?![\w.])")
 
 
 if __name__ == "__main__":

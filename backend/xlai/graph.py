@@ -23,6 +23,7 @@ from langgraph.types import Command, interrupt
 from .describe import fit
 from .guard import SqlRejected, check, tables_in
 from .llm import recorded
+from .rounding import average_places, round_averages
 from .tables import Engine, QueryFailed, plain_rows
 from .verify import check_answer, check_copied_values, pages_behind
 
@@ -158,7 +159,7 @@ async def run_sql(state: State, runtime: Runtime[Context]):
     shown = {
         "columns": result.columns,
         "numeric": [_numeric(result.rows, i) for i in range(len(result.columns))],
-        "rows": plain_rows(result.rows),
+        "rows": plain_rows(round_averages(result.rows, average_places(sql, len(result.columns), engine.decimals))),
         "truncated": result.truncated,
     }
     runtime.stream_writer({"type": "sql", "sql": sql})
