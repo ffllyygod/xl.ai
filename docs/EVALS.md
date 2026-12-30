@@ -80,7 +80,7 @@ Before any change that these questions led to.
 - The questions were written by the people who built the app. Your files and questions will differ.
 - Three rounds of 45 questions are a small sample. A difference of a few percent means nothing.
 - The second dataset was unseen only in the first run. Between the runs, the app was changed with the failures known, and both bike questions that failed are right now. So the 94% of the first run says more about new files than the 100% of the second.
-- Two of the three questions that failed in the second run are strict readings. The average came back as 2811.415, unrounded, where 2811.42 was expected. The missing discount was denied correctly, in words that the rules do not know. Both still count as wrong, because rules are not changed after a run.
+- Two of the three questions that failed in the second run are strict readings. The average came back as 2811.415, unrounded, where 2811.42 was expected. The missing discount was denied correctly, in words that the rules do not know. Both still count as wrong, because rules are not changed after a run. Averages of amounts are now rounded by the app, which no full run has measured yet.
 - The app has gained tracing, saved answers and the assistant interface since the second run. The prompts are the same, but no run has measured that code.
 - The questions miss errors too. While recording an example for the home page, the app took "more than 10 days late" from a policy as the meaning of "paid late" and did not say so. No question here covers that. The rule was corrected after the first run.
 - Both datasets are clean and small. Scanned documents, large workbooks and messy exports are not measured.

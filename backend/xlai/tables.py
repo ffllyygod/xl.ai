@@ -185,7 +185,14 @@ class Engine:
     """One throwaway database holding only the given tables. Locked after loading."""
 
     def __init__(self, tables):
-        self.tables = _same_decimals(list(tables))
+        tables = list(tables)
+        self.decimals = {}
+        for table in tables:
+            for header, kind in zip(table.headers, table.types):
+                if kind.startswith("DECIMAL"):
+                    name = header.casefold()
+                    self.decimals[name] = max(self.decimals.get(name, 0), int(kind[11:-1]))
+        self.tables = _same_decimals(tables)
         if len({t.name for t in self.tables}) != len(self.tables):
             raise ValueError("Two tables share a name. Rename one of the files.")
         self.db = duckdb.connect(":memory:", config={"memory_limit": "512MB", "threads": 1})

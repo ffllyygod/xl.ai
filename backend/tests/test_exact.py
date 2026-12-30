@@ -16,6 +16,11 @@ class ExactTests(unittest.TestCase):
         self.assertIn("0.15", answer([PRICES], "What is the average of Unit Price?")["answer"])
         self.assertIn("22", answer([PRICES, STATIONS], "highest temperature")["answer"])
 
+    def test_an_average_of_amounts_has_cents(self):
+        totals = read_table("totals.csv", "Item,Total,Days\nA,10.01,1\nB,10.02,2\nC,10.03,2\nD,10.00,2\n")
+        self.assertIn("is 10.02.", answer([totals], "average total")["answer"])  # 10.015 exactly
+        self.assertIn("is 1.75.", answer([totals], "average days")["answer"])
+
     def test_anything_uncertain_is_left_alone(self):
         for question in ("Sum of Unit Price for A", "Average Item", "unique Item", "Sum of profit", "Why?"):
             with self.subTest(question):

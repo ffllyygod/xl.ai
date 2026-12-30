@@ -2,6 +2,8 @@
 import re
 from decimal import Decimal, localcontext
 
+from .rounding import rounded
+
 AGGREGATE = re.compile(
     r"(?:what is (?:the )?|calculate (?:the )?|show (?:the )?)?"
     r"(sum|total|average|avg|mean|min(?:imum)?|lowest|max(?:imum)?|highest|(?:count )?missing|(?:count )?unique)"
@@ -41,7 +43,9 @@ def answer(tables, question):
             if op in ("sum", "total"):
                 result = sum(numbers)
             elif op in ("average", "avg", "mean"):
-                result = format(sum(numbers) / len(numbers), ".12g")
+                mean = sum(numbers) / len(numbers)
+                shown = rounded(mean, max(2, int(kind[11:-1]))) if kind.startswith("DECIMAL") else mean
+                result = format(shown, ".12g") if shown is mean else shown
             else:
                 result = min(numbers) if op in ("min", "minimum", "lowest") else max(numbers)
     return {
