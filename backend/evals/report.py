@@ -14,7 +14,7 @@ PAGE = HERE.parents[1] / "docs" / "EVALS.md"
 SITE = HERE.parents[1] / "client" / "src" / "lib" / "measured.json"
 KINDS = {"table": "Tables", "document": "Documents", "combined": "Tables and documents together", "follow-up": "Follow-up questions",
          "definition": "Company definitions", "unclear": "Unclear, must ask back", "missing": "Not in the files, must say so"}
-DATA = {"invoices": "Supplier invoices (the public demo)", "bikes": "Bike rental (never used while building)"}
+DATA = {"invoices": "Supplier invoices (the public demo)", "bikes": "Bike rental (not seen before the first run)"}
 
 
 def score(results, field="wrong"):
