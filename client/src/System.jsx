@@ -58,7 +58,7 @@ export default function System() {
       {measured ? <><Numbers stats={stats}/>
         <p className="base">From {whole(stats.questions)} finished demo questions. Times count the {whole(stats.made)} answers made by the model.
           {stats.without_model > 0 && ` ${whole(stats.without_model)} more ended without a full answer, because the model did not respond or no query worked.`}</p></> :
-        <p className="base">{failed ? 'The numbers could not be loaded. Refresh the page to try again.' : stats ? `Only ${stats.made} answers were made in the last 7 days, too few for typical times. Ask something in the demo to add one.` : 'Loading the numbers…'}</p>}
+        <p className="base">{failed ? 'The numbers could not be loaded. Refresh the page to try again.' : stats ? `The model made ${stats.made || 'no'} ${stats.made === 1 ? 'answer' : 'answers'} in the last 7 days, too few for typical times. Ask something in the demo to add one.` : 'Loading the numbers…'}</p>}
     </section>
     <section>
       <h2>When something goes wrong</h2>
