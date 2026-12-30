@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import socket
+import time
 import unittest
 import uuid
 from unittest.mock import patch
@@ -15,7 +16,7 @@ from psycopg import sql
 from test_accounts import DATABASE, WorkspaceTests as Accounts, token
 from test_api import query, search_for
 from xlai import databases
-from xlai.databases import ConnectionFailed, Target, _number, parse, seal, unseal
+from xlai.databases import ConnectionFailed, Memory, Target, _number, parse, seal, unseal
 from xlai.llm import Plan
 from xlai.tables import Engine
 
@@ -77,7 +78,7 @@ class AddressTests(unittest.TestCase):
         for verified, mode in ((True, "verify-full"), (False, "require")):
             with patch.dict(os.environ, {**SETTINGS, "VERCEL": "1"}), patch.object(databases, "_public_address", address), \
                     patch.object(psycopg.AsyncConnection, "connect", connect), self.assertRaises(ConnectionFailed) as caught:
-                asyncio.run(databases.look(Target("db.example.com", 5432, "u", "p", "d"), verified))
+                asyncio.run(databases._look(Target("db.example.com", 5432, "u", "p", "d"), verified))
             self.assertEqual((used["hostaddr"], used["host"], used["sslmode"], used["options"], used["require_auth"]),
                              ("8.8.8.8", "db.example.com", mode, "", "scram-sha-256"))
             self.assertNotIn("8.8.8.8", str(caught.exception))
@@ -93,8 +94,82 @@ class AddressTests(unittest.TestCase):
             return "8.8.8.8"
         with patch.dict(os.environ, {**SETTINGS, "VERCEL": "1"}), patch.object(databases, "_public_address", address), patch.object(psycopg.AsyncConnection, "connect", connect):
             with self.assertRaises(databases.Unproven):
-                asyncio.run(databases.look(Target("db.example.com", 5432, "u", "p", "d")))
+                asyncio.run(databases._look(Target("db.example.com", 5432, "u", "p", "d"), True))
         self.assertEqual(tried, ["verify-full"])  # No second try with less care.
+
+    def test_reading_shares_one_budget_of_memory(self):
+        async def scene():
+            memory, order = Memory(databases.MAX_SIZE * 2), []
+
+            async def one(name, size, wait):
+                async with memory.reading() as used:
+                    order.append(name)
+                    used(size)
+                    await wait.wait()
+            done = asyncio.Event()
+            big = [asyncio.create_task(one(name, databases.MAX_SIZE, done)) for name in "abc"]
+            await asyncio.sleep(.01)
+            self.assertEqual(order, ["a", "b"])
+            big[2].cancel()
+            with patch.object(databases, "WAIT", .01), self.assertRaisesRegex(ConnectionFailed, "right now"):
+                await one("d", 1, done)
+            done.set()
+            await asyncio.gather(*big, return_exceptions=True)
+            self.assertEqual((memory.free, len(memory.waiting)), (databases.MAX_SIZE * 2, 0))
+            done.clear()
+            small = [asyncio.create_task(one(name, 5, done)) for name in "efg"]
+            await asyncio.sleep(.01)
+            self.assertEqual(order[2:], ["e", "f", "g"])  # Small readings give most of it back at once.
+            done.set()
+            await asyncio.gather(*small)
+        asyncio.run(scene())
+
+    def test_a_hostile_server_cannot_fill_the_memory(self):
+        """A server that logs anybody in, then sends one value without end."""
+        def message(kind, body):
+            return kind + (len(body) + 4).to_bytes(4, "big") + body
+
+        async def scene():
+            sent = 0
+
+            async def serve(reader, writer):
+                nonlocal sent
+                try:
+                    size = int.from_bytes(await reader.readexactly(4), "big")
+                    if (await reader.readexactly(size - 4))[:4] == (80877103).to_bytes(4, "big"):  # Asks for TLS.
+                        writer.write(b"N")
+                        await reader.readexactly(int.from_bytes(await reader.readexactly(4), "big") - 4)
+                    writer.write(message(b"R", bytes(4)) + message(b"S", b"client_encoding\0UTF8\0") + message(b"Z", b"I"))
+                    await reader.read(1)
+                    writer.write(b"D" + (2_000_000_000).to_bytes(4, "big") + (1).to_bytes(2, "big") + (1_999_999_990).to_bytes(4, "big"))
+                    while sent < 3_000_000_000:
+                        writer.write(bytes(1_000_000))
+                        sent += 1_000_000
+                        await writer.drain()
+                except (OSError, asyncio.IncompleteReadError):
+                    pass
+                finally:
+                    writer.close()
+            server = await asyncio.start_server(serve, "127.0.0.1", 0)
+            with patch.dict(os.environ, SETTINGS), self.assertRaises(ConnectionFailed):
+                await databases.look(Target("127.0.0.1", server.sockets[0].getsockname()[1], "u", "p", "d"), False)
+            server.close()
+            self.assertLess(sent, 700_000_000)
+            self.assertGreater(sent, 0)
+        asyncio.run(scene())
+
+    def test_a_silent_server_is_given_up(self):
+        async def scene():
+            async def serve(reader, writer):
+                await reader.read()
+                writer.close()
+            server = await asyncio.start_server(serve, "127.0.0.1", 0)
+            started = time.monotonic()
+            with patch.dict(os.environ, SETTINGS), patch.object(databases, "SECONDS", -3), self.assertRaisesRegex(ConnectionFailed, "too long"):
+                await databases.look(Target("127.0.0.1", server.sockets[0].getsockname()[1], "u", "p", "d"), False)
+            self.assertLess(time.monotonic() - started, 4)
+            server.close()
+        asyncio.run(scene())
 
     def test_numbers_fit(self):
         for given, kept in (("12.50", "12.50"), ("NaN", ""), ("-Infinity", ""), (None, ""), ("0.33333333333333333333", "0.333333333333"),
@@ -202,9 +277,15 @@ class ConnectedTests(Accounts):
         with psycopg.connect(self.owner) as db:
             db.execute(statement)
 
+    async def read_live(self, places, **more):
+        return await databases.read([{"target": parse(self.address), "verified": False, "name": "Shop", "tables": [
+            {"schema": s, "table": t, "name": t} for s, t in places], **more}])
+
     def test_every_kind_of_value_arrives(self):
         async def read():
-            return await databases.read(parse(self.address), False, "Shop", [{"schema": s, "table": t, "name": t} for s, t in (("public", "orders"), ("sales", "targets"), ("public", "empty"))])
+            tables, failed, _ = await self.read_live([("public", "orders"), ("sales", "targets"), ("public", "empty")])
+            self.assertEqual(failed, {})
+            return tables
         orders, targets, empty = asyncio.run(read())
         self.assertEqual(dict(zip(orders.headers, orders.types)), {"id": "BIGINT", "Customer": "VARCHAR", "total": "DECIMAL(38,2)", "placed": "TIMESTAMP", "due": "DATE", "note": "VARCHAR"})
         self.assertEqual(sorted(orders.rows)[0], ["1", 'Åsa "A", Ltd', "10.01", "2026-02-01 04:30:00", "2026-02-01", "two\nlines"])
@@ -220,7 +301,7 @@ class ConnectedTests(Accounts):
         at = urlsplit(DATABASE)
 
         async def write():
-            async with databases._Reading(parse(self.login_as(at.username, at.password)), False) as db:
+            async with databases._Reading(parse(self.login_as(at.username, at.password)), False, True) as db:
                 await db.execute("DELETE FROM orders")
         with self.assertRaises(psycopg.errors.ReadOnlySqlTransaction):
             asyncio.run(write())
@@ -303,6 +384,65 @@ class ConnectedTests(Accounts):
         self.assertEqual([t["table"] for t in self.model.calls[0]["schema"]], ["salary"])
         self.assertIn("no longer there", self.ask_about(self.a, [str(uuid.uuid4())], [])[0]["message"])
         self.assertEqual(self.ask_about(self.a, [], []).status_code, 422)
+
+    def test_left_out_sources_do_not_return_through_the_conversation(self):
+        self.add(self.a, "salary.csv", b"name,pay\nZoe,4242\n")
+        self.add(self.a, "bearings.txt", b"The bearing price is 7 euros.")
+        self.add(self.a, "other.csv", b"n\n1\n")
+        ids, thread = self.source_ids(self.a), str(uuid.uuid4())
+
+        def say(question, sources=None):
+            return self.call(self.a, "POST", "/ask", json={"question": question, "thread": thread, "sources": sources}).text
+        self.model.plans, self.model.words = [query("SELECT pay FROM salary")], ("Zoe earns 4242.",)
+        say("What does Zoe earn?")
+        self.model.plans = [search_for("bearing"), Plan(action="clarify", message="Which one?")]
+        self.assertIn("needs_input", say("And the price?"))
+        self.model.plans, self.model.words, self.model.calls = [query("SELECT n FROM other")], ("1.",), []
+        said = say("The cheapest", [ids["other.csv"]])
+        self.assertNotIn("4242", json.dumps(self.model.calls) + said)
+        self.assertNotIn("bearing", json.dumps(self.model.calls) + said)
+        self.model.plans, self.model.calls = [query("SELECT n FROM other")], []
+        say("And now?", [ids["other.csv"]])
+        self.assertEqual([e["question"] for e in self.model.calls[0]["earlier"]], ["The cheapest"])  # The same choice goes on.
+
+    def test_a_choice_that_is_partly_gone_is_not_answered_from_the_rest(self):
+        self.add(self.a, "salary.csv", b"name,pay\nZoe,4242\n")
+        self.assertIn("no longer there", self.ask_about(self.a, [self.source_ids(self.a)["salary.csv"], str(uuid.uuid4())], [])[0]["message"])
+
+    def test_what_was_sent_is_never_repeated_in_an_error(self):
+        for body in ({"name": "x", "address": "postgresql://u:SECRETPW@h/d"}, {"address": "SECRETPW" * 300}):
+            for path in ("/connections", "/connections/look"):
+                answer = self.call(self.a, "POST", path, json=body)
+                self.assertEqual(answer.status_code, 422)
+                self.assertNotIn("SECRETPW", answer.text)
+
+    def test_exotic_names_and_types(self):
+        self._undo(sql.SQL("""CREATE DOMAIN money2 AS numeric(10,2); CREATE TABLE " lead" (cost money2); INSERT INTO " lead" VALUES (1.50), (2.25);
+                              GRANT SELECT ON " lead" TO {}""").format(sql.Identifier(self.shop)))
+        self.addCleanup(self._undo, 'DROP TABLE " lead"; DROP DOMAIN money2')
+        self.assertEqual(self.connect(self.a, " lead").status_code, 201)
+        self.assertEqual(self.call(self.a, "GET").json()["tables"][0]["columns"], [{"name": "cost", "type": "DECIMAL(38,2)"}])
+
+    def test_a_file_cannot_take_the_name_of_a_database(self):
+        self.connect(self.a, "orders", name="Orders.csv")
+        self.assertEqual(self.call(self.a, "POST", "/files?name=orders.csv", content=b"n\n1\n").status_code, 409)
+
+    def test_assistants_keep_the_files_while_a_database_is_down(self):
+        self.add(self.a, "salary.csv", b"name,pay\nZoe,4242\n")
+        self.connect(self.a, "orders")
+        key = self.call(self.a, "POST", "/keys", json={"name": "k"}).json()["key"]
+
+        def use(tool, **arguments):
+            answer = self.client.post("/api/mcp", headers={"Authorization": f"Bearer {key}", "Accept": "application/json, text/event-stream"}, json={
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}})
+            return answer.json()["result"]
+        self.assertEqual(use("run_sql", sql="SELECT SUM(total) AS t FROM orders")["structuredContent"]["rows"], [["20.03"]])
+        self._undo(sql.SQL("REVOKE SELECT ON orders FROM {}").format(sql.Identifier(self.shop)))
+        self.addCleanup(self._undo, f"GRANT SELECT ON orders TO {self.shop}")
+        self.assertEqual(use("run_sql", sql="SELECT pay FROM salary")["structuredContent"]["rows"], [[4242]])
+        listed = use("list_sources")["structuredContent"]
+        self.assertEqual(([t["table"] for t in listed["tables"]], listed["unavailable"][0][:6]), (["salary"], "Shop: "))
+        self.assertIn("Shop: ", use("run_sql", sql="SELECT * FROM orders")["content"][0]["text"])
 
     def test_a_database_that_is_down_stops_only_what_needs_it(self):
         self.add(self.a, "salary.csv", b"name,pay\nZoe,4242\n")

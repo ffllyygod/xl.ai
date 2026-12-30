@@ -48,7 +48,7 @@ class Refused(Exception):
 @dataclass
 class Desk:
     """Everything an assistant may use. It belongs to one workspace, which no tool argument can change."""
-    sources: Callable[[], Awaitable[tuple]]  # Tables, documents and definitions.
+    sources: Callable  # Opens the tables (those a query needs), documents, definitions, and says which databases are unavailable.
     search: Callable[[list], Awaitable[list]]
     ask: Callable  # Takes a question and a conversation, yields the events of an answer.
     allow: Callable[[], Awaitable[None]]  # Raises Refused when there were too many lookups.
@@ -82,20 +82,20 @@ TOOLS = [
 
 
 async def _list_sources(desk):
-    tables, documents, definitions = await desk.sources()
-
-    def described():
-        with Engine(tables) as engine:
-            return fit(engine.schema, "")
-    return {"tables": await asyncio.to_thread(described) if tables else [], "documents": documents, "definitions": definitions}
+    async with desk.sources() as (tables, documents, definitions, unavailable):
+        def described():
+            with Engine(tables) as engine:
+                return fit(engine.schema, "")
+        found = {"tables": await asyncio.to_thread(described) if tables else [], "documents": documents, "definitions": definitions}
+        return found | ({"unavailable": unavailable} if unavailable else {})
 
 
 async def _run_sql(desk, sql):
-    tables, _, _ = await desk.sources()
-    try:
-        return await apart.run(tables, sql, MOST_ROWS, MOST_TEXT)
-    except QueryFailed as error:
-        raise Refused(str(error)) from None
+    async with desk.sources(sql) as (tables, _, _, unavailable):
+        try:
+            return await apart.run(tables, sql, MOST_ROWS, MOST_TEXT)
+        except QueryFailed as error:
+            raise Refused(" ".join([str(error), *unavailable])) from None
 
 
 async def _search_documents(desk, query):

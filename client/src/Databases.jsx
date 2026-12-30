@@ -37,7 +37,7 @@ function Login({ onLook, busy, onCancel }) {
         <small>Paste it as your database host shows it. It is hidden here because it contains the password.</small></label>}
     <button type="button" className="quiet" onClick={() => setParts(!parts)}>{parts ? 'Paste one address instead' : 'Enter host, user and password one by one'}</button>
     <Help/>
-    <div className="row"><button className="add" disabled={busy}>{busy ? 'Connecting…' : 'Show its tables'}</button><button type="button" className="quiet" onClick={onCancel}>Cancel</button></div>
+    <div className="row"><button className="add" disabled={busy}>{busy ? 'Connecting…' : 'Show its tables'}</button><button type="button" className="quiet" disabled={busy} onClick={onCancel}>Cancel</button></div>
   </Form>
 }
 
@@ -46,7 +46,7 @@ function Trust({ host, busy, onTrust, onCancel }) {
     <h2>Is this your server?</h2>
     <p className="care"><strong>{host} could not prove its name with a public certificate.</strong> This is normal for some hosts, such as Supabase, which sign their own. But somebody between
       xl.ai and your database could also pretend to be it and read your data. Your password has not been sent yet.</p>
-    <div className="row"><button className="add" disabled={busy}>{busy ? 'Connecting…' : 'I trust it, connect'}</button><button type="button" className="quiet" onClick={onCancel}>Cancel</button></div>
+    <div className="row"><button className="add" disabled={busy}>{busy ? 'Connecting…' : 'I trust it, connect'}</button><button type="button" className="quiet" disabled={busy} onClick={onCancel}>Cancel</button></div>
   </Form>
 }
 
@@ -74,7 +74,7 @@ function Tables({ seen, first, name: given, most, busy, onSave, onCancel }) {
     {wanted.length > most && <p className="refused">Choose at most {most} tables.</p>}
     {first.length > 0 && <p>Saving deletes the conversations of this workspace, because they may quote tables that you leave out.</p>}
     <div className="row"><button className="add" disabled={busy || !wanted.length || wanted.length > most || !name.trim()}>{busy ? 'Reading them once…' : `${first.length ? 'Use' : 'Connect'} ${count(wanted.length, 'table')}`}</button>
-      <button type="button" className="quiet" onClick={onCancel}>Cancel</button></div>
+      <button type="button" className="quiet" disabled={busy} onClick={onCancel}>Cancel</button></div>
   </Form>
 }
 

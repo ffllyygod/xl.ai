@@ -63,6 +63,8 @@ class Store:
                                                (workspace, upload.name))).fetchall()
             if replaced and forget:
                 await self._forget_all(db, workspace)
+            if await (await db.execute("SELECT 1 FROM connections WHERE workspace_id = %s AND lower(name) = lower(%s)", (workspace, upload.name))).fetchone():
+                raise WorkspaceFull(f"A database is already called {upload.name}. Rename the file.")
             used = await (await db.execute("SELECT count(*) AS files, coalesce(sum(size), 0) AS size FROM sources "
                                            "WHERE workspace_id = %s", (workspace,))).fetchone()
             if used["files"] >= MAX_FILES:

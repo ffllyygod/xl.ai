@@ -6,7 +6,7 @@ import { chartOf, compact, ticks } from '../src/lib/chart.js'
 import { summary } from '../src/lib/sent.js'
 import { ask, createEventParser } from '../src/lib/events.js'
 import { setup } from '../src/lib/connect.js'
-import { about, addressOf, chosen, groups, summary as sourcesUsed, without } from '../src/lib/sources.js'
+import { about, addressOf, carry, chosen, groups, summary as sourcesUsed, without } from '../src/lib/sources.js'
 import { described, seconds, timeline } from '../src/lib/trace.js'
 import { apply, begin } from '../src/lib/turn.js'
 import { address, citedPages, columnLetter, formatNumber, grouped, linkCells, markFigures, splitCitations, unwrap } from '../src/lib/cells.js'
@@ -204,6 +204,13 @@ test('a question uses every source except those left out', () => {
   assert.deepEqual([...without(new Set(['1', '2']), ['2'])], ['1'])
   assert.deepEqual(groups(sources, 'shop').map(g => [g.name, g.items.length]), [['Shop', 2]])
   assert.deepEqual(groups(sources, 'B.').map(g => g.items[0].name), ['b.pdf'])
+})
+
+test('a source that was replaced stays left out, and one removal never blocks asking', () => {
+  const [a, b, c] = ['a', 'b', 'c'].map(name => ({ id: name + 1, name, group: 'Files' }))
+  assert.deepEqual([...carry(new Set(['b1']), [a, b], [a, { ...b, id: 'b2' }, c])], ['b2'])
+  assert.deepEqual([...carry(new Set(['b1']), [a, b], [b])], [])
+  assert.deepEqual([...carry(new Set(['b1']), [a, b], [a])], [])
 })
 
 test('a database address survives any password', () => {

@@ -87,8 +87,8 @@ For your own files, create a key in the workspace under "Connect an assistant". 
 
 Sign in at `/workspace` and add CSV, TSV, XLSX, PDF, TXT or MD files: 4 MB each, 20 files and 12 MB in total. Members of a Clerk organization share one workspace. Everyone else has their own.
 
-- **Databases:** an admin connects up to 3 Postgres databases and chooses up to 20 tables of each. A table may have up to 100,000 rows, and a view can stand in for a larger one. See [below](#connect-a-postgres-database).
-- **Sources:** "Answer from" next to the question box limits a question to some files and tables. The server applies it to tables and document search, and the answer says what it was limited to.
+- **Databases:** an admin connects up to 3 Postgres databases and chooses up to 20 tables of each. A table may have up to 100,000 rows, one question can read about 1.7 million cells, and a view can stand in for a larger one. See [below](#connect-a-postgres-database).
+- **Sources:** "Answer from" next to the question box limits a question to some files and tables. The server applies it to tables and document search, and the answer says what it was limited to. Another choice starts a conversation of its own, so earlier answers cannot bring in what was left out.
 - **Workbooks:** up to 60 visible sheets. Column names may sit below a title. Sheets with the same columns, such as one per month, are combined into one table with a `sheet_name` column. A sheet that cannot be read is skipped, and the upload says why.
 - **Definitions:** a term and its meaning, such as "net revenue: revenue minus refunds". The model is told to use it whenever a question contains the term, and its numbers count as given in the check of the answer.
 - **Reports:** a saved question with its query, never its rows. A run skips the planning, reads the current files and describes the new result. The question is planned again if the query no longer fits, a document value has changed, or a definition it used has changed.

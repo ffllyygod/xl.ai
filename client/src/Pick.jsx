@@ -12,7 +12,7 @@ function Group({ name, items, left, onChange }) {
     onChange={() => onChange(used === items.length ? new Set([...left, ...ids]) : without(left, ids))}/>{name}</label>
 }
 
-export default function Pick({ sources, left, onChange }) {
+export default function Pick({ sources, left, onChange, note }) {
   const [open, setOpen] = useState(false)
   const [words, setWords] = useState('')
   const id = useId()
@@ -31,6 +31,7 @@ export default function Pick({ sources, left, onChange }) {
   return <div className="pick" ref={box} onKeyDown={e => { if (e.key === 'Escape' && open) { e.stopPropagation(); close() } }}>
     <button ref={opener} type="button" className={none ? 'none' : ''} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
       <span>Answer from: <b>{summary(sources, left)}</b></span><ChevronDown size={16} aria-hidden="true"/></button>
+    <small aria-live="polite">{note}</small>
     {open && <div id={id} className="choices" role="group" aria-label="Sources for the answer">
       <div className="top"><p>Answer from</p>
         <button type="button" onClick={() => onChange(new Set())}>All</button>

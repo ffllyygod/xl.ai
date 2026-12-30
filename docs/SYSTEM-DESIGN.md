@@ -89,7 +89,7 @@ What this says:
 |---|---|---|---|
 | 1 | Model provider | 12 questions a minute for everyone | A question needs 2 to 6 calls. The trial key refuses after a few calls at the same time |
 | 2 | Database connections | 6 per instance | Reads are short, but many instances add up |
-| 3 | Memory for tables | 12 MB of files per workspace, about 40 MB read from databases | Tables are loaded for every question |
+| 3 | Memory for tables | 12 MB of files per workspace, about 120 MB for tables read from databases, 300 MB for all questions of an instance together | Tables are loaded for every question |
 | 4 | Processor | About 0.1 s per question | Only matters after the first three are solved |
 
 So the first money goes to the model provider, not to more servers.
@@ -133,7 +133,7 @@ checked demo answers are used again. The average number of tokens is on the [liv
 | Query is wrong | Error goes back to the model, at most twice | "I could not work this out" |
 | Figure is in no source | Written again once | The answer with a warning |
 | Instruction hidden in a file | The model can only read, its output is checked, no tool has side effects | At worst a wrong text with a warning |
-| A connected database is down or slow | Stops after 25 seconds | What is wrong with which database. Questions about other sources still work |
+| A connected database is down or slow | Stops within 30 seconds | What is wrong with which database. Questions about other sources still work |
 | Postgres is down | The demo still answers questions about tables | No documents, no private workspace |
 | Instance stops | State is in Postgres, saved when the question ends | The question has to be asked again |
 | New version changes an answer | Saved answers belong to one version of code, files and model | Nothing |

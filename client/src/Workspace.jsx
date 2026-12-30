@@ -8,7 +8,7 @@ import Sheet from './Sheet'
 import { ask } from './lib/events'
 import { chartOf } from './lib/chart'
 import { citedPages } from './lib/cells'
-import { chosen } from './lib/sources'
+import { carry, chosen } from './lib/sources'
 import { apply, begin } from './lib/turn'
 import './workspace.css'
 
@@ -19,6 +19,7 @@ function Steps({ turn }) {
 }
 
 const NONE = []
+const scopeOf = names => (names ?? NONE).join('\n')
 const firstTab = data => data.tables[0]?.name ?? data.documents[0]?.name ?? ':files'
 
 // `load` returns tables, documents and suggested questions. `files` is present when the visitor may change them.
@@ -39,12 +40,19 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
   const location = useLocation()
   const navigate = useNavigate()
   const busy = turns.at(-1)?.running
-  const waiting = turns.at(-1)?.outcome === 'needs_input'
   const sources = data?.sources ?? NONE
   const used = chosen(sources, left)
   const narrowed = used.length < sources.length
   const latest = useRef(null)
   latest.current = narrowed ? used : null
+  // Another choice of sources starts a conversation of its own, so that no earlier answer brings in what was left out.
+  const changedScope = turns.length > 0 && scopeOf(turns.at(-1).scope) !== scopeOf(narrowed ? used.map(s => s.name) : null)
+  const waiting = !changedScope && turns.at(-1)?.outcome === 'needs_input'
+  const asked = useRef('')
+  const arrived = loaded => {
+    setLeft(old => carry(old, sources, loaded.sources ?? NONE))
+    setData(loaded)
+  }
 
   useEffect(() => {
     load().then(loaded => {
@@ -59,6 +67,11 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
     if (running.current || text.trim().length < 2) return
     const scope = report ? null : latest.current
     if (scope?.length === 0) return
+    const ids = scopeOf(scope?.map(s => s.id))
+    if (!report && ids !== asked.current) {
+      asked.current = ids
+      thread.current = crypto.randomUUID()
+    }
     const controller = running.current = new AbortController()
     const id = ++count.current
     const update = event => setTurns(all => all.map(t => t.id === id ? apply(t, event) : t))
@@ -117,8 +130,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
   // Deleted files take their conversations with them, on the server and here.
   const changed = async (action, forget) => {
     const outcome = await action()
-    const loaded = await load()
-    setData(loaded)
+    arrived(await load())
     if (!forget) return outcome
     running.current?.abort()
     thread.current = crypto.randomUUID()
@@ -144,7 +156,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
   const connect = data && {
     keys: data.keys ?? [], admin: data.admin, onCreate: files && (async name => {
       const made = await files.addKey(name)
-      load().then(setData, () => {}) // The key is shown only once, so it must not wait for the list or get lost with it.
+      load().then(arrived, () => {}) // The key is shown only once, so it must not wait for the list or get lost with it.
       return made
     }), onRemove: id => changed(() => files.removeKey(id)),
   }
@@ -196,9 +208,9 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
           </article>)}
         </div>
         <p className="spoken" aria-live="polite">{busy ? turns.at(-1).step : turns.length ? turns.at(-1).error ?? 'Answer ready' : ''}</p>
-        {sources.length > 1 && <Pick sources={sources} left={left} onChange={setLeft}/>}
+        {(sources.length > 1 || narrowed) && <Pick sources={sources} left={left} onChange={setLeft} note={changedScope && 'Starts fresh, without the earlier answers'}/>}
         <form onSubmit={e => { e.preventDefault(); send(question) }}>
-          <input ref={input} aria-label={waiting ? 'Your reply' : 'Question'} placeholder={waiting ? 'Type your reply' : turns.length ? 'Ask a follow-up' : 'Ask a question'} value={question} disabled={closed} maxLength={500} onChange={e => setQuestion(e.target.value)}/>
+          <input ref={input} aria-label={waiting ? 'Your reply' : 'Question'} placeholder={waiting ? 'Type your reply' : turns.length && !changedScope ? 'Ask a follow-up' : 'Ask a question'} value={question} disabled={closed} maxLength={500} onChange={e => setQuestion(e.target.value)}/>
           {busy ? <button type="button" aria-label="Stop" onClick={() => running.current?.abort()}><Square size={15} fill="currentColor"/></button> :
             <button aria-label="Ask" disabled={question.trim().length < 2 || !closed && sources.length > 0 && !used.length}><ArrowUp size={20}/></button>}
         </form>

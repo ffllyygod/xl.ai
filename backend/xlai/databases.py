@@ -2,16 +2,21 @@
 
 The database only ever receives the fixed queries in this file, inside a read-only transaction. SQL written by the model
 runs in DuckDB on the rows that were read, as it does for uploaded files.
+
+Anybody can give the address of a server that answers whatever it likes. So connections are made in a process of its own
+with a hard memory limit, and all reading shares one budget of memory.
 """
 import asyncio
 import base64
 import binascii
 import ipaddress
 import json
-import logging
 import os
 import re
 import socket
+import sys
+from collections import deque
+from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import date
 from decimal import ROUND_HALF_EVEN, Context, Decimal
@@ -23,15 +28,21 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 
+from . import apart
 from .tables import MAX_ROWS, Table, _column_type, table_name
 
 MAX_TABLES = 20
-MAX_SIZE = 40_000_000  # Characters read for one question over all tables. Every cell counts as 8 more, because small cells take memory too.
+MAX_SIZE = 120_000_000  # Memory that the tables of one question may take, estimated as characters plus CELL for every cell.
+CELL = 60
+ALL_SIZE = 300_000_000  # The same for all questions of this server together.
+MEMORY = 512 * 1024 * 1024  # Hard limit of the reading process, on top of its libraries.
+WAIT = 20
 MAX_CELL = 1000
 MAX_LISTED = 500
 CONNECT_SECONDS, STATEMENT_SECONDS, SECONDS = 8, 15, 25
 TIMESTAMP = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d{1,6})?")
-log = logging.getLogger("xlai")
+SLOW = "The database took too long. Choose fewer or smaller tables."
+LARGE = "The database sent more than can be read at once. Choose fewer or smaller tables."
 
 
 class ConnectionFailed(Exception):
@@ -103,6 +114,48 @@ def unseal(secret, workspace):
         raise ConnectionFailed("The saved password can no longer be read. Remove the connection and add it again.") from None
 
 
+# ---- Memory shared by all questions ----
+
+class Memory:
+    """Every reading reserves the most it could take, then gives back what it did not need. The rest is held until the question ends."""
+
+    def __init__(self, most=ALL_SIZE):
+        self.free, self.waiting = most, deque()
+
+    def _change(self, by):
+        self.free += by
+        for turn in self.waiting:
+            if not turn.done():
+                turn.set_result(None)
+
+    @asynccontextmanager
+    async def reading(self):
+        """Yields a function that takes the size really used."""
+        try:
+            async with asyncio.timeout(WAIT):
+                while self.free < MAX_SIZE:
+                    turn = asyncio.get_running_loop().create_future()
+                    self.waiting.append(turn)
+                    try:
+                        await turn
+                    finally:
+                        self.waiting.remove(turn)
+        except TimeoutError:
+            raise ConnectionFailed("Many databases are being read right now. Please try again in a moment.") from None
+        held = MAX_SIZE
+        self.free -= held
+
+        def used(size):
+            nonlocal held
+            kept = min(held, size)
+            held, back = kept, held - kept
+            self._change(back)
+        try:
+            yield used
+        finally:
+            self._change(held)
+
+
 # ---- Connecting ----
 
 def _local_allowed():
@@ -137,11 +190,10 @@ def _why(error):
     return "The database could not be reached. Check the address, and that it accepts connections from the internet."
 
 
-async def _connect(target, verified):
-    local = _local_allowed()
+async def _connect(target, verified, local):
     # Settings that are left out would come from this server's environment, such as PGPASSWORD or PGOPTIONS.
     settings = {"host": target.host, "port": target.port, "user": target.user, "password": target.password, "dbname": target.database,
-                "connect_timeout": CONNECT_SECONDS, "options": "", "application_name": "xl.ai", "gssencmode": "disable", "target_session_attrs": "any"}
+                "connect_timeout": CONNECT_SECONDS, "options": "", "client_encoding": "utf8", "application_name": "xl.ai", "gssencmode": "disable", "target_session_attrs": "any"}
     if local:
         settings |= {"sslmode": "prefer"}
     else:
@@ -161,11 +213,11 @@ async def _connect(target, verified):
 class _Reading:
     """One read-only transaction. Turns every failure into a message for the user."""
 
-    def __init__(self, target, verified):
-        self.target, self.verified, self.db = target, verified, None
+    def __init__(self, target, verified, local=False):
+        self.given, self.db = (target, verified, local), None
 
     async def __aenter__(self):
-        self.db = await _connect(self.target, self.verified)
+        self.db = await _connect(*self.given)
         try:
             await self.db.execute(f"SET LOCAL statement_timeout = '{STATEMENT_SECONDS}s'")
             await self.db.execute("SET LOCAL lock_timeout = '3s'")
@@ -179,21 +231,19 @@ class _Reading:
         await self.db.close()  # Without a commit. There is nothing to keep.
 
 
-def _guarded(work):
-    async def run(*given, **named):
-        try:
-            async with asyncio.timeout(SECONDS):
-                return await work(*given, **named)
-        except TimeoutError:
-            raise ConnectionFailed("The database took too long. Choose fewer or smaller tables.") from None
-        except psycopg.errors.InsufficientPrivilege:
-            raise ConnectionFailed("This database user may no longer read one of the tables.") from None
-        except psycopg.errors.QueryCanceled:
-            raise ConnectionFailed("The database took too long. Choose fewer or smaller tables.") from None
-        except (psycopg.Error, OSError, UnicodeError) as error:
-            log.warning("customer database failed: %s", type(error).__name__)
-            raise ConnectionFailed("The connection to the database was lost. Please try again.") from None
-    return run
+def _told(error):
+    """What the user may know about a failure."""
+    if isinstance(error, ConnectionFailed):
+        return str(error)
+    if isinstance(error, psycopg.errors.InsufficientPrivilege):
+        return "This database user may no longer read one of the tables."
+    if isinstance(error, (TimeoutError, psycopg.errors.QueryCanceled)):
+        return SLOW
+    if isinstance(error, MemoryError):
+        return LARGE
+    if isinstance(error, UnicodeError):
+        return "The database holds text that is not valid UTF-8, which xl.ai cannot read."
+    return "The connection to the database was lost. Please try again."
 
 
 # ---- Looking around and reading ----
@@ -208,26 +258,26 @@ LISTED = """
     ORDER BY n.nspname <> 'public', n.nspname, c.relname LIMIT %s
 """
 COLUMNS = """
-    SELECT a.attname, t.typname, a.atttypmod
+    SELECT a.attname, coalesce(b.typname, t.typname)
     FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-        JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
-    WHERE n.nspname = %s AND c.relname = %s AND a.attnum > 0 AND NOT a.attisdropped AND t.typname <> 'bytea'
+        JOIN pg_catalog.pg_type t ON t.oid = a.atttypid LEFT JOIN pg_catalog.pg_type b ON b.oid = t.typbasetype AND t.typtype = 'd'
+    WHERE n.nspname = %s AND c.relname = %s AND a.attnum > 0 AND NOT a.attisdropped AND coalesce(b.typname, t.typname) <> 'bytea'
         AND has_column_privilege(c.oid, a.attnum, 'SELECT')
     ORDER BY a.attnum
 """
 NUMBERS, FLOATS = {"int2", "int4", "int8", "numeric", "money"}, {"float4", "float8"}
 
 
-@_guarded
-async def look(target, verified=True):
+async def _look(target, verified, local=False):
     """List the readable tables. Raises Unproven for a server without a public certificate. Only a person may then decide to go on."""
-    async with _Reading(target, verified) as db:
+    async with _Reading(target, verified, local) as db:
         rows = await (await db.execute(LISTED, (MAX_LISTED,))).fetchall()
-    tables = [{"schema": s, "name": n, "view": view, "rows": rows if rows >= 0 else None} for s, n, view, rows, _ in rows]
+    tables = [{"schema": s, "name": n, "view": view, "rows": rows if rows >= 0 else None} for s, n, view, rows, _ in rows[:MAX_LISTED]
+              if max(len(s), len(n)) <= 63]
     return {"tables": tables, "can_write": any(row[-1] for row in rows), "verified": verified}
 
 
-def _cell(name, kind, modifier):
+def _cell(name, kind):
     column = sql.Identifier(name)
     if kind == "money":
         return sql.SQL("{}::numeric::text").format(column)
@@ -281,18 +331,17 @@ def short_name(schema, name):
     return table_name(name.replace(".", "_") if schema == "public" else f"{schema}_{name}".replace(".", "_"))
 
 
-@_guarded
-async def read(target, verified, connection, wanted, room=None):
-    """Read tables completely. `wanted` holds dicts with schema, table and the name to use in queries."""
-    found, room = [], room or MAX_SIZE
-    async with _Reading(target, verified) as db:
+async def _read(target, verified, connection, wanted, room, local=False):
+    """Read tables completely. `wanted` holds dicts with schema, table and the name to use in queries. `room` is a list with the size that is left."""
+    found = []
+    async with _Reading(target, verified, local) as db:
         for item in wanted:
             label = full_name(item["schema"], item["table"])
             columns, seen = [], set()
-            for name, kind, modifier in await (await db.execute(COLUMNS, (item["schema"], item["table"]))).fetchall():
-                if name.casefold() not in seen and name.strip():  # DuckDB does not tell "Name" from "name".
+            for name, kind in await (await db.execute(COLUMNS, (item["schema"], item["table"]))).fetchall():
+                if name.casefold() not in seen and name.strip() and len(name) <= 63:  # DuckDB does not tell "Name" from "name".
                     seen.add(name.casefold())
-                    columns.append((name, kind, modifier))
+                    columns.append((name, kind))
             if not columns:
                 raise ConnectionFailed(f"The table {label} is no longer there. Choose the tables of this database again.")
             if len(columns) > 200:
@@ -303,11 +352,76 @@ async def read(target, verified, connection, wanted, room=None):
             async with db.cursor() as cursor:
                 async for row in cursor.stream(query):
                     cells = ["" if value is None else value for value in row]
-                    room -= sum(map(len, cells)) + 8 * len(cells)
+                    room[0] -= sum(map(len, cells)) + CELL * len(cells)
                     rows.append(cells)
                     if len(rows) > MAX_ROWS:
                         raise ConnectionFailed(f"{label} has more than {MAX_ROWS:,} rows. Make a view with the rows you need, such as the last year, and choose that.")
-                    if room < 0:
+                    if room[0] < 0:
                         raise ConnectionFailed(f"These tables hold too much to read at once. It ran out at {label}. Choose fewer tables.")
-            found.append(await asyncio.to_thread(_table, item["name"], connection, label, [c[0] for c in columns], [c[1] for c in columns], rows))
+            found.append(_table(item["name"], connection, label, [c[0] for c in columns], [c[1] for c in columns], rows))
     return found
+
+
+# ---- The process that connects ----
+
+async def _order(order):
+    """Have the reading process do something. Its answer is taken apart in a thread, because it can be large."""
+    order["local"] = _local_allowed()
+    try:
+        said = await apart.process(__name__, json.dumps(order).encode(), SECONDS + 5)
+    except TimeoutError:
+        raise ConnectionFailed(SLOW) from None
+    if said is None:
+        raise ConnectionFailed(LARGE)
+    return await asyncio.to_thread(json.loads, said)
+
+
+async def look(target, verified=True):
+    """List the readable tables. Raises Unproven for a server without a public certificate. Only a person may then decide to go on."""
+    found = await _order({"look": asdict(target), "verified": verified})
+    if "failed" in found:
+        raise (Unproven if found["unproven"] else ConnectionFailed)(found["failed"])
+    return found
+
+
+async def read(connections):
+    """Read tables of several databases at once. Each connection is a dict with target, verified, name and tables.
+
+    Returns the tables, the messages of the databases that failed, by name, and the size.
+    """
+    found = await _order({"read": [{**c, "target": asdict(c["target"])} for c in connections], "room": MAX_SIZE})
+    tables = [Table(**table) for part in found["parts"] for table in part.get("tables", [])]
+    return tables, {c["name"]: part["failed"] for c, part in zip(connections, found["parts"]) if "failed" in part}, found["size"]
+
+
+async def _obey(order):
+    if "look" in order:
+        work = [_look(Target(**order["look"]), order["verified"], order["local"])]
+    else:
+        room = [order["room"]]
+        work = [_read(Target(**c["target"]), c["verified"], c["name"], c["tables"], room, order["local"]) for c in order["read"]]
+    work = [asyncio.create_task(one) for one in work]
+    await asyncio.wait(work, timeout=SECONDS)  # What is not done by then is left behind when the process ends.
+    parts = []
+    for one in work:
+        error = one.exception() if one.done() else TimeoutError()
+        if error:
+            parts.append({"failed": _told(error), "unproven": isinstance(error, Unproven)})
+        else:
+            parts.append(one.result())
+    if "look" in order:
+        return parts[0]
+    return {"parts": [p if isinstance(p, dict) else {"tables": [asdict(t) for t in p]} for p in parts], "size": order["room"] - max(0, room[0])}
+
+
+async def _serve():
+    order = json.loads(sys.stdin.buffer.read())
+    apart.limit(MEMORY, SECONDS + 5)
+    said = json.dumps(await _obey(order), ensure_ascii=False).encode()
+    sys.stdout.buffer.write(said)
+    sys.stdout.buffer.flush()
+    os._exit(0)  # Without waiting for a server that does not answer.
+
+
+if __name__ == "__main__":
+    asyncio.run(_serve())

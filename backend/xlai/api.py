@@ -5,13 +5,15 @@ import os
 import time
 import random
 from collections.abc import Callable
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import psycopg
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from langgraph.checkpoint.memory import InMemorySaver
@@ -55,7 +57,7 @@ TABLE_QUESTIONS = [
     "Which invoices were paid more than 10 days late?",
     "What share of spend goes to each country?",
 ]
-GONE = "The sources you chose are no longer there. Choose again."
+GONE = "Some of the sources you chose are no longer there. Reload the page and choose again."
 EXACT_QUESTIONS = ["Total of total_eur", "Average of unit_price_eur", "Highest quantity", "Missing paid_date"]
 
 
@@ -90,9 +92,12 @@ class Address(BaseModel):
     trust: bool = False  # A person decided to connect to a server that cannot prove its name.
 
 
+Name = Annotated[str, StringConstraints(min_length=1, max_length=63, pattern=r"^[^\x00]*$")]  # Spaces count in a Postgres name.
+
+
 class Place(BaseModel):
-    schema_name: _text(63) = Field(alias="schema")
-    name: _text(63)
+    schema_name: Name = Field(alias="schema")
+    name: Name
 
 
 class Places(BaseModel):
@@ -122,7 +127,7 @@ class Asked:
     definitions: list = field(default_factory=list)
     report: dict | None = None
     chosen: bool = False  # Whether the reader left some sources out.
-    live: Callable | None = None  # Reads the tables of connected databases, once the answer has begun.
+    live: Callable | None = None  # Reads the tables of connected databases, once the answer has begun. Holds their memory until it ends.
     key: str | None = None  # Under this key the answer may be shown to others who ask the same. None means never.
     found: dict | None = None  # The answer saved under that key.
     down: Exception | None = None  # The database error met so far, so that nobody waits for the same timeout twice.
@@ -166,6 +171,11 @@ def _described(name, label, count, headers, types, preview, **more):
             "columns": [{"name": h, "type": k} for h, k in zip(headers, types)], **more}
 
 
+def _conversation(thread, sources):
+    """Every choice of sources has a conversation of its own, so that no earlier answer can bring in what was left out."""
+    return thread if sources is None else str(uuid5(UUID(thread), "\n".join(sorted(set(sources)))))
+
+
 def _source(id, name, kind, group="Files"):
     """One thing that a question can use or leave out: a file, or a table of a connected database."""
     return {"id": id, "name": name, "kind": kind, "group": group}
@@ -194,6 +204,7 @@ def create_app(model=None, counter=None, database=None, login=None):
     database = database or os.getenv("DATABASE_URL")
     login = login or _login()
     services = Services(database, counter or MemoryCounter())
+    memory = databases.Memory()
     demo_version = saved.version(model, DEMO, DOCUMENTS, DEMO_DEFINITIONS)
 
     @app.get("/api/health")
@@ -222,6 +233,11 @@ def create_app(model=None, counter=None, database=None, login=None):
                 await ready.store.forget_if_removed(asked.thread)
 
     async def events(asked):
+        async with AsyncExitStack() as held:
+            async for event in answering(asked, held):
+                yield event
+
+    async def answering(asked, held):
         started = rows = False
         try:
             if asked.down:
@@ -229,7 +245,7 @@ def create_app(model=None, counter=None, database=None, login=None):
             if asked.live:
                 yield {"type": "step", "id": "database", "label": "Reading your database"}
                 try:
-                    asked.tables = [*asked.tables, *await asked.live()]
+                    asked.tables = [*asked.tables, *await held.enter_async_context(asked.live())]
                 except ConnectionFailed as error:
                     yield {"type": "error", "message": str(error)}
                     return
@@ -368,9 +384,9 @@ def create_app(model=None, counter=None, database=None, login=None):
         tables, documents = DEMO, _outline(DOCUMENTS) if database else []
         if sources is not None:
             tables, documents = [t for t in tables if t.source in sources], [d for d in documents if d["name"] in sources]
-            if not (tables or documents):
+            if set(sources) - {t.source for t in tables} - {d["name"] for d in documents}:
                 raise HTTPException(422, GONE)
-        asked = Asked(question, thread, DEMO_WORKSPACE, tables, documents, DEMO_DEFINITIONS, chosen=sources is not None)
+        asked = Asked(question, _conversation(thread, sources), DEMO_WORKSPACE, tables, documents, DEMO_DEFINITIONS, chosen=sources is not None)
         if not asked.chosen:  # Saved answers are about all sources.
             await recall(asked)
         if not asked.found:  # The shared limits protect the model provider, which a saved answer does not need.
@@ -466,6 +482,8 @@ def create_app(model=None, counter=None, database=None, login=None):
         if not databases.available():
             raise HTTPException(503, "Databases cannot be connected on this server yet.")
         await within(connection_rules(member))
+        async with memory.reading():
+            yield
 
     Reaching = [Depends(reaching_out)]
 
@@ -481,8 +499,10 @@ def create_app(model=None, counter=None, database=None, login=None):
         wanted = list(dict.fromkeys((p.schema_name, p.name) for p in places))
         if gone := [databases.full_name(*place) for place in wanted if place not in listed]:
             raise ConnectionFailed(f"There is no readable table {', '.join(gone)}.")
-        found = await databases.read(target, seen["verified"], name, [
-            {"schema": schema, "table": table, "name": databases.short_name(schema, table)} for schema, table in wanted])
+        found, failed, _ = await databases.read([{"target": target, "verified": seen["verified"], "name": name, "tables": [
+            {"schema": schema, "table": table, "name": databases.short_name(schema, table)} for schema, table in wanted]}])
+        if failed:
+            raise ConnectionFailed(failed[name])
         return list(zip(wanted, found))
 
     @private.post("/connections/look", dependencies=Reaching)
@@ -521,15 +541,22 @@ def create_app(model=None, counter=None, database=None, login=None):
         if not await (await store()).remove_connection(member.workspace, id):
             raise HTTPException(404, "This connection was already removed.")
 
+    @asynccontextmanager
     async def live_tables(workspace, wanted):
-        """Read connected tables as they are now. `wanted` comes from the store."""
-        async def one(connection):
+        """The rows of connected tables as they are now, and what went wrong. `wanted` comes from the store."""
+        failed, ready_to_read = [], []
+        for c in wanted:
             try:
-                target = databases.unseal(connection["secret"], workspace)
-                return await databases.read(target, connection["verified"], connection["name"], connection["tables"], databases.MAX_SIZE // len(wanted))
+                ready_to_read.append({"target": databases.unseal(c["secret"], workspace), "verified": c["verified"], "name": c["name"], "tables": c["tables"]})
             except ConnectionFailed as error:
-                raise ConnectionFailed(f"{connection['name']}: {error}") from None
-        return [table for tables in await asyncio.gather(*map(one, wanted)) for table in tables]
+                failed.append(f"{c['name']}: {error}")
+        if not ready_to_read:
+            yield [], failed
+            return
+        async with memory.reading() as used:
+            found, problems, size = await databases.read(ready_to_read)
+            used(size)
+            yield found, [*failed, *(f"{name}: {problem}" for name, problem in problems.items())]
 
     @private.post("/definitions", status_code=204)
     async def define(body: Definition, member: SignedIn):
@@ -572,8 +599,9 @@ def create_app(model=None, counter=None, database=None, login=None):
         if given is None:
             who = visitor(request)
 
-            async def sources():
-                return DEMO, _outline(DOCUMENTS) if database else [], DEMO_DEFINITIONS
+            @asynccontextmanager
+            async def sources(sql=None):
+                yield DEMO, _outline(DOCUMENTS) if database else [], DEMO_DEFINITIONS, []
 
             async def ask_demo_events(question, thread):
                 async for event in told(await demo_asked(who, question, thread)):
@@ -590,14 +618,17 @@ def create_app(model=None, counter=None, database=None, login=None):
             raise HTTPException(401, "This key is not valid. It may have expired or been removed.", {"WWW-Authenticate": "Bearer"})
         member = Member(f"key {owner['id']}", owner["workspace"], False)
 
-        async def sources():
+        @asynccontextmanager
+        async def sources(sql=None):
             tables, documents, definitions, wanted = await asyncio.gather(*(read(member.workspace) for read in (
                 ready.store.tables, ready.store.documents, ready.store.definitions, ready.store.to_read)))
+            if sql is not None:  # Only the tables that the query can mean are worth a trip to the database.
+                wanted = [{**c, "tables": left} for c in wanted if (left := [t for t in c["tables"] if t["name"] in sql.casefold()])]
             try:
-                live = await live_tables(member.workspace, wanted)
+                async with live_tables(member.workspace, wanted) as (live, failed):
+                    yield [*tables, *live], _outline(documents), _terms(definitions), failed
             except ConnectionFailed as error:
                 raise Refused(str(error)) from None
-            return [*tables, *live], _outline(documents), _terms(definitions)
 
         async def ask_events(question, thread):
             await within(question_rules(member=member))
@@ -639,8 +670,8 @@ def create_app(model=None, counter=None, database=None, login=None):
     async def from_workspace(workspace, thread, question="", report=None, chosen=None):
         try:
             saved = await store()
-            tables, documents, definitions, wanted = await asyncio.gather(
-                saved.tables(workspace, chosen), saved.documents(workspace), saved.definitions(workspace), saved.to_read(workspace))
+            files, tables, documents, definitions, wanted = await asyncio.gather(
+                saved.files(workspace), saved.tables(workspace, chosen), saved.documents(workspace), saved.definitions(workspace), saved.to_read(workspace))
             if report and not (report := await saved.use_report(workspace, report)):
                 yield {"type": "error", "message": "This report was removed."}
                 return
@@ -652,8 +683,11 @@ def create_app(model=None, counter=None, database=None, login=None):
         if chosen is not None and tables is not None:
             documents = [d for d in documents if d["id"] in chosen]
             wanted = [{**c, "tables": left} for c in wanted if (left := [t for t in c["tables"] if t["id"] in chosen])]
+            if set(chosen) - {f["id"] for f in files} - {t["id"] for c in wanted for t in c["tables"]}:
+                yield {"type": "error", "message": GONE}
+                return
         if tables is None or not (tables or documents or wanted):
-            message = "Your files could not be loaded. Please try again." if tables is None else GONE if chosen is not None else "Add a file first."
+            message = "Your files could not be loaded. Please try again." if tables is None else "Add a file first."
             yield {"type": "error", "message": message}
             return
         documents, definitions = _outline(documents), _terms(definitions)
@@ -662,9 +696,22 @@ def create_app(model=None, counter=None, database=None, login=None):
             # The saved query follows the definitions of its day. If one has changed, the question is planned again.
             same = all(d in definitions for d in report["definitions"])
             report = {"searches": report["searches"], "sql": report["sql"] if same else "", "used": report["definitions"] if same else []}
-        live = (lambda: live_tables(workspace, wanted)) if wanted else None
-        async for event in told(Asked(question, str(thread), workspace, tables, documents, definitions, report, chosen is not None, live)):
+        @asynccontextmanager
+        async def live():
+            async with live_tables(workspace, wanted) as (found, failed):
+                if failed:
+                    others = tables or documents or len(failed) < len(wanted)
+                    raise ConnectionFailed(" ".join([*failed, *(["You can leave it out under “Answer from”."] if others and not report else [])]))
+                yield found
+
+        thread = _conversation(str(thread), chosen)
+        async for event in told(Asked(question, thread, workspace, tables, documents, definitions, report, chosen is not None, live if wanted else None)):
             yield event
+
+    @app.exception_handler(RequestValidationError)
+    async def not_valid(_, error):
+        # The standard reply repeats what was sent, which can be an address with its password.
+        return JSONResponse({"detail": [{"loc": list(e["loc"]), "msg": e["msg"]} for e in error.errors()]}, 422)
 
     @app.exception_handler(ConnectionFailed)
     async def not_connected(_, error):

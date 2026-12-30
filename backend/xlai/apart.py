@@ -1,4 +1,4 @@
-"""Runs a query that a stranger wrote in a process of its own.
+"""Runs work that a stranger has influence on in a process of its own, such as a query that an assistant wrote.
 
 DuckDB's memory limit does not cover every function, and the guard cannot tell a cheap query from an expensive one. So
 the process gets hard limits from the operating system. It also gets none of the server's settings, so it knows no secrets.
@@ -25,28 +25,37 @@ log = logging.getLogger("xlai")
 turns = asyncio.Semaphore(AT_ONCE)
 
 
+async def process(module, order, seconds):
+    """Run a module of this package with an order on its input. Returns what it printed, or None if it failed. Raises TimeoutError."""
+    # A folder of its own, so that nothing stays behind when the process is stopped while it loads a table.
+    with tempfile.TemporaryDirectory() as folder:
+        started = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", module, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=folder,
+            env={"PYTHONPATH": os.pathsep.join([str(Path(__file__).parents[1]), *filter(None, sys.path)]), "TMPDIR": folder, "HOME": folder,
+                 **{name: os.environ[name] for name in ("PATH", "LD_LIBRARY_PATH", "PYTHONHOME") if name in os.environ}})
+        try:
+            async with asyncio.timeout(seconds):
+                said, problem = await started.communicate(order)
+        finally:
+            if started.returncode is None:
+                started.kill()
+                await started.wait()
+    if started.returncode or not said:
+        # The last line of a Python error may quote the query, so only its type is logged.
+        log.warning("%s ended with %s: %s", module, started.returncode, problem.decode(errors="replace").strip().split("\n")[-1].split(":")[0][:80])
+        return None
+    return said
+
+
 async def run(tables, sql, rows, characters):
     """Check and run one query. Returns the checked SQL, its columns and its rows."""
     order = json.dumps({"tables": [asdict(t) for t in tables], "sql": sql, "rows": rows, "characters": characters}).encode()
-    async with turns:
-        # A folder of its own, so that nothing stays behind when the process is stopped while it loads a table.
-        with tempfile.TemporaryDirectory() as folder:
-            process = await asyncio.create_subprocess_exec(
-                sys.executable, "-m", __name__, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=folder,
-                env={"PYTHONPATH": os.pathsep.join([str(Path(__file__).parents[1]), *filter(None, sys.path)]), "TMPDIR": folder,
-                     **{name: os.environ[name] for name in ("PATH", "LD_LIBRARY_PATH", "PYTHONHOME") if name in os.environ}})
-            try:
-                async with asyncio.timeout(SECONDS + 5):
-                    said, problem = await process.communicate(order)
-            except TimeoutError:
-                raise QueryFailed(TOO_LARGE) from None
-            finally:
-                if process.returncode is None:
-                    process.kill()
-                    await process.wait()
-    if process.returncode or not said:
-        # The last line of a Python error may quote the query, so only its type is logged.
-        log.warning("query process ended with %s: %s", process.returncode, problem.decode(errors="replace").strip().split("\n")[-1].split(":")[0][:80])
+    try:
+        async with turns:
+            said = await process(__name__, order, SECONDS + 5)
+    except TimeoutError:
+        said = None
+    if not said:
         raise QueryFailed(TOO_LARGE)
     found = json.loads(said)
     if "refused" in found:
@@ -54,18 +63,18 @@ async def run(tables, sql, rows, characters):
     return found
 
 
-def _limit():
-    page = os.sysconf("SC_PAGE_SIZE")
-    most = int(Path("/proc/self/statm").read_text().split()[0]) * page + MEMORY
+def limit(memory, seconds):
+    """Limit this process from now on: memory on top of what it has, and processor time."""
+    most = int(Path("/proc/self/statm").read_text().split()[0]) * os.sysconf("SC_PAGE_SIZE") + memory
     resource.setrlimit(resource.RLIMIT_AS, (most, most))
-    resource.setrlimit(resource.RLIMIT_CPU, (SECONDS + 3, SECONDS + 3))
+    resource.setrlimit(resource.RLIMIT_CPU, (seconds, seconds))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
 def _found(order):
     check("SELECT 1", set())  # Loads the rest of the parser before memory is limited.
     with Engine([Table(**t) for t in order["tables"]]) as engine:
-        _limit()
+        limit(MEMORY, SECONDS + 3)
         sql = check(order["sql"], engine.names)
         result = engine.run(sql, limit=order["rows"], seconds=SECONDS)
     found = {"sql": sql, "columns": result.columns, "rows": plain_rows(result.rows), "truncated": result.truncated}

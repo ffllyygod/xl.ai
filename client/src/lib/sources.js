@@ -18,6 +18,14 @@ export function summary(sources, left) {
   return `${used.length} of ${sources.length}: ${names}${used.length > 2 ? ` and ${used.length - 2} more` : ''}`
 }
 
+// After the data was loaded again, a source that was replaced has a new id but the same name. It stays left out.
+export function carry(left, before, after) {
+  const same = s => JSON.stringify([s.group, s.name])
+  const names = new Set(before.filter(s => left.has(s.id)).map(same))
+  const next = after.filter(s => names.has(same(s))).map(s => s.id)
+  return new Set(next.length === after.length ? [] : next) // Never nothing at all, only because sources were removed.
+}
+
 export const without = (left, ids) => new Set([...left].filter(id => !ids.includes(id)))
 
 // Passwords often contain signs that have a meaning in an address, so every part is escaped.
