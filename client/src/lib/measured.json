@@ -4,7 +4,7 @@
  "rounds": 3,
  "all": {
   "app": [
-   128,
+   131,
    135
   ],
   "alone": [
@@ -13,7 +13,7 @@
   ]
  },
  "sources": [
-  125,
+  128,
   135
  ],
  "kinds": [
@@ -42,7 +42,7 @@
   {
    "name": "Tables and documents together",
    "app": [
-    22,
+    24,
     24
    ],
    "alone": [
@@ -75,7 +75,7 @@
   {
    "name": "Unclear, must ask back",
    "app": [
-    4,
+    6,
     6
    ],
    "alone": [
@@ -86,7 +86,7 @@
   {
    "name": "Not in the files, must say so",
    "app": [
-    15,
+    14,
     15
    ],
    "alone": [
@@ -95,6 +95,6 @@
    ]
   }
  ],
- "wrong": 10,
+ "wrong": 7,
  "warned": 0
 }

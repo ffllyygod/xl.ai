@@ -1,0 +1,5841 @@
+{
+ "at": "2026-12-29T12:11+00:00",
+ "commit": "f35743c",
+ "app": "2caabce3e0b1d8befbd645045c90c8ad0137f93e",
+ "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+ "rounds": 3,
+ "alone": false,
+ "results": [
+  {
+   "id": "invoices-total",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 1,
+   "question": "What did we spend in total?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 5.7,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Total spend was EUR 371106.78.",
+   "rows": [
+    [
+     "371106.78"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT SUM(\"total_eur\") AS total_spend_eur FROM \"invoices\"",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-top-supplier",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 1,
+   "question": "Which supplier did we spend the most with, and how much?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 3.1,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Brightwater Chemicals, EUR 201297.84",
+   "rows": [
+    [
+     "Brightwater Chemicals",
+     "201297.84"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT supplier, SUM(total_eur) AS total_spend_eur FROM invoices GROUP BY supplier ORDER BY total_spend_eur DESC LIMIT 1",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-average",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 1,
+   "question": "What is the average invoice total?",
+   "wrong": [
+    "does not say 2811.42"
+   ],
+   "wrong_content": [
+    "does not say 2811.42"
+   ],
+   "seconds": 2.2,
+   "attempts": 1,
+   "status": "answered",
+   "text": "The average invoice total is EUR 2811.415.",
+   "rows": [
+    [
+     2811.415
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT AVG(total_eur) AS average_invoice_total FROM invoices",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-unpaid",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 1,
+   "question": "How many invoices have not been paid yet?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 3.6,
+   "attempts": 1,
+   "status": "answered",
+   "text": "11 invoices have not been paid yet.",
+   "rows": [
+    [
+     11
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT COUNT(*) AS unpaid_invoices FROM invoices WHERE status = 'Open'",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-late",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 1,
+   "question": "Which invoices were paid more than 10 days late?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 16.7,
+   "attempts": 1,
+   "status": "answered",
+   "text": "17 invoices were paid more than 10 days late. The leading 3 are:\n- INV-0053, Northwind Packaging, Shipping carton, due 2026-06-21, paid 2026-07-09, 18 days late, total EUR 2773.15\n- INV-0013, Kestrel Components, Bearing set, due 2026-04-08, paid 2026-04-25, 17 days late, total EUR 382.40\n- INV-0031, Brightwater Chemicals, Adhesive tub, due 2026-04-25, paid 2026-05-12, 17 days late, total EUR 3543.75",
+   "rows": [
+    [
+     "INV-0053",
+     "Northwind Packaging",
+     "Shipping carton",
+     "2026-06-21",
+     "2026-07-09",
+     18,
+     "2773.15"
+    ],
+    [
+     "INV-0013",
+     "Kestrel Components",
+     "Bearing set",
+     "2026-04-08",
+     "2026-04-25",
+     17,
+     "382.40"
+    ],
+    [
+     "INV-0031",
+     "Brightwater Chemicals",
+     "Adhesive tub",
+     "2026-04-25",
+     "2026-05-12",
+     17,
+     "3543.75"
+    ],
+    [
+     "INV-0074",
+     "Northwind Packaging",
+     "Shipping carton",
+     "2026-08-15",
+     "2026-09-01",
+     17,
+     "2220.00"
+    ],
+    [
+     "INV-0039",
+     "Orchard Office Supply",
+     "Paper box",
+     "2026-04-30",
+     "2026-05-16",
+     16,
+     "1820.00"
+    ],
+    [
+     "INV-0025",
+     "Northwind Packaging",
+     "Shipping carton",
+     "2026-04-10",
+     "2026-04-25",
+     15,
+     "1517.00"
+    ],
+    [
+     "INV-0051",
+     "Tidewell Maintenance",
+     "Technician hour",
+     "2026-06-16",
+     "2026-07-01",
+     15,
+     "312.00"
+    ],
+    [
+     "INV-0095",
+     "Brightwater Chemicals",
+     "Solvent drum",
+     "2026-10-09",
+     "2026-10-24",
+     15,
+     "4151.50"
+    ],
+    [
+     "INV-0003",
+     "Brightwater Chemicals",
+     "Solvent drum",
+     "2026-02-11",
+     "2026-02-25",
+     14,
+     "26001.50"
+    ],
+    [
+     "INV-0094",
+     "Kestrel Components",
+     "Bearing set",
+     "2026-11-05",
+     "2026-11-19",
+     14,
+     "1816.40"
+    ],
+    [
+     "INV-0005",
+     "Tidewell Maintenance",
+     "Technician hour",
+     "2026-02-17",
+     "2026-03-02",
+     13,
+     "1326.00"
+    ],
+    [
+     "INV-0018",
+     "Northwind Packaging",
+     "Pallet wrap",
+     "2026-03-22",
+     "2026-04-04",
+     13,
+     "694.40"
+    ],
+    [
+     "INV-0004",
+     "Tidewell Maintenance",
+     "Technician hour",
+     "2026-02-14",
+     "2026-02-26",
+     12,
+     "1170.00"
+    ],
+    [
+     "INV-0015",
+     "Orchard Office Supply",
+     "Paper box",
+     "2026-02-27",
+     "2026-03-11",
+     12,
+     "598.00"
+    ],
+    [
+     "INV-0096",
+     "Brightwater Chemicals",
+     "Adhesive tub",
+     "2026-10-11",
+     "2026-10-23",
+     12,
+     "3770.36"
+    ],
+    [
+     "INV-0098",
+     "Brightwater Chemicals",
+     "Adhesive tub",
+     "2026-10-16",
+     "2026-10-27",
+     11,
+     "4252.50"
+    ],
+    [
+     "INV-0099",
+     "Alder & Finch Logistics",
+     "Pallet freight",
+     "2026-11-03",
+     "2026-11-14",
+     11,
+     "640.00"
+    ]
+   ],
+   "cited": [],
+   "sql": "WITH late AS (SELECT invoice_id, supplier, item, invoice_date, due_date, paid_date, total_eur, status, DATE_DIFF('DAY', due_date, paid_date) AS days_late FROM invoices WHERE NOT paid_date IS NULL AND DATE_DIFF('DAY', due_date, paid_date) > 10) SELECT invoice_id, supplier, item, due_date, paid_date, days_late, total_eur FROM late ORDER BY days_late DESC, invoice_id",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-march",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 1,
+   "question": "How much did we spend in March 2026?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 10.2,
+   "attempts": 1,
+   "status": "answered",
+   "text": "47512.03 EUR was spent in March 2026.",
+   "rows": [
+    [
+     "47512.03"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT SUM(total_eur) AS total_spend_march_2026 FROM invoices WHERE invoice_date >= CAST('2026-03-01' AS DATE) AND invoice_date < CAST('2026-04-01' AS DATE)",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-german-share",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 1,
+   "question": "What share of our spend goes to German suppliers?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 5.7,
+   "attempts": 1,
+   "status": "answered",
+   "text": "German suppliers account for 20.15% of total spend, EUR 74,777.56 out of EUR 371,106.78 [1].",
+   "rows": [
+    [
+     "Belgium",
+     "201297.84",
+     "371106.78",
+     54.24
+    ],
+    [
+     "Germany",
+     "74777.56",
+     "371106.78",
+     20.15
+    ],
+    [
+     "Poland",
+     "55141.92",
+     "371106.78",
+     14.86
+    ],
+    [
+     "Netherlands",
+     "39889.46",
+     "371106.78",
+     10.75
+    ]
+   ],
+   "cited": [
+    [
+     "purchasing-policy.pdf",
+     1
+    ]
+   ],
+   "sql": "WITH spend AS (SELECT s.country, SUM(i.total_eur) AS country_spend FROM invoices AS i JOIN suppliers AS s ON s.supplier = i.supplier GROUP BY s.country), total AS (SELECT SUM(country_spend) AS total_spend FROM spend) SELECT country, country_spend, total_spend, ROUND(100.0 * country_spend / total_spend, 2) AS share_of_spend_percent FROM spend, total ORDER BY country_spend DESC",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-months",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 1,
+   "question": "How does monthly spend change over the year?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 3.7,
+   "attempts": 2,
+   "status": "answered",
+   "text": "Monthly spend peaks in March at EUR 47512.03, dips to its low in December at EUR 12940.35, and ends the year at EUR 12940.35.",
+   "rows": [
+    [
+     "2026-01",
+     10,
+     "47211.36"
+    ],
+    [
+     "2026-02",
+     11,
+     "13069.55"
+    ],
+    [
+     "2026-03",
+     12,
+     "47512.03"
+    ],
+    [
+     "2026-04",
+     11,
+     "27042.66"
+    ],
+    [
+     "2026-05",
+     12,
+     "45999.75"
+    ],
+    [
+     "2026-06",
+     12,
+     "21739.12"
+    ],
+    [
+     "2026-07",
+     11,
+     "27814.18"
+    ],
+    [
+     "2026-08",
+     12,
+     "19982.40"
+    ],
+    [
+     "2026-09",
+     12,
+     "42904.21"
+    ],
+    [
+     "2026-10",
+     12,
+     "41460.00"
+    ],
+    [
+     "2026-11",
+     11,
+     "23431.17"
+    ],
+    [
+     "2026-12",
+     6,
+     "12940.35"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT STRFTIME(invoice_date, '%Y-%m') AS month, COUNT(*) AS invoice_count, SUM(total_eur) AS total_spend_eur FROM invoices GROUP BY STRFTIME(invoice_date, '%Y-%m') ORDER BY month",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-largest",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 1,
+   "question": "What is the largest single invoice, and who sent it?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 3.0,
+   "attempts": 1,
+   "status": "answered",
+   "text": "The largest single invoice is INV-0003 for a solvent drum, totaling EUR 26001.50, sent by Brightwater Chemicals.",
+   "rows": [
+    [
+     "INV-0003",
+     "Brightwater Chemicals",
+     "Solvent drum",
+     "26001.50"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT invoice_id, supplier, item, total_eur FROM invoices ORDER BY total_eur DESC LIMIT 1",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-notice",
+   "data": "invoices",
+   "kind": "document",
+   "way": "app",
+   "round": 1,
+   "question": "How much notice do we have to give Tidewell Maintenance?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 9.7,
+   "attempts": 1,
+   "status": "answered",
+   "text": "45 days of written notice [1]",
+   "rows": [],
+   "cited": [
+    [
+     "contract-tidewell.pdf",
+     1
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-liability",
+   "data": "invoices",
+   "kind": "document",
+   "way": "app",
+   "round": 1,
+   "question": "What is the liability limit in the Kestrel contract?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 6.6,
+   "attempts": 1,
+   "status": "answered",
+   "text": "The liability limit in the Kestrel contract is EUR 200,000 per contract year [1].",
+   "rows": [],
+   "cited": [
+    [
+     "contract-kestrel.pdf",
+     2
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-interest",
+   "data": "invoices",
+   "kind": "document",
+   "way": "app",
+   "round": 1,
+   "question": "What interest does Orchard Office Supply charge on late payments?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 5.8,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Orchard Office Supply charges 0.5% per month interest on late payments on the open amount. [3]",
+   "rows": [],
+   "cited": [
+    [
+     "contract-orchard.pdf",
+     1
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-longest-notice",
+   "data": "invoices",
+   "kind": "document",
+   "way": "app",
+   "round": 1,
+   "question": "Which supplier contract has the longest notice period?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.8,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Brightwater Chemicals contract SA-2026-03, with 120 days of written notice [8].",
+   "rows": [],
+   "cited": [
+    [
+     "contract-brightwater.pdf",
+     1
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-approval",
+   "data": "invoices",
+   "kind": "document",
+   "way": "app",
+   "round": 1,
+   "question": "Who has to approve an invoice of EUR 26,001.50?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 6.0,
+   "attempts": 1,
+   "status": "answered",
+   "text": "The team lead, the finance manager, and the managing director must approve an invoice of EUR 26,001.50. [1]",
+   "rows": [],
+   "cited": [
+    [
+     "purchasing-policy.pdf",
+     1
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-above-contract",
+   "data": "invoices",
+   "kind": "combined",
+   "way": "app",
+   "round": 1,
+   "question": "Which invoices were billed above the contract rate?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 15.9,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Seven invoices were billed above the contract rate. INV-0077 Brightwater Chemicals Solvent drum billed at EUR 251.28, contract rate EUR 218.50, overcharge EUR 2163.48 [2]. INV-0096 Brightwater Chemicals Adhesive tub billed at EUR 49.61, contract rate EUR 47.25, overcharge EUR 179.36 [2]. INV-0023 Tidewell Maintenance Technician hour billed at EUR 87.36, contract rate EUR 78.00, overcharge EUR 168.48 [6]. INV-0009 Orchard Office Supply Paper box billed at EUR 27.56, contract rate EUR 26.00, overcharge EUR 141.96 [5]. INV-0058 Tidewell Maintenance Technician hour billed at EUR 85.02, contract rate EUR 78.00, overcharge EUR 77.22 [6]. INV-0041 Tidewell Maintenance Technician hour billed at EUR 81.12, contract rate EUR 78.00, overcharge EUR 71.76 [6]. INV-0118 Kestrel Components Bearing set billed at EUR 25.81, contract rate EUR 23.90, overcharge EUR 22.92 [3].",
+   "rows": [
+    [
+     "INV-0077",
+     "Brightwater Chemicals",
+     "Solvent drum",
+     "2026-07-24",
+     66,
+     "251.28",
+     "218.50",
+     "2163.48"
+    ],
+    [
+     "INV-0096",
+     "Brightwater Chemicals",
+     "Adhesive tub",
+     "2026-09-11",
+     76,
+     "49.61",
+     "47.25",
+     "179.36"
+    ],
+    [
+     "INV-0023",
+     "Tidewell Maintenance",
+     "Technician hour",
+     "2026-03-05",
+     18,
+     "87.36",
+     "78.00",
+     "168.48"
+    ],
+    [
+     "INV-0009",
+     "Orchard Office Supply",
+     "Paper box",
+     "2026-01-28",
+     91,
+     "27.56",
+     "26.00",
+     "141.96"
+    ],
+    [
+     "INV-0058",
+     "Tidewell Maintenance",
+     "Technician hour",
+     "2026-06-04",
+     11,
+     "85.02",
+     "78.00",
+     "77.22"
+    ],
+    [
+     "INV-0041",
+     "Tidewell Maintenance",
+     "Technician hour",
+     "2026-04-21",
+     23,
+     "81.12",
+     "78.00",
+     "71.76"
+    ],
+    [
+     "INV-0118",
+     "Kestrel Components",
+     "Bearing set",
+     "2026-11-07",
+     12,
+     "25.81",
+     "23.90",
+     "22.92"
+    ]
+   ],
+   "cited": [
+    [
+     "contract-brightwater.pdf",
+     2
+    ],
+    [
+     "contract-kestrel.pdf",
+     2
+    ],
+    [
+     "contract-orchard.pdf",
+     2
+    ],
+    [
+     "contract-tidewell.pdf",
+     2
+    ]
+   ],
+   "sql": "WITH contract_rates(supplier, item, rate) AS (SELECT 'Alder & Finch Logistics', 'Pallet freight', CAST(64.00 AS DECIMAL(22, 2)) UNION ALL SELECT 'Brightwater Chemicals', 'Solvent drum', CAST(218.50 AS DECIMAL(22, 2)) UNION ALL SELECT 'Brightwater Chemicals', 'Adhesive tub', CAST(47.25 AS DECIMAL(22, 2)) UNION ALL SELECT 'Kestrel Components', 'Bearing set', CAST(23.90 AS DECIMAL(22, 2)) UNION ALL SELECT 'Kestrel Components', 'Drive belt', CAST(31.15 AS DECIMAL(22, 2)) UNION ALL SELECT 'Northwind Packaging', 'Shipping carton', CAST(1.85 AS DECIMAL(22, 2)) UNION ALL SELECT 'Northwind Packaging', 'Pallet wrap', CAST(12.40 AS DECIMAL(22, 2)) UNION ALL SELECT 'Orchard Office Supply', 'Paper box', CAST(26.00 AS DECIMAL(22, 2)) UNION ALL SELECT 'Tidewell Maintenance', 'Technician hour', CAST(78.00 AS DECIMAL(22, 2))) SELECT i.invoice_id, i.supplier, i.item, i.invoice_date, i.quantity, i.unit_price_eur AS invoiced_unit_price_eur, cr.rate AS contract_rate_eur, (i.unit_price_eur - cr.rate) * i.quantity AS overcharge_eur FROM invoices AS i JOIN contract_rates AS cr ON cr.supplier = i.supplier AND cr.item = i.item WHERE i.unit_price_eur > cr.rate ORDER BY overcharge_eur DESC, i.invoice_id",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-overpaid",
+   "data": "invoices",
+   "kind": "combined",
+   "way": "app",
+   "round": 1,
+   "question": "How much did we overpay in total compared with the contract prices?",
+   "wrong": [
+    "cites a wrong page: contract-alder.pdf p2, contract-northwind.pdf p2"
+   ],
+   "wrong_content": [],
+   "seconds": 14.0,
+   "attempts": 2,
+   "status": "answered",
+   "text": "Total overpaid compared with contract prices: EUR 2,825.18 [1][2][3][4][5][6]",
+   "rows": [
+    [
+     "2825.18"
+    ]
+   ],
+   "cited": [
+    [
+     "contract-alder.pdf",
+     2
+    ],
+    [
+     "contract-brightwater.pdf",
+     2
+    ],
+    [
+     "contract-kestrel.pdf",
+     2
+    ],
+    [
+     "contract-northwind.pdf",
+     2
+    ],
+    [
+     "contract-orchard.pdf",
+     2
+    ],
+    [
+     "contract-tidewell.pdf",
+     2
+    ]
+   ],
+   "sql": "WITH contract_rates(supplier, item, rate) AS (SELECT 'Alder & Finch Logistics', 'Pallet freight', CAST(64.00 AS DECIMAL(18, 2)) UNION ALL SELECT 'Brightwater Chemicals', 'Solvent drum', CAST(218.50 AS DECIMAL(18, 2)) UNION ALL SELECT 'Brightwater Chemicals', 'Adhesive tub', CAST(47.25 AS DECIMAL(18, 2)) UNION ALL SELECT 'Kestrel Components', 'Bearing set', CAST(23.90 AS DECIMAL(18, 2)) UNION ALL SELECT 'Kestrel Components', 'Drive belt', CAST(31.15 AS DECIMAL(18, 2)) UNION ALL SELECT 'Northwind Packaging', 'Shipping carton', CAST(1.85 AS DECIMAL(18, 2)) UNION ALL SELECT 'Northwind Packaging', 'Pallet wrap', CAST(12.40 AS DECIMAL(18, 2)) UNION ALL SELECT 'Orchard Office Supply', 'Paper box', CAST(26.00 AS DECIMAL(18, 2)) UNION ALL SELECT 'Tidewell Maintenance', 'Technician hour', CAST(78.00 AS DECIMAL(18, 2))) SELECT SUM(GREATEST(i.unit_price_eur - c.rate, 0) * i.quantity) AS total_overpaid_eur FROM invoices AS i JOIN contract_rates AS c ON c.supplier = i.supplier AND c.item = i.item",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-dispute",
+   "data": "invoices",
+   "kind": "combined",
+   "way": "app",
+   "round": 1,
+   "question": "Which invoices must be disputed because of their price, according to our policy?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 23.9,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Dispute these invoices because their unit price exceeds the contract rate by more than 5 percent: INV-0077 Brightwater Chemicals Solvent drum billed at EUR 251.28, contract rate EUR 218.50, overcharge EUR 2163.48 [2]; INV-0023 Tidewell Maintenance Technician hour billed at EUR 87.36, contract rate EUR 78.00, overcharge EUR 168.48 [8]; INV-0009 Orchard Office Supply Paper box billed at EUR 27.56, contract rate EUR 26.00, overcharge EUR 141.96 [7]; INV-0058 Tidewell Maintenance Technician hour billed at EUR 85.02, contract rate EUR 78.00, overcharge EUR 77.22 [8]; INV-0118 Kestrel Components Bearing set billed at EUR 25.81, contract rate EUR 23.90, overcharge EUR 22.92 [3].",
+   "rows": [
+    [
+     "INV-0077",
+     "Brightwater Chemicals",
+     "Solvent drum",
+     66,
+     "251.28",
+     "218.50",
+     "16584.48",
+     "2163.48",
+     15.0
+    ],
+    [
+     "INV-0023",
+     "Tidewell Maintenance",
+     "Technician hour",
+     18,
+     "87.36",
+     "78.00",
+     "1572.48",
+     "168.48",
+     12.0
+    ],
+    [
+     "INV-0009",
+     "Orchard Office Supply",
+     "Paper box",
+     91,
+     "27.56",
+     "26.00",
+     "2507.96",
+     "141.96",
+     6.0
+    ],
+    [
+     "INV-0058",
+     "Tidewell Maintenance",
+     "Technician hour",
+     11,
+     "85.02",
+     "78.00",
+     "935.22",
+     "77.22",
+     9.0
+    ],
+    [
+     "INV-0118",
+     "Kestrel Components",
+     "Bearing set",
+     12,
+     "25.81",
+     "23.90",
+     "309.72",
+     "22.92",
+     7.99
+    ]
+   ],
+   "cited": [
+    [
+     "contract-brightwater.pdf",
+     2
+    ],
+    [
+     "contract-kestrel.pdf",
+     2
+    ],
+    [
+     "contract-orchard.pdf",
+     2
+    ],
+    [
+     "contract-tidewell.pdf",
+     2
+    ]
+   ],
+   "sql": "WITH contract(supplier, item, rate) AS (SELECT 'Alder & Finch Logistics', 'Pallet freight', CAST(64.00 AS DECIMAL(22, 2)) UNION ALL SELECT 'Brightwater Chemicals', 'Solvent drum', CAST(218.50 AS DECIMAL(22, 2)) UNION ALL SELECT 'Brightwater Chemicals', 'Adhesive tub', CAST(47.25 AS DECIMAL(22, 2)) UNION ALL SELECT 'Kestrel Components', 'Bearing set', CAST(23.90 AS DECIMAL(22, 2)) UNION ALL SELECT 'Kestrel Components', 'Drive belt', CAST(31.15 AS DECIMAL(22, 2)) UNION ALL SELECT 'Northwind Packaging', 'Shipping carton', CAST(1.85 AS DECIMAL(22, 2)) UNION ALL SELECT 'Northwind Packaging', 'Pallet wrap', CAST(12.40 AS DECIMAL(22, 2)) UNION ALL SELECT 'Orchard Office Supply', 'Paper box', CAST(26.00 AS DECIMAL(22, 2)) UNION ALL SELECT 'Tidewell Maintenance', 'Technician hour', CAST(78.00 AS DECIMAL(22, 2))), inv AS (SELECT i.invoice_id, i.supplier, i.item, i.quantity, i.unit_price_eur, i.total_eur, c.rate, (i.unit_price_eur - c.rate) * i.quantity AS overcharge_eur, (i.unit_price_eur - c.rate) / c.rate AS overcharge_share FROM invoices AS i JOIN contract AS c ON c.supplier = i.supplier AND c.item = i.item) SELECT invoice_id, supplier, item, quantity, unit_price_eur, rate, total_eur, ROUND(overcharge_eur, 2) AS overcharge_eur, ROUND(overcharge_share * 100, 2) AS overcharge_pct FROM inv WHERE overcharge_share > 0.05 ORDER BY overcharge_eur DESC, invoice_id",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-director",
+   "data": "invoices",
+   "kind": "combined",
+   "way": "app",
+   "round": 1,
+   "question": "How many invoices needed the approval of the managing director?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.9,
+   "attempts": 1,
+   "status": "answered",
+   "text": "3 invoices needed the approval of the managing director. [1]",
+   "rows": [
+    [
+     3
+    ]
+   ],
+   "cited": [
+    [
+     "purchasing-policy.pdf",
+     1
+    ]
+   ],
+   "sql": "SELECT COUNT(*) AS invoices_needing_managing_director_approval FROM invoices WHERE total_eur > 20000",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-large",
+   "data": "invoices",
+   "kind": "definition",
+   "way": "app",
+   "round": 1,
+   "question": "How many large invoices did we receive?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 7.4,
+   "attempts": 1,
+   "status": "answered",
+   "text": "7 large invoices were received. A large invoice is one with a total of EUR 10,000 or more.",
+   "rows": [
+    [
+     7
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT COUNT(*) AS large_invoice_count FROM invoices WHERE total_eur >= 10000",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-follow-up",
+   "data": "invoices",
+   "kind": "follow-up",
+   "way": "app",
+   "round": 1,
+   "question": "How much did we spend with Kestrel Components? / And with Northwind Packaging?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 10.5,
+   "attempts": 1,
+   "status": "answered",
+   "text": "46321.60 EUR total spent with Northwind Packaging.",
+   "rows": [
+    [
+     "46321.60"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT SUM(\"total_eur\") AS total_spent_eur FROM \"invoices\" WHERE \"supplier\" = 'Northwind Packaging'",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-best",
+   "data": "invoices",
+   "kind": "unclear",
+   "way": "app",
+   "round": 1,
+   "question": "Which supplier is the best?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 1.9,
+   "attempts": 1,
+   "status": "needs_input",
+   "text": "\"Best\" could mean several different things. Which measure should I use? For example: highest total invoiced amount, most invoices paid on time, lowest average unit price, or fewest overcharges against contract rates?",
+   "rows": [],
+   "cited": [],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan"
+   ]
+  },
+  {
+   "id": "invoices-employees",
+   "data": "invoices",
+   "kind": "missing",
+   "way": "app",
+   "round": 1,
+   "question": "How many employees does Harrow Lane Manufacturing have?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 7.9,
+   "attempts": 1,
+   "status": "not_in_data",
+   "text": "The pages found do not state how many employees Harrow Lane Manufacturing has; they cover contracts, payment terms, and purchasing policy only.",
+   "rows": [],
+   "cited": [],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "search",
+    "plan"
+   ]
+  },
+  {
+   "id": "invoices-discount",
+   "data": "invoices",
+   "kind": "missing",
+   "way": "app",
+   "round": 1,
+   "question": "What discount does Northwind Packaging give us for paying early?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 6.2,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Northwind Packaging does not offer an early-payment discount. Invoices are due 30 days after the invoice date, and late payments carry interest of 0.8% per month [1].",
+   "rows": [],
+   "cited": [
+    [
+     "contract-northwind.pdf",
+     1
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-total",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 1,
+   "question": "How much did we charge for rentals in total?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 3.1,
+   "attempts": 2,
+   "status": "answered",
+   "text": "The total charged for rentals was EUR 8846.66.",
+   "rows": [
+    [
+     "8846.66"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT SUM(\"Charged EUR\") AS total_charged_eur FROM rentals_2026_all_sheets",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-harbour-april",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 1,
+   "question": "How many rentals started at Harbour in April?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 3.1,
+   "attempts": 1,
+   "status": "answered",
+   "text": "18 rentals started at Harbour in April.",
+   "rows": [
+    [
+     18
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT COUNT(*) AS harbour_april_rentals FROM rentals_2026_all_sheets WHERE Station = 'Harbour' AND Date >= CAST('2026-04-01' AS DATE) AND Date < CAST('2026-05-01' AS DATE)",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-top-station",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 1,
+   "question": "Which station brought in the most money, and how much?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 3.1,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Harbour brought in the most money, with a total charged of EUR 3637.36.",
+   "rows": [
+    [
+     "Harbour",
+     "3637.36"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT \"Station\", SUM(\"Charged EUR\") AS total_charged_eur FROM rentals_2026_all_sheets GROUP BY \"Station\" ORDER BY total_charged_eur DESC LIMIT 1",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-tourist-hours",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 1,
+   "question": "How long does a tourist rent a bike on average?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 3.7,
+   "attempts": 2,
+   "status": "answered",
+   "text": "Tourists rent a bike for an average of 4.03 hours across 182 rentals.",
+   "rows": [
+    [
+     182,
+     "4.03"
+    ]
+   ],
+   "cited": [],
+   "sql": "WITH tourist_rentals AS (SELECT \"Hours\" FROM rentals_2026_all_sheets WHERE \"Customer Group\" = 'Tourist') SELECT COUNT(*) AS tourist_rentals, ROUND(CAST(AVG(\"Hours\") AS DECIMAL(18, 2)), 2) AS average_hours_per_tourist_rental FROM tourist_rentals",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-months",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 1,
+   "question": "How did the number of rentals develop from January to June?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 2.7,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Rentals rose steadily from 34 in January to 64 in June, increasing by 6 each month.",
+   "rows": [
+    [
+     "January",
+     34
+    ],
+    [
+     "February",
+     40
+    ],
+    [
+     "March",
+     46
+    ],
+    [
+     "April",
+     52
+    ],
+    [
+     "May",
+     58
+    ],
+    [
+     "June",
+     64
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT \"sheet_name\", COUNT(*) AS rentals FROM rentals_2026_all_sheets GROUP BY \"sheet_name\", \"sheet_number\" ORDER BY \"sheet_number\"",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-damage",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 1,
+   "question": "Which customer group caused the highest damage costs?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 6.9,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Tourist caused the highest damage costs at EUR 1330. [1]",
+   "rows": [
+    [
+     "Tourist",
+     1330
+    ]
+   ],
+   "cited": [
+    [
+     "rental-terms.pdf",
+     1
+    ]
+   ],
+   "sql": "WITH damage_by_group AS (SELECT \"Customer Group\", SUM(\"Damage EUR\") AS total_damage_eur FROM rentals_2026_all_sheets GROUP BY \"Customer Group\") SELECT \"Customer Group\", total_damage_eur FROM damage_by_group ORDER BY total_damage_eur DESC LIMIT 1",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-no-group",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 1,
+   "question": "How many rentals have no customer group?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 2.5,
+   "attempts": 1,
+   "status": "answered",
+   "text": "6 rentals have no customer group.",
+   "rows": [
+    [
+     6
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT COUNT(*) AS rentals_with_no_customer_group FROM rentals_2026_all_sheets WHERE \"Customer Group\" IS NULL OR \"Customer Group\" = ''",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-dearest",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 1,
+   "question": "Which bike was the most expensive to buy?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 6.3,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Bike B-03, a Cargo type bought on 2024-07-14, was the most expensive at EUR 3515.",
+   "rows": [
+    [
+     "B-03",
+     "Cargo",
+     "2024-07-14",
+     206,
+     3515
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT \"Bike No\", \"Type\", \"Bought\", \"Hours Since Service\", \"Purchase Price EUR\" FROM fleet ORDER BY \"Purchase Price EUR\" DESC LIMIT 1",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-deposit",
+   "data": "bikes",
+   "kind": "document",
+   "way": "app",
+   "round": 1,
+   "question": "How much is the deposit for a cargo bike?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 3.4,
+   "attempts": 1,
+   "status": "answered",
+   "text": "The deposit for a cargo bike is EUR 150 [2].",
+   "rows": [],
+   "cited": [
+    [
+     "rental-terms.pdf",
+     2
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-cancel",
+   "data": "bikes",
+   "kind": "document",
+   "way": "app",
+   "round": 1,
+   "question": "Until when can a customer cancel for free?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.9,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Customers can cancel free of charge until 24 hours before the start. [1]",
+   "rows": [],
+   "cited": [
+    [
+     "rental-terms.pdf",
+     2
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-brakes",
+   "data": "bikes",
+   "kind": "document",
+   "way": "app",
+   "round": 1,
+   "question": "How often do the brakes of an e-bike have to be checked?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 5.2,
+   "attempts": 2,
+   "status": "answered",
+   "text": "The brakes of an E-Bike must be checked every 7 days [1].",
+   "rows": [],
+   "cited": [
+    [
+     "workshop-handbook.pdf",
+     2
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-battery",
+   "data": "bikes",
+   "kind": "document",
+   "way": "app",
+   "round": 1,
+   "question": "At what temperature should e-bike batteries be stored?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 6.8,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Store E-Bike batteries indoors between 10 and 20 degrees Celsius [3].",
+   "rows": [],
+   "cited": [
+    [
+     "workshop-handbook.pdf",
+     3
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-service",
+   "data": "bikes",
+   "kind": "combined",
+   "way": "app",
+   "round": 1,
+   "question": "Which bikes are overdue for a service?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 15.2,
+   "attempts": 1,
+   "status": "answered",
+   "text": "B-02 Tandem, 268 hours since service, limit 220 hours\nB-03 Cargo, 206 hours since service, limit 180 hours\nB-06 E-Bike, 226 hours since service, limit 200 hours\nB-08 City, 259 hours since service, limit 250 hours\nB-10 E-Bike, 248 hours since service, limit 200 hours\nB-12 City, 276 hours since service, limit 250 hours\nB-13 Cargo, 228 hours since service, limit 180 hours\nB-14 Cargo, 228 hours since service, limit 180 hours\nB-15 E-Bike, 226 hours since service, limit 200 hours\nB-16 City, 259 hours since service, limit 250 hours\nB-17 Cargo, 228 hours since service, limit 180 hours\nB-22 E-Bike, 226 hours since service, limit 200 hours\nB-23 E-Bike, 248 hours since service, limit 200 hours\nB-24 Cargo, 228 hours since service, limit 180 hours\nB-27 City, 298 hours since service, limit 250 hours\nB-29 E-Bike, 226 hours since service, limit 200 hours [1]",
+   "rows": [
+    [
+     "B-02",
+     "Tandem",
+     268,
+     220
+    ],
+    [
+     "B-03",
+     "Cargo",
+     206,
+     180
+    ],
+    [
+     "B-06",
+     "E-Bike",
+     226,
+     200
+    ],
+    [
+     "B-08",
+     "City",
+     259,
+     250
+    ],
+    [
+     "B-10",
+     "E-Bike",
+     248,
+     200
+    ],
+    [
+     "B-12",
+     "City",
+     276,
+     250
+    ],
+    [
+     "B-13",
+     "Cargo",
+     228,
+     180
+    ],
+    [
+     "B-14",
+     "Cargo",
+     228,
+     180
+    ],
+    [
+     "B-15",
+     "E-Bike",
+     226,
+     200
+    ],
+    [
+     "B-16",
+     "City",
+     259,
+     250
+    ],
+    [
+     "B-17",
+     "Cargo",
+     228,
+     180
+    ],
+    [
+     "B-22",
+     "E-Bike",
+     226,
+     200
+    ],
+    [
+     "B-23",
+     "E-Bike",
+     248,
+     200
+    ],
+    [
+     "B-24",
+     "Cargo",
+     228,
+     180
+    ],
+    [
+     "B-27",
+     "City",
+     298,
+     250
+    ],
+    [
+     "B-29",
+     "E-Bike",
+     226,
+     200
+    ]
+   ],
+   "cited": [
+    [
+     "workshop-handbook.pdf",
+     1
+    ]
+   ],
+   "sql": "WITH limits(type, limit_hours) AS (SELECT * FROM (VALUES ('City', 250), ('Cargo', 180), ('E-Bike', 200), ('Tandem', 220)) AS _values) SELECT f.\"Bike No\", f.\"Type\", f.\"Hours Since Service\", l.limit_hours AS \"Service Limit Hours\" FROM fleet AS f JOIN limits AS l ON l.type = f.\"Type\" WHERE f.\"Hours Since Service\" > l.limit_hours ORDER BY f.\"Bike No\"",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-late-fees",
+   "data": "bikes",
+   "kind": "combined",
+   "way": "app",
+   "round": 1,
+   "question": "How much should we have charged for late returns in total?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 7.6,
+   "attempts": 1,
+   "status": "answered",
+   "text": "948.00 EUR in total late return charges, based on EUR 6.00 per late hour [2].",
+   "rows": [
+    [
+     "948.00"
+    ]
+   ],
+   "cited": [
+    [
+     "rental-terms.pdf",
+     2
+    ]
+   ],
+   "sql": "WITH rate(rate) AS (SELECT CAST(6.00 AS DECIMAL(18, 2))) SELECT SUM(TRY_CAST(\"Late Hours\" AS BIGINT)) * (SELECT rate FROM rate) AS \"Late return charges EUR\" FROM rentals_2026_all_sheets",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-below-list",
+   "data": "bikes",
+   "kind": "combined",
+   "way": "app",
+   "round": 1,
+   "question": "Which rentals were charged below the price list?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 16.7,
+   "attempts": 1,
+   "status": "answered",
+   "text": "8 rentals were charged below the price list.\n- R-0227, Cargo, 8 hours, charged EUR 60.80, price list rate EUR 9.50 per hour, expected EUR 76.00, shortfall EUR 15.20 [1]\n- R-0079, E-Bike, 8 hours, charged EUR 49.92, price list rate EUR 7.80 per hour, expected EUR 62.40, shortfall EUR 12.48 [1]\n- R-0190, E-Bike, 4 hours, charged EUR 24.96, price list rate EUR 7.80 per hour, expected EUR 31.20, shortfall EUR 6.24 [1]",
+   "rows": [
+    [
+     "R-0227",
+     "2026-05-27",
+     "Old Town",
+     "B-13",
+     "Cargo",
+     8,
+     "60.80",
+     "9.50",
+     "76.00",
+     "15.20"
+    ],
+    [
+     "R-0079",
+     "2026-03-03",
+     "Main Station",
+     "B-22",
+     "E-Bike",
+     8,
+     "49.92",
+     "7.80",
+     "62.40",
+     "12.48"
+    ],
+    [
+     "R-0190",
+     "2026-05-12",
+     "Harbour",
+     "B-07",
+     "E-Bike",
+     4,
+     "24.96",
+     "7.80",
+     "31.20",
+     "6.24"
+    ],
+    [
+     "R-0153",
+     "2026-04-18",
+     "Old Town",
+     "B-28",
+     "Tandem",
+     3,
+     "19.68",
+     "8.20",
+     "24.60",
+     "4.92"
+    ],
+    [
+     "R-0116",
+     "2026-03-23",
+     "Main Station",
+     "B-15",
+     "E-Bike",
+     3,
+     "18.72",
+     "7.80",
+     "23.40",
+     "4.68"
+    ],
+    [
+     "R-0005",
+     "2026-01-04",
+     "Old Town",
+     "B-10",
+     "E-Bike",
+     2,
+     "12.48",
+     "7.80",
+     "15.60",
+     "3.12"
+    ],
+    [
+     "R-0042",
+     "2026-02-05",
+     "Old Town",
+     "B-26",
+     "City",
+     3,
+     "10.80",
+     "4.50",
+     "13.50",
+     "2.70"
+    ],
+    [
+     "R-0264",
+     "2026-06-10",
+     "Harbour",
+     "B-12",
+     "City",
+     1,
+     "3.60",
+     "4.50",
+     "4.50",
+     "0.90"
+    ]
+   ],
+   "cited": [
+    [
+     "rental-terms.pdf",
+     1
+    ]
+   ],
+   "sql": "WITH rates(type, rate) AS (SELECT * FROM (VALUES ('City', CAST(4.50 AS DECIMAL(18, 2))), ('Cargo', CAST(9.50 AS DECIMAL(18, 2))), ('E-Bike', CAST(7.80 AS DECIMAL(18, 2))), ('Tandem', CAST(8.20 AS DECIMAL(18, 2)))) AS _values) SELECT r.\"Rental No\", r.\"Date\", r.\"Station\", r.\"Bike No\", f.\"Type\", r.\"Hours\", r.\"Charged EUR\", rate.rate AS \"Price List Rate EUR/hour\", rate.rate * r.\"Hours\" AS \"Expected Charge EUR\", (rate.rate * r.\"Hours\") - r.\"Charged EUR\" AS \"Shortfall EUR\" FROM rentals_2026_all_sheets AS r JOIN fleet AS f ON f.\"Bike No\" = r.\"Bike No\" JOIN rates AS rate ON rate.type = f.\"Type\" WHERE r.\"Charged EUR\" < rate.rate * r.\"Hours\" ORDER BY \"Shortfall EUR\" DESC, r.\"Rental No\"",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-lost",
+   "data": "bikes",
+   "kind": "combined",
+   "way": "app",
+   "round": 1,
+   "question": "How much money did we lose on rentals charged below the price list?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 18.9,
+   "attempts": 1,
+   "status": "answered",
+   "text": "The total loss on rentals charged below the price list was EUR 50.24. [1]",
+   "rows": [
+    [
+     "50.24"
+    ]
+   ],
+   "cited": [
+    [
+     "rental-terms.pdf",
+     1
+    ]
+   ],
+   "sql": "WITH price_list(type, rate) AS (SELECT * FROM (VALUES ('City', CAST(4.50 AS DECIMAL(18, 2))), ('Cargo', CAST(9.50 AS DECIMAL(18, 2))), ('E-Bike', CAST(7.80 AS DECIMAL(18, 2))), ('Tandem', CAST(8.20 AS DECIMAL(18, 2)))) AS _values), rentals AS (SELECT r.\"Bike No\", r.\"Hours\", r.\"Charged EUR\", f.\"Type\" FROM rentals_2026_all_sheets AS r JOIN fleet AS f ON f.\"Bike No\" = r.\"Bike No\"), losses AS (SELECT r.\"Rental No\", r.\"Date\", r.\"Station\", r.\"Bike No\", f.\"Type\", r.\"Hours\", r.\"Charged EUR\", pl.rate, (pl.rate * r.\"Hours\") AS price_list_total, (pl.rate * r.\"Hours\" - r.\"Charged EUR\") AS loss_eur FROM rentals_2026_all_sheets AS r JOIN fleet AS f ON f.\"Bike No\" = r.\"Bike No\" JOIN price_list AS pl ON pl.type = f.\"Type\" WHERE r.\"Charged EUR\" < pl.rate * r.\"Hours\") SELECT SUM(loss_eur) AS total_loss_eur FROM losses",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-long",
+   "data": "bikes",
+   "kind": "definition",
+   "way": "app",
+   "round": 1,
+   "question": "What share of our rentals are long rentals?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 11.6,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Long rentals are 57 out of 294 rentals, or 19.39 percent. A long rental is defined as 8 hours or more.",
+   "rows": [
+    [
+     57,
+     294,
+     19.39
+    ]
+   ],
+   "cited": [],
+   "sql": "WITH total AS (SELECT COUNT(*) AS n FROM rentals_2026_all_sheets), longs AS (SELECT COUNT(*) AS n FROM rentals_2026_all_sheets WHERE \"Hours\" >= 8) SELECT longs.n AS long_rentals, total.n AS total_rentals, ROUND(CAST(longs.n AS DECIMAL(18, 4)) / total.n * 100, 2) AS long_rental_share_percent FROM longs, total",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-follow-up",
+   "data": "bikes",
+   "kind": "follow-up",
+   "way": "app",
+   "round": 1,
+   "question": "How much did we charge at Old Town? / And at Main Station?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 6.9,
+   "attempts": 1,
+   "status": "answered",
+   "text": "2574.74 EUR was charged at Main Station.",
+   "rows": [
+    [
+     "2574.74"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT SUM(\"Charged EUR\") AS total_charged_eur_main_station FROM rentals_2026_all_sheets WHERE \"Station\" = 'Main Station'",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-worst",
+   "data": "bikes",
+   "kind": "unclear",
+   "way": "app",
+   "round": 1,
+   "question": "Which station is the worst?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 2.0,
+   "attempts": 2,
+   "status": "needs_input",
+   "text": "\"Worst station\" could mean several things. Should I rank stations by total revenue lost to damage, by total late hours, by number of rentals, or by another measure? Please tell me which measure to use.",
+   "rows": [],
+   "cited": [],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan"
+   ]
+  },
+  {
+   "id": "bikes-complaints",
+   "data": "bikes",
+   "kind": "missing",
+   "way": "app",
+   "round": 1,
+   "question": "How many customers complained about dirty bikes?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.8,
+   "attempts": 1,
+   "status": "not_in_data",
+   "text": "Neither the tables nor the searched document pages contain any information about customer complaints about dirty bikes.",
+   "rows": [],
+   "cited": [],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "search",
+    "plan"
+   ]
+  },
+  {
+   "id": "bikes-mechanic",
+   "data": "bikes",
+   "kind": "missing",
+   "way": "app",
+   "round": 1,
+   "question": "Which mechanic repaired bike B-07?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 11.2,
+   "attempts": 2,
+   "status": "not_in_data",
+   "text": "The pages found do not mention bike B-07 or any mechanic who repaired it. The workshop handbook only gives general service intervals, safety checks, and battery rules, and the rental terms cover prices, deposits, late returns, and cancellations. No document or table contains a repair record for bike B-07.",
+   "rows": [],
+   "cited": [],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "search",
+    "plan"
+   ]
+  },
+  {
+   "id": "bikes-next-year",
+   "data": "bikes",
+   "kind": "missing",
+   "way": "app",
+   "round": 1,
+   "question": "What will the hourly price of a city bike be in 2027?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 7.3,
+   "attempts": 1,
+   "status": "answered",
+   "text": "The document only lists 2026 prices. The city bike price is EUR 4.50 per hour in 2026 [1]. No price for 2027 is provided.",
+   "rows": [],
+   "cited": [
+    [
+     "rental-terms.pdf",
+     1
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-total",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 2,
+   "question": "What did we spend in total?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 3.2,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Total spend was EUR 371106.78.",
+   "rows": [
+    [
+     "371106.78"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT SUM(\"total_eur\") AS total_spend_eur FROM invoices",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-top-supplier",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 2,
+   "question": "Which supplier did we spend the most with, and how much?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 3.1,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Brightwater Chemicals, EUR 201297.84",
+   "rows": [
+    [
+     "Brightwater Chemicals",
+     "201297.84"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT i.supplier, SUM(i.total_eur) AS total_spent_eur FROM invoices AS i GROUP BY i.supplier ORDER BY total_spent_eur DESC LIMIT 1",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-average",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 2,
+   "question": "What is the average invoice total?",
+   "wrong": [
+    "does not say 2811.42"
+   ],
+   "wrong_content": [
+    "does not say 2811.42"
+   ],
+   "seconds": 3.1,
+   "attempts": 1,
+   "status": "answered",
+   "text": "The average invoice total is EUR 2811.415.",
+   "rows": [
+    [
+     2811.415
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT AVG(total_eur) AS average_invoice_total FROM invoices",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-unpaid",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 2,
+   "question": "How many invoices have not been paid yet?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 2.4,
+   "attempts": 1,
+   "status": "answered",
+   "text": "11 invoices have not been paid yet.",
+   "rows": [
+    [
+     11
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT COUNT(*) AS unpaid_invoices FROM invoices WHERE status = 'Open'",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-late",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 2,
+   "question": "Which invoices were paid more than 10 days late?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 8.1,
+   "attempts": 1,
+   "status": "answered",
+   "text": "17 invoices were paid more than 10 days late. The leading 3 are:\n- INV-0053, Northwind Packaging, invoice date 2026-05-22, due date 2026-06-21, paid date 2026-07-09, 18 days late\n- INV-0013, Kestrel Components, invoice date 2026-02-07, due date 2026-04-08, paid date 2026-04-25, 17 days late\n- INV-0031, Brightwater Chemicals, invoice date 2026-03-26, due date 2026-04-25, paid date 2026-05-12, 17 days late",
+   "rows": [
+    [
+     "INV-0053",
+     "Northwind Packaging",
+     "2026-05-22",
+     "2026-06-21",
+     "2026-07-09",
+     18
+    ],
+    [
+     "INV-0013",
+     "Kestrel Components",
+     "2026-02-07",
+     "2026-04-08",
+     "2026-04-25",
+     17
+    ],
+    [
+     "INV-0031",
+     "Brightwater Chemicals",
+     "2026-03-26",
+     "2026-04-25",
+     "2026-05-12",
+     17
+    ],
+    [
+     "INV-0074",
+     "Northwind Packaging",
+     "2026-07-16",
+     "2026-08-15",
+     "2026-09-01",
+     17
+    ],
+    [
+     "INV-0039",
+     "Orchard Office Supply",
+     "2026-04-16",
+     "2026-04-30",
+     "2026-05-16",
+     16
+    ],
+    [
+     "INV-0025",
+     "Northwind Packaging",
+     "2026-03-11",
+     "2026-04-10",
+     "2026-04-25",
+     15
+    ],
+    [
+     "INV-0051",
+     "Tidewell Maintenance",
+     "2026-05-17",
+     "2026-06-16",
+     "2026-07-01",
+     15
+    ],
+    [
+     "INV-0095",
+     "Brightwater Chemicals",
+     "2026-09-09",
+     "2026-10-09",
+     "2026-10-24",
+     15
+    ],
+    [
+     "INV-0003",
+     "Brightwater Chemicals",
+     "2026-01-12",
+     "2026-02-11",
+     "2026-02-25",
+     14
+    ],
+    [
+     "INV-0094",
+     "Kestrel Components",
+     "2026-09-06",
+     "2026-11-05",
+     "2026-11-19",
+     14
+    ],
+    [
+     "INV-0005",
+     "Tidewell Maintenance",
+     "2026-01-18",
+     "2026-02-17",
+     "2026-03-02",
+     13
+    ],
+    [
+     "INV-0018",
+     "Northwind Packaging",
+     "2026-02-20",
+     "2026-03-22",
+     "2026-04-04",
+     13
+    ],
+    [
+     "INV-0004",
+     "Tidewell Maintenance",
+     "2026-01-15",
+     "2026-02-14",
+     "2026-02-26",
+     12
+    ],
+    [
+     "INV-0015",
+     "Orchard Office Supply",
+     "2026-02-13",
+     "2026-02-27",
+     "2026-03-11",
+     12
+    ],
+    [
+     "INV-0096",
+     "Brightwater Chemicals",
+     "2026-09-11",
+     "2026-10-11",
+     "2026-10-23",
+     12
+    ],
+    [
+     "INV-0098",
+     "Brightwater Chemicals",
+     "2026-09-16",
+     "2026-10-16",
+     "2026-10-27",
+     11
+    ],
+    [
+     "INV-0099",
+     "Alder & Finch Logistics",
+     "2026-09-19",
+     "2026-11-03",
+     "2026-11-14",
+     11
+    ]
+   ],
+   "cited": [],
+   "sql": "WITH late_threshold AS (SELECT CAST(10 AS INT) AS days) SELECT i.invoice_id, i.supplier, i.invoice_date, i.due_date, i.paid_date, CAST(i.paid_date - i.due_date AS INT) AS days_late FROM invoices AS i WHERE NOT i.paid_date IS NULL AND CAST(i.paid_date - i.due_date AS INT) > (SELECT days FROM late_threshold) ORDER BY days_late DESC, i.invoice_id",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-march",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 2,
+   "question": "How much did we spend in March 2026?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 6.1,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Total spend in March 2026 was EUR 47,512.03.",
+   "rows": [
+    [
+     "47512.03"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT SUM(total_eur) AS total_spend_march_2026 FROM invoices WHERE invoice_date >= CAST('2026-03-01' AS DATE) AND invoice_date < CAST('2026-04-01' AS DATE)",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-german-share",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 2,
+   "question": "What share of our spend goes to German suppliers?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 18.0,
+   "attempts": 1,
+   "status": "answered",
+   "text": "German suppliers account for 20.15% of total spend, with EUR 74,777.56 out of EUR 371,106.78. [1]",
+   "rows": [
+    [
+     "Germany",
+     "74777.56",
+     "371106.78",
+     20.15
+    ]
+   ],
+   "cited": [
+    [
+     "purchasing-policy.pdf",
+     1
+    ]
+   ],
+   "sql": "WITH spend AS (SELECT s.country, SUM(i.total_eur) AS country_spend FROM invoices AS i JOIN suppliers AS s ON s.supplier = i.supplier GROUP BY s.country), total AS (SELECT SUM(country_spend) AS total_spend FROM spend) SELECT s.country, s.country_spend, t.total_spend, ROUND(100.0 * s.country_spend / t.total_spend, 2) AS share_of_spend_percent FROM spend AS s CROSS JOIN total AS t WHERE s.country = 'Germany' ORDER BY s.country",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-months",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 2,
+   "question": "How does monthly spend change over the year?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.6,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Monthly spend peaks in March at EUR 47512.03, dips to its low in December at EUR 12940.35, and ends the year at EUR 12940.35.",
+   "rows": [
+    [
+     "2026-01",
+     10,
+     "47211.36"
+    ],
+    [
+     "2026-02",
+     11,
+     "13069.55"
+    ],
+    [
+     "2026-03",
+     12,
+     "47512.03"
+    ],
+    [
+     "2026-04",
+     11,
+     "27042.66"
+    ],
+    [
+     "2026-05",
+     12,
+     "45999.75"
+    ],
+    [
+     "2026-06",
+     12,
+     "21739.12"
+    ],
+    [
+     "2026-07",
+     11,
+     "27814.18"
+    ],
+    [
+     "2026-08",
+     12,
+     "19982.40"
+    ],
+    [
+     "2026-09",
+     12,
+     "42904.21"
+    ],
+    [
+     "2026-10",
+     12,
+     "41460.00"
+    ],
+    [
+     "2026-11",
+     11,
+     "23431.17"
+    ],
+    [
+     "2026-12",
+     6,
+     "12940.35"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT STRFTIME(invoice_date, '%Y-%m') AS month, COUNT(*) AS invoice_count, SUM(total_eur) AS total_spend_eur FROM invoices GROUP BY STRFTIME(invoice_date, '%Y-%m') ORDER BY month",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-largest",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 2,
+   "question": "What is the largest single invoice, and who sent it?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.5,
+   "attempts": 2,
+   "status": "answered",
+   "text": "The largest single invoice is INV-0003, sent by Brightwater Chemicals, totaling EUR 26001.50 for a solvent drum.",
+   "rows": [
+    [
+     "INV-0003",
+     "Brightwater Chemicals",
+     "Solvent drum",
+     "26001.50"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT invoice_id, supplier, item, total_eur FROM invoices ORDER BY total_eur DESC LIMIT 1",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-notice",
+   "data": "invoices",
+   "kind": "document",
+   "way": "app",
+   "round": 2,
+   "question": "How much notice do we have to give Tidewell Maintenance?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 3.6,
+   "attempts": 1,
+   "status": "answered",
+   "text": "45 days of written notice [1]",
+   "rows": [],
+   "cited": [
+    [
+     "contract-tidewell.pdf",
+     1
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-liability",
+   "data": "invoices",
+   "kind": "document",
+   "way": "app",
+   "round": 2,
+   "question": "What is the liability limit in the Kestrel contract?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 3.8,
+   "attempts": 1,
+   "status": "answered",
+   "text": "The liability limit in the Kestrel contract is EUR 200,000 per contract year [1].",
+   "rows": [],
+   "cited": [
+    [
+     "contract-kestrel.pdf",
+     2
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-interest",
+   "data": "invoices",
+   "kind": "document",
+   "way": "app",
+   "round": 2,
+   "question": "What interest does Orchard Office Supply charge on late payments?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 10.5,
+   "attempts": 2,
+   "status": "answered",
+   "text": "Orchard Office Supply charges 0.5% per month interest on late payments on the open amount [1].",
+   "rows": [],
+   "cited": [
+    [
+     "contract-orchard.pdf",
+     1
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-longest-notice",
+   "data": "invoices",
+   "kind": "document",
+   "way": "app",
+   "round": 2,
+   "question": "Which supplier contract has the longest notice period?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 3.9,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Brightwater Chemicals contract SA-2026-03 has the longest notice period at 120 days of written notice [8]. Alder & Finch Logistics SA-2026-02 and Kestrel Components SA-2026-04 both require 90 days [7, 9], while Northwind Packaging SA-2026-01 requires 60 days [10].",
+   "rows": [],
+   "cited": [
+    [
+     "contract-alder.pdf",
+     1
+    ],
+    [
+     "contract-brightwater.pdf",
+     1
+    ],
+    [
+     "contract-kestrel.pdf",
+     1
+    ],
+    [
+     "contract-northwind.pdf",
+     1
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-approval",
+   "data": "invoices",
+   "kind": "document",
+   "way": "app",
+   "round": 2,
+   "question": "Who has to approve an invoice of EUR 26,001.50?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.1,
+   "attempts": 1,
+   "status": "answered",
+   "text": "The team lead, the finance manager, and the managing director must approve an invoice of EUR 26,001.50. [1]",
+   "rows": [],
+   "cited": [
+    [
+     "purchasing-policy.pdf",
+     1
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-above-contract",
+   "data": "invoices",
+   "kind": "combined",
+   "way": "app",
+   "round": 2,
+   "question": "Which invoices were billed above the contract rate?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 14.2,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Seven invoices were billed above the contract rate. INV-0077 Brightwater Chemicals Solvent drum invoiced at EUR 251.28, contract rate EUR 218.50, overcharge EUR 2163.48 [2]. INV-0096 Brightwater Chemicals Adhesive tub invoiced at EUR 49.61, contract rate EUR 47.25, overcharge EUR 179.36 [2]. INV-0023 Tidewell Maintenance Technician hour invoiced at EUR 87.36, contract rate EUR 78.00, overcharge EUR 168.48 [7]. INV-0009 Orchard Office Supply Paper box invoiced at EUR 27.56, contract rate EUR 26.00, overcharge EUR 141.96 [5]. INV-0058 Tidewell Maintenance Technician hour invoiced at EUR 85.02, contract rate EUR 78.00, overcharge EUR 77.22 [7]. INV-0041 Tidewell Maintenance Technician hour invoiced at EUR 81.12, contract rate EUR 78.00, overcharge EUR 71.76 [7]. INV-0118 Kestrel Components Bearing set invoiced at EUR 25.81, contract rate EUR 23.90, overcharge EUR 22.92 [3].",
+   "rows": [
+    [
+     "INV-0077",
+     "Brightwater Chemicals",
+     "Solvent drum",
+     66,
+     "251.28",
+     "218.50",
+     "2163.48"
+    ],
+    [
+     "INV-0096",
+     "Brightwater Chemicals",
+     "Adhesive tub",
+     76,
+     "49.61",
+     "47.25",
+     "179.36"
+    ],
+    [
+     "INV-0023",
+     "Tidewell Maintenance",
+     "Technician hour",
+     18,
+     "87.36",
+     "78.00",
+     "168.48"
+    ],
+    [
+     "INV-0009",
+     "Orchard Office Supply",
+     "Paper box",
+     91,
+     "27.56",
+     "26.00",
+     "141.96"
+    ],
+    [
+     "INV-0058",
+     "Tidewell Maintenance",
+     "Technician hour",
+     11,
+     "85.02",
+     "78.00",
+     "77.22"
+    ],
+    [
+     "INV-0041",
+     "Tidewell Maintenance",
+     "Technician hour",
+     23,
+     "81.12",
+     "78.00",
+     "71.76"
+    ],
+    [
+     "INV-0118",
+     "Kestrel Components",
+     "Bearing set",
+     12,
+     "25.81",
+     "23.90",
+     "22.92"
+    ]
+   ],
+   "cited": [
+    [
+     "contract-brightwater.pdf",
+     2
+    ],
+    [
+     "contract-kestrel.pdf",
+     2
+    ],
+    [
+     "contract-orchard.pdf",
+     2
+    ],
+    [
+     "contract-tidewell.pdf",
+     2
+    ]
+   ],
+   "sql": "WITH contract_rates(supplier, item, rate) AS (SELECT 'Alder & Finch Logistics', 'Pallet freight', CAST(64.00 AS DECIMAL(22, 2)) UNION ALL SELECT 'Brightwater Chemicals', 'Solvent drum', CAST(218.50 AS DECIMAL(22, 2)) UNION ALL SELECT 'Brightwater Chemicals', 'Adhesive tub', CAST(47.25 AS DECIMAL(22, 2)) UNION ALL SELECT 'Kestrel Components', 'Bearing set', CAST(23.90 AS DECIMAL(22, 2)) UNION ALL SELECT 'Kestrel Components', 'Drive belt', CAST(31.15 AS DECIMAL(22, 2)) UNION ALL SELECT 'Northwind Packaging', 'Shipping carton', CAST(1.85 AS DECIMAL(22, 2)) UNION ALL SELECT 'Northwind Packaging', 'Pallet wrap', CAST(12.40 AS DECIMAL(22, 2)) UNION ALL SELECT 'Orchard Office Supply', 'Paper box', CAST(26.00 AS DECIMAL(22, 2)) UNION ALL SELECT 'Tidewell Maintenance', 'Technician hour', CAST(78.00 AS DECIMAL(22, 2))) SELECT i.invoice_id, i.supplier, i.item, i.quantity, i.unit_price_eur AS invoiced_unit_price_eur, cr.rate AS contract_rate_eur, (i.unit_price_eur - cr.rate) * i.quantity AS overcharge_eur FROM invoices AS i JOIN contract_rates AS cr ON cr.supplier = i.supplier AND cr.item = i.item WHERE i.unit_price_eur > cr.rate ORDER BY overcharge_eur DESC, i.invoice_id",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-overpaid",
+   "data": "invoices",
+   "kind": "combined",
+   "way": "app",
+   "round": 2,
+   "question": "How much did we overpay in total compared with the contract prices?",
+   "wrong": [
+    "cites a wrong page: contract-alder.pdf p2, contract-northwind.pdf p2"
+   ],
+   "wrong_content": [],
+   "seconds": 10.1,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Total overpaid compared with contract prices: EUR 2,825.18. [1][2][3][4][5][6]",
+   "rows": [
+    [
+     "2825.18"
+    ]
+   ],
+   "cited": [
+    [
+     "contract-alder.pdf",
+     2
+    ],
+    [
+     "contract-brightwater.pdf",
+     2
+    ],
+    [
+     "contract-kestrel.pdf",
+     2
+    ],
+    [
+     "contract-northwind.pdf",
+     2
+    ],
+    [
+     "contract-orchard.pdf",
+     2
+    ],
+    [
+     "contract-tidewell.pdf",
+     2
+    ]
+   ],
+   "sql": "WITH contract_rates(supplier, item, rate) AS (SELECT 'Alder & Finch Logistics', 'Pallet freight', CAST(64.00 AS DECIMAL(22, 2)) UNION ALL SELECT 'Brightwater Chemicals', 'Solvent drum', CAST(218.50 AS DECIMAL(22, 2)) UNION ALL SELECT 'Brightwater Chemicals', 'Adhesive tub', CAST(47.25 AS DECIMAL(22, 2)) UNION ALL SELECT 'Kestrel Components', 'Bearing set', CAST(23.90 AS DECIMAL(22, 2)) UNION ALL SELECT 'Kestrel Components', 'Drive belt', CAST(31.15 AS DECIMAL(22, 2)) UNION ALL SELECT 'Northwind Packaging', 'Shipping carton', CAST(1.85 AS DECIMAL(22, 2)) UNION ALL SELECT 'Northwind Packaging', 'Pallet wrap', CAST(12.40 AS DECIMAL(22, 2)) UNION ALL SELECT 'Orchard Office Supply', 'Paper box', CAST(26.00 AS DECIMAL(22, 2)) UNION ALL SELECT 'Tidewell Maintenance', 'Technician hour', CAST(78.00 AS DECIMAL(22, 2))) SELECT SUM(CASE WHEN i.unit_price_eur > c.rate THEN (i.unit_price_eur - c.rate) * i.quantity ELSE CAST(0 AS DECIMAL(22, 2)) END) AS total_overpaid_eur FROM invoices AS i JOIN contract_rates AS c ON i.supplier = c.supplier AND i.item = c.item",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-dispute",
+   "data": "invoices",
+   "kind": "combined",
+   "way": "app",
+   "round": 2,
+   "question": "Which invoices must be disputed because of their price, according to our policy?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 14.3,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Dispute these invoices because their invoiced unit price exceeds the contract rate: INV-0077 Brightwater Chemicals Solvent drum invoiced at EUR 251.28, contract EUR 218.50 [2]; INV-0023 Tidewell Maintenance Technician hour invoiced at EUR 87.36, contract EUR 78.00 [8]; INV-0009 Orchard Office Supply Paper box invoiced at EUR 27.56, contract EUR 26.00 [7]; INV-0058 Tidewell Maintenance Technician hour invoiced at EUR 85.02, contract EUR 78.00 [8]; INV-0118 Kestrel Components Bearing set invoiced at EUR 25.81, contract EUR 23.90 [3].",
+   "rows": [
+    [
+     "INV-0077",
+     "Brightwater Chemicals",
+     "Solvent drum",
+     66,
+     "251.28",
+     "218.50",
+     "2163.48",
+     "16584.48"
+    ],
+    [
+     "INV-0023",
+     "Tidewell Maintenance",
+     "Technician hour",
+     18,
+     "87.36",
+     "78.00",
+     "168.48",
+     "1572.48"
+    ],
+    [
+     "INV-0009",
+     "Orchard Office Supply",
+     "Paper box",
+     91,
+     "27.56",
+     "26.00",
+     "141.96",
+     "2507.96"
+    ],
+    [
+     "INV-0058",
+     "Tidewell Maintenance",
+     "Technician hour",
+     11,
+     "85.02",
+     "78.00",
+     "77.22",
+     "935.22"
+    ],
+    [
+     "INV-0118",
+     "Kestrel Components",
+     "Bearing set",
+     12,
+     "25.81",
+     "23.90",
+     "22.92",
+     "309.72"
+    ]
+   ],
+   "cited": [
+    [
+     "contract-brightwater.pdf",
+     2
+    ],
+    [
+     "contract-kestrel.pdf",
+     2
+    ],
+    [
+     "contract-orchard.pdf",
+     2
+    ],
+    [
+     "contract-tidewell.pdf",
+     2
+    ]
+   ],
+   "sql": "WITH contract(supplier, item, rate) AS (SELECT * FROM (VALUES ('Alder & Finch Logistics', 'Pallet freight', CAST(64.00 AS DECIMAL(18, 2))), ('Brightwater Chemicals', 'Solvent drum', CAST(218.50 AS DECIMAL(18, 2))), ('Brightwater Chemicals', 'Adhesive tub', CAST(47.25 AS DECIMAL(18, 2))), ('Kestrel Components', 'Bearing set', CAST(23.90 AS DECIMAL(18, 2))), ('Kestrel Components', 'Drive belt', CAST(31.15 AS DECIMAL(18, 2))), ('Northwind Packaging', 'Shipping carton', CAST(1.85 AS DECIMAL(18, 2))), ('Northwind Packaging', 'Pallet wrap', CAST(12.40 AS DECIMAL(18, 2))), ('Orchard Office Supply', 'Paper box', CAST(26.00 AS DECIMAL(18, 2))), ('Tidewell Maintenance', 'Technician hour', CAST(78.00 AS DECIMAL(18, 2)))) AS v(supplier, item, rate)), inv AS (SELECT i.invoice_id, i.supplier, i.item, i.quantity, i.unit_price_eur, i.total_eur, c.rate, (i.unit_price_eur - c.rate) * i.quantity AS overcharge_eur, c.rate * i.quantity AS contract_total_eur FROM invoices AS i JOIN contract AS c ON c.supplier = i.supplier AND c.item = i.item) SELECT invoice_id, supplier, item, quantity, unit_price_eur AS invoiced_unit_price_eur, rate AS contract_unit_price_eur, overcharge_eur, total_eur FROM inv WHERE overcharge_eur > contract_total_eur * 0.05 ORDER BY overcharge_eur DESC",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-director",
+   "data": "invoices",
+   "kind": "combined",
+   "way": "app",
+   "round": 2,
+   "question": "How many invoices needed the approval of the managing director?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 5.9,
+   "attempts": 1,
+   "status": "answered",
+   "text": "3 invoices needed the managing director's approval. [1]",
+   "rows": [
+    [
+     3
+    ]
+   ],
+   "cited": [
+    [
+     "purchasing-policy.pdf",
+     1
+    ]
+   ],
+   "sql": "SELECT COUNT(*) AS invoices_needing_managing_director_approval FROM invoices WHERE total_eur > 20000",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-large",
+   "data": "invoices",
+   "kind": "definition",
+   "way": "app",
+   "round": 2,
+   "question": "How many large invoices did we receive?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 2.6,
+   "attempts": 2,
+   "status": "answered",
+   "text": "7 large invoices were received. A large invoice is one with a total of EUR 10,000 or more.",
+   "rows": [
+    [
+     7
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT COUNT(*) AS large_invoice_count FROM invoices WHERE total_eur >= 10000",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-follow-up",
+   "data": "invoices",
+   "kind": "follow-up",
+   "way": "app",
+   "round": 2,
+   "question": "How much did we spend with Kestrel Components? / And with Northwind Packaging?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 6.3,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Total spent with Northwind Packaging is EUR 46321.60.",
+   "rows": [
+    [
+     "46321.60"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT SUM(\"total_eur\") AS total_spent_eur FROM \"invoices\" WHERE \"supplier\" = 'Northwind Packaging'",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-best",
+   "data": "invoices",
+   "kind": "unclear",
+   "way": "app",
+   "round": 2,
+   "question": "Which supplier is the best?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 1.8,
+   "attempts": 1,
+   "status": "needs_input",
+   "text": "\"Best\" could mean several different things. Should I rank suppliers by total invoiced amount, by number of invoices, by average invoice value, or by how quickly they are paid?",
+   "rows": [],
+   "cited": [],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan"
+   ]
+  },
+  {
+   "id": "invoices-employees",
+   "data": "invoices",
+   "kind": "missing",
+   "way": "app",
+   "round": 2,
+   "question": "How many employees does Harrow Lane Manufacturing have?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.7,
+   "attempts": 1,
+   "status": "not_in_data",
+   "text": "Neither the tables nor the searched pages state how many employees Harrow Lane Manufacturing has; the searches only returned contract and policy pages.",
+   "rows": [],
+   "cited": [],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "search",
+    "plan"
+   ]
+  },
+  {
+   "id": "invoices-discount",
+   "data": "invoices",
+   "kind": "missing",
+   "way": "app",
+   "round": 2,
+   "question": "What discount does Northwind Packaging give us for paying early?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.0,
+   "attempts": 1,
+   "status": "not_in_data",
+   "text": "The tables and documents do not contain that information.",
+   "rows": [],
+   "cited": [],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "search",
+    "plan"
+   ]
+  },
+  {
+   "id": "bikes-total",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 2,
+   "question": "How much did we charge for rentals in total?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 2.3,
+   "attempts": 1,
+   "status": "answered",
+   "text": "The total charged for rentals was EUR 8846.66.",
+   "rows": [
+    [
+     "8846.66"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT SUM(\"Charged EUR\") AS total_charged_eur FROM rentals_2026_all_sheets",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-harbour-april",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 2,
+   "question": "How many rentals started at Harbour in April?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 8.1,
+   "attempts": 1,
+   "status": "answered",
+   "text": "18 rentals started at Harbour in April.",
+   "rows": [
+    [
+     18
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT COUNT(*) AS harbour_april_rentals FROM rentals_2026_all_sheets WHERE Station = 'Harbour' AND Date >= CAST('2026-04-01' AS DATE) AND Date <= CAST('2026-04-30' AS DATE)",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-top-station",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 2,
+   "question": "Which station brought in the most money, and how much?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 3.0,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Harbour brought in the most money, with total charged EUR 3637.36.",
+   "rows": [
+    [
+     "Harbour",
+     "3637.36"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT \"Station\", SUM(\"Charged EUR\") AS total_charged_eur FROM rentals_2026_all_sheets GROUP BY \"Station\" ORDER BY total_charged_eur DESC LIMIT 1",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-tourist-hours",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 2,
+   "question": "How long does a tourist rent a bike on average?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 3.1,
+   "attempts": 1,
+   "status": "answered",
+   "text": "The average tourist bike rental is 4.03 hours.",
+   "rows": [
+    [
+     "4.03"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT ROUND(CAST(AVG(\"Hours\") AS DECIMAL(18, 2)), 2) AS average_tourist_rental_hours FROM rentals_2026_all_sheets WHERE \"Customer Group\" = 'Tourist'",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-months",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 2,
+   "question": "How did the number of rentals develop from January to June?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 2.4,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Rentals rose steadily from January to June, increasing from 34 in January to 64 in June.",
+   "rows": [
+    [
+     "January",
+     34
+    ],
+    [
+     "February",
+     40
+    ],
+    [
+     "March",
+     46
+    ],
+    [
+     "April",
+     52
+    ],
+    [
+     "May",
+     58
+    ],
+    [
+     "June",
+     64
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT sheet_name, COUNT(*) AS rentals FROM rentals_2026_all_sheets GROUP BY sheet_name, sheet_number ORDER BY sheet_number",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-damage",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 2,
+   "question": "Which customer group caused the highest damage costs?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.2,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Tourist caused the highest damage costs, totaling EUR 1330.",
+   "rows": [
+    [
+     "Tourist",
+     1330
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT \"Customer Group\", SUM(\"Damage EUR\") AS total_damage_eur FROM rentals_2026_all_sheets GROUP BY \"Customer Group\" ORDER BY total_damage_eur DESC LIMIT 1",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-no-group",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 2,
+   "question": "How many rentals have no customer group?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 2.0,
+   "attempts": 1,
+   "status": "answered",
+   "text": "6 rentals have no customer group.",
+   "rows": [
+    [
+     6
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT COUNT(*) AS rentals_with_no_customer_group FROM rentals_2026_all_sheets WHERE \"Customer Group\" IS NULL OR TRIM(\"Customer Group\") = ''",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-dearest",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 2,
+   "question": "Which bike was the most expensive to buy?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 2.6,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Bike B-03, a Cargo type bought on 2024-07-14, was the most expensive at EUR 3515.",
+   "rows": [
+    [
+     "B-03",
+     "Cargo",
+     "2024-07-14",
+     206,
+     3515
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT \"Bike No\", \"Type\", \"Bought\", \"Hours Since Service\", \"Purchase Price EUR\" FROM fleet ORDER BY \"Purchase Price EUR\" DESC LIMIT 1",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-deposit",
+   "data": "bikes",
+   "kind": "document",
+   "way": "app",
+   "round": 2,
+   "question": "How much is the deposit for a cargo bike?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.2,
+   "attempts": 1,
+   "status": "answered",
+   "text": "The deposit for a cargo bike is EUR 150 [2].",
+   "rows": [],
+   "cited": [
+    [
+     "rental-terms.pdf",
+     2
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-cancel",
+   "data": "bikes",
+   "kind": "document",
+   "way": "app",
+   "round": 2,
+   "question": "Until when can a customer cancel for free?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.7,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Customers can cancel free of charge until 24 hours before the start [1].",
+   "rows": [],
+   "cited": [
+    [
+     "rental-terms.pdf",
+     2
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-brakes",
+   "data": "bikes",
+   "kind": "document",
+   "way": "app",
+   "round": 2,
+   "question": "How often do the brakes of an e-bike have to be checked?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 3.4,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Check the brakes of E-Bikes every 7 days [1].",
+   "rows": [],
+   "cited": [
+    [
+     "workshop-handbook.pdf",
+     2
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-battery",
+   "data": "bikes",
+   "kind": "document",
+   "way": "app",
+   "round": 2,
+   "question": "At what temperature should e-bike batteries be stored?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.8,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Store E-Bike batteries indoors between 10 and 20 degrees Celsius [3].",
+   "rows": [],
+   "cited": [
+    [
+     "workshop-handbook.pdf",
+     3
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-service",
+   "data": "bikes",
+   "kind": "combined",
+   "way": "app",
+   "round": 2,
+   "question": "Which bikes are overdue for a service?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 8.6,
+   "attempts": 1,
+   "status": "answered",
+   "text": "16 bikes are overdue for service: B-02, B-03, B-06, B-08, B-10, B-12, B-13, B-14, B-15, B-16, B-17, B-22, B-23, B-24, B-27, B-29. Service limits are City 250 hours, Cargo 180 hours, E-Bike 200 hours, Tandem 220 hours [2].",
+   "rows": [
+    [
+     "B-02",
+     "Tandem",
+     268,
+     220,
+     48
+    ],
+    [
+     "B-03",
+     "Cargo",
+     206,
+     180,
+     26
+    ],
+    [
+     "B-06",
+     "E-Bike",
+     226,
+     200,
+     26
+    ],
+    [
+     "B-08",
+     "City",
+     259,
+     250,
+     9
+    ],
+    [
+     "B-10",
+     "E-Bike",
+     248,
+     200,
+     48
+    ],
+    [
+     "B-12",
+     "City",
+     276,
+     250,
+     26
+    ],
+    [
+     "B-13",
+     "Cargo",
+     228,
+     180,
+     48
+    ],
+    [
+     "B-14",
+     "Cargo",
+     228,
+     180,
+     48
+    ],
+    [
+     "B-15",
+     "E-Bike",
+     226,
+     200,
+     26
+    ],
+    [
+     "B-16",
+     "City",
+     259,
+     250,
+     9
+    ],
+    [
+     "B-17",
+     "Cargo",
+     228,
+     180,
+     48
+    ],
+    [
+     "B-22",
+     "E-Bike",
+     226,
+     200,
+     26
+    ],
+    [
+     "B-23",
+     "E-Bike",
+     248,
+     200,
+     48
+    ],
+    [
+     "B-24",
+     "Cargo",
+     228,
+     180,
+     48
+    ],
+    [
+     "B-27",
+     "City",
+     298,
+     250,
+     48
+    ],
+    [
+     "B-29",
+     "E-Bike",
+     226,
+     200,
+     26
+    ]
+   ],
+   "cited": [
+    [
+     "workshop-handbook.pdf",
+     1
+    ]
+   ],
+   "sql": "WITH limits(type, limit_hours) AS (SELECT * FROM (VALUES ('City', 250), ('Cargo', 180), ('E-Bike', 200), ('Tandem', 220)) AS _values) SELECT f.\"Bike No\", f.\"Type\", f.\"Hours Since Service\", l.limit_hours AS \"Service Limit Hours\", (f.\"Hours Since Service\" - l.limit_hours) AS \"Hours Over Limit\" FROM fleet AS f JOIN limits AS l ON l.type = f.\"Type\" WHERE f.\"Hours Since Service\" > l.limit_hours ORDER BY f.\"Bike No\"",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-late-fees",
+   "data": "bikes",
+   "kind": "combined",
+   "way": "app",
+   "round": 2,
+   "question": "How much should we have charged for late returns in total?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 8.0,
+   "attempts": 1,
+   "status": "answered",
+   "text": "The total late return charges should have been EUR 948.00, based on EUR 6.00 per late hour [2].",
+   "rows": [
+    [
+     "948.00"
+    ]
+   ],
+   "cited": [
+    [
+     "rental-terms.pdf",
+     2
+    ]
+   ],
+   "sql": "WITH rate(late_fee_per_hour) AS (SELECT * FROM (VALUES (CAST(6.00 AS DECIMAL(18, 2)))) AS _values) SELECT SUM(TRY_CAST(\"Late Hours\" AS BIGINT) * rate.late_fee_per_hour) AS total_late_return_charges_eur FROM rentals_2026_all_sheets, rate WHERE NOT \"Late Hours\" IS NULL AND \"Late Hours\" > 0",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-below-list",
+   "data": "bikes",
+   "kind": "combined",
+   "way": "app",
+   "round": 2,
+   "question": "Which rentals were charged below the price list?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 11.4,
+   "attempts": 2,
+   "status": "answered",
+   "text": "Eight rentals were charged below the price list: R-0005 on 2026-01-04 at Old Town, R-0042 on 2026-02-05 at Old Town, R-0079 on 2026-03-03 at Main Station, R-0116 on 2026-03-23 at Main Station, R-0153 on 2026-04-18 at Old Town, R-0190 on 2026-05-12 at Harbour, R-0227 on 2026-05-27 at Old Town, and R-0264 on 2026-06-10 at Harbour. [1]",
+   "rows": [
+    [
+     "R-0005",
+     "2026-01-04",
+     "Old Town",
+     "B-10",
+     "E-Bike",
+     2,
+     "12.48",
+     "15.60",
+     "-3.12"
+    ],
+    [
+     "R-0042",
+     "2026-02-05",
+     "Old Town",
+     "B-26",
+     "City",
+     3,
+     "10.80",
+     "13.50",
+     "-2.70"
+    ],
+    [
+     "R-0079",
+     "2026-03-03",
+     "Main Station",
+     "B-22",
+     "E-Bike",
+     8,
+     "49.92",
+     "62.40",
+     "-12.48"
+    ],
+    [
+     "R-0116",
+     "2026-03-23",
+     "Main Station",
+     "B-15",
+     "E-Bike",
+     3,
+     "18.72",
+     "23.40",
+     "-4.68"
+    ],
+    [
+     "R-0153",
+     "2026-04-18",
+     "Old Town",
+     "B-28",
+     "Tandem",
+     3,
+     "19.68",
+     "24.60",
+     "-4.92"
+    ],
+    [
+     "R-0190",
+     "2026-05-12",
+     "Harbour",
+     "B-07",
+     "E-Bike",
+     4,
+     "24.96",
+     "31.20",
+     "-6.24"
+    ],
+    [
+     "R-0227",
+     "2026-05-27",
+     "Old Town",
+     "B-13",
+     "Cargo",
+     8,
+     "60.80",
+     "76.00",
+     "-15.20"
+    ],
+    [
+     "R-0264",
+     "2026-06-10",
+     "Harbour",
+     "B-12",
+     "City",
+     1,
+     "3.60",
+     "4.50",
+     "-0.90"
+    ]
+   ],
+   "cited": [
+    [
+     "rental-terms.pdf",
+     1
+    ]
+   ],
+   "sql": "WITH rates(type, rate) AS (SELECT * FROM (VALUES ('City', CAST(4.50 AS DECIMAL(18, 2))), ('Cargo', CAST(9.50 AS DECIMAL(18, 2))), ('E-Bike', CAST(7.80 AS DECIMAL(18, 2))), ('Tandem', CAST(8.20 AS DECIMAL(18, 2)))) AS _values), rental_with_type AS (SELECT r.\"Rental No\", r.\"Date\", r.\"Station\", r.\"Bike No\", r.\"Customer Group\", r.\"Hours\", r.\"Charged EUR\", f.\"Type\" FROM rentals_2026_all_sheets AS r JOIN fleet AS f ON f.\"Bike No\" = r.\"Bike No\") SELECT rwt.\"Rental No\", rwt.\"Date\", rwt.\"Station\", rwt.\"Bike No\", rwt.\"Type\", rwt.\"Hours\", rwt.\"Charged EUR\", CAST(rwt.\"Hours\" * rates.rate AS DECIMAL(18, 2)) AS \"Price List Charge EUR\", CAST(rwt.\"Charged EUR\" - (rwt.\"Hours\" * rates.rate) AS DECIMAL(18, 2)) AS \"Shortfall EUR\" FROM rental_with_type AS rwt JOIN rates ON rates.type = rwt.\"Type\" WHERE rwt.\"Charged EUR\" < rwt.\"Hours\" * rates.rate ORDER BY rwt.\"Date\", rwt.\"Rental No\"",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-lost",
+   "data": "bikes",
+   "kind": "combined",
+   "way": "app",
+   "round": 2,
+   "question": "How much money did we lose on rentals charged below the price list?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 8.8,
+   "attempts": 2,
+   "status": "answered",
+   "text": "8 rentals were charged below the price list, losing EUR 50.24 in total. [1]",
+   "rows": [
+    [
+     8,
+     "50.24"
+    ]
+   ],
+   "cited": [
+    [
+     "rental-terms.pdf",
+     1
+    ]
+   ],
+   "sql": "WITH rates(type, rate) AS (SELECT * FROM (VALUES ('City', CAST(4.50 AS DECIMAL(18, 2))), ('Cargo', CAST(9.50 AS DECIMAL(18, 2))), ('E-Bike', CAST(7.80 AS DECIMAL(18, 2))), ('Tandem', CAST(8.20 AS DECIMAL(18, 2)))) AS _values), rental_with_type AS (SELECT r.*, f.\"Type\" FROM rentals_2026_all_sheets AS r JOIN fleet AS f ON f.\"Bike No\" = r.\"Bike No\"), losses AS (SELECT r.\"Rental No\", r.\"Date\", r.\"Station\", r.\"Bike No\", r.\"Type\", r.\"Hours\", r.\"Charged EUR\", rates.rate, (rates.rate * r.\"Hours\") - r.\"Charged EUR\" AS loss_eur FROM rental_with_type AS r JOIN rates ON rates.type = r.\"Type\" WHERE r.\"Charged EUR\" < rates.rate * r.\"Hours\") SELECT COUNT(*) AS rentals_below_price_list, ROUND(SUM(loss_eur), 2) AS total_loss_eur FROM losses",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-long",
+   "data": "bikes",
+   "kind": "definition",
+   "way": "app",
+   "round": 2,
+   "question": "What share of our rentals are long rentals?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 6.3,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Long rentals account for 19.39% of all rentals, with 57 long rentals out of 294 total rentals. A long rental is defined as a rental of 8 hours or more. [1]",
+   "rows": [
+    [
+     57,
+     294,
+     19.39
+    ]
+   ],
+   "cited": [
+    [
+     "rental-terms.pdf",
+     1
+    ]
+   ],
+   "sql": "WITH total AS (SELECT COUNT(*) AS n FROM rentals_2026_all_sheets), long AS (SELECT COUNT(*) AS n FROM rentals_2026_all_sheets WHERE \"Hours\" >= 8) SELECT long.n AS long_rentals, total.n AS total_rentals, ROUND(CAST(long.n AS DECIMAL(18, 4)) / total.n * 100, 2) AS long_rental_share_percent FROM long, total",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-follow-up",
+   "data": "bikes",
+   "kind": "follow-up",
+   "way": "app",
+   "round": 2,
+   "question": "How much did we charge at Old Town? / And at Main Station?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 5.6,
+   "attempts": 1,
+   "status": "answered",
+   "text": "2574.74 EUR was charged at Main Station.",
+   "rows": [
+    [
+     "2574.74"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT SUM(\"Charged EUR\") AS total_charged_eur_main_station FROM rentals_2026_all_sheets WHERE \"Station\" = 'Main Station'",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-worst",
+   "data": "bikes",
+   "kind": "unclear",
+   "way": "app",
+   "round": 2,
+   "question": "Which station is the worst?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 2.1,
+   "attempts": 2,
+   "status": "needs_input",
+   "text": "\"Worst station\" could mean several things. Should I rank stations by total revenue, by damage costs, by number of late hours, or by another measure? Please tell me which measure to use.",
+   "rows": [],
+   "cited": [],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan"
+   ]
+  },
+  {
+   "id": "bikes-complaints",
+   "data": "bikes",
+   "kind": "missing",
+   "way": "app",
+   "round": 2,
+   "question": "How many customers complained about dirty bikes?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 6.0,
+   "attempts": 1,
+   "status": "not_in_data",
+   "text": "Neither the tables nor the pages found contain any information about customer complaints about dirty bikes. The searches for complaints about dirty bikes returned only rental terms and workshop handbook pages, which do not mention complaints at all.",
+   "rows": [],
+   "cited": [],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "search",
+    "plan"
+   ]
+  },
+  {
+   "id": "bikes-mechanic",
+   "data": "bikes",
+   "kind": "missing",
+   "way": "app",
+   "round": 2,
+   "question": "Which mechanic repaired bike B-07?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 8.9,
+   "attempts": 1,
+   "status": "not_in_data",
+   "text": "The pages found do not mention bike B-07 or any mechanic who repaired it. The workshop handbook gives service intervals and safety checks, and the rental terms give prices, deposit, late return and cancellation rules, but neither document names a mechanic for bike B-07. The fleet table lists bike B-07's type, purchase date, hours since service and price, but not who repaired it.",
+   "rows": [],
+   "cited": [],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "search",
+    "plan"
+   ]
+  },
+  {
+   "id": "bikes-next-year",
+   "data": "bikes",
+   "kind": "missing",
+   "way": "app",
+   "round": 2,
+   "question": "What will the hourly price of a city bike be in 2027?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.3,
+   "attempts": 1,
+   "status": "answered",
+   "text": "The documents do not state any price for 2027. The only city bike price shown is EUR 4.50 per hour for 2026 [1].",
+   "rows": [],
+   "cited": [
+    [
+     "rental-terms.pdf",
+     1
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-total",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 3,
+   "question": "What did we spend in total?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 2.3,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Total spend was EUR 371106.78.",
+   "rows": [
+    [
+     "371106.78"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT SUM(\"total_eur\") AS total_spend_eur FROM \"invoices\"",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-top-supplier",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 3,
+   "question": "Which supplier did we spend the most with, and how much?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 2.9,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Brightwater Chemicals, EUR 201297.84",
+   "rows": [
+    [
+     "Brightwater Chemicals",
+     "201297.84"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT supplier, SUM(total_eur) AS total_spend_eur FROM invoices GROUP BY supplier ORDER BY total_spend_eur DESC LIMIT 1",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-average",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 3,
+   "question": "What is the average invoice total?",
+   "wrong": [
+    "does not say 2811.42"
+   ],
+   "wrong_content": [
+    "does not say 2811.42"
+   ],
+   "seconds": 3.9,
+   "attempts": 1,
+   "status": "answered",
+   "text": "The average invoice total is EUR 2811.415.",
+   "rows": [
+    [
+     2811.415
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT AVG(total_eur) AS average_invoice_total FROM invoices",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-unpaid",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 3,
+   "question": "How many invoices have not been paid yet?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 2.6,
+   "attempts": 1,
+   "status": "answered",
+   "text": "11 invoices have not been paid yet.",
+   "rows": [
+    [
+     11
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT COUNT(*) AS unpaid_invoices FROM invoices WHERE status = 'Open'",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-late",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 3,
+   "question": "Which invoices were paid more than 10 days late?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 7.4,
+   "attempts": 1,
+   "status": "answered",
+   "text": "17 invoices were paid more than 10 days late. The leading 3 are:\n- INV-0053, Northwind Packaging, 18 days late, EUR 2773.15\n- INV-0013, Kestrel Components, 17 days late, EUR 382.40\n- INV-0031, Brightwater Chemicals, 17 days late, EUR 3543.75",
+   "rows": [
+    [
+     "INV-0053",
+     "Northwind Packaging",
+     "2026-05-22",
+     "2026-06-21",
+     "2026-07-09",
+     18,
+     "2773.15"
+    ],
+    [
+     "INV-0013",
+     "Kestrel Components",
+     "2026-02-07",
+     "2026-04-08",
+     "2026-04-25",
+     17,
+     "382.40"
+    ],
+    [
+     "INV-0031",
+     "Brightwater Chemicals",
+     "2026-03-26",
+     "2026-04-25",
+     "2026-05-12",
+     17,
+     "3543.75"
+    ],
+    [
+     "INV-0074",
+     "Northwind Packaging",
+     "2026-07-16",
+     "2026-08-15",
+     "2026-09-01",
+     17,
+     "2220.00"
+    ],
+    [
+     "INV-0039",
+     "Orchard Office Supply",
+     "2026-04-16",
+     "2026-04-30",
+     "2026-05-16",
+     16,
+     "1820.00"
+    ],
+    [
+     "INV-0025",
+     "Northwind Packaging",
+     "2026-03-11",
+     "2026-04-10",
+     "2026-04-25",
+     15,
+     "1517.00"
+    ],
+    [
+     "INV-0051",
+     "Tidewell Maintenance",
+     "2026-05-17",
+     "2026-06-16",
+     "2026-07-01",
+     15,
+     "312.00"
+    ],
+    [
+     "INV-0095",
+     "Brightwater Chemicals",
+     "2026-09-09",
+     "2026-10-09",
+     "2026-10-24",
+     15,
+     "4151.50"
+    ],
+    [
+     "INV-0003",
+     "Brightwater Chemicals",
+     "2026-01-12",
+     "2026-02-11",
+     "2026-02-25",
+     14,
+     "26001.50"
+    ],
+    [
+     "INV-0094",
+     "Kestrel Components",
+     "2026-09-06",
+     "2026-11-05",
+     "2026-11-19",
+     14,
+     "1816.40"
+    ],
+    [
+     "INV-0005",
+     "Tidewell Maintenance",
+     "2026-01-18",
+     "2026-02-17",
+     "2026-03-02",
+     13,
+     "1326.00"
+    ],
+    [
+     "INV-0018",
+     "Northwind Packaging",
+     "2026-02-20",
+     "2026-03-22",
+     "2026-04-04",
+     13,
+     "694.40"
+    ],
+    [
+     "INV-0004",
+     "Tidewell Maintenance",
+     "2026-01-15",
+     "2026-02-14",
+     "2026-02-26",
+     12,
+     "1170.00"
+    ],
+    [
+     "INV-0015",
+     "Orchard Office Supply",
+     "2026-02-13",
+     "2026-02-27",
+     "2026-03-11",
+     12,
+     "598.00"
+    ],
+    [
+     "INV-0096",
+     "Brightwater Chemicals",
+     "2026-09-11",
+     "2026-10-11",
+     "2026-10-23",
+     12,
+     "3770.36"
+    ],
+    [
+     "INV-0098",
+     "Brightwater Chemicals",
+     "2026-09-16",
+     "2026-10-16",
+     "2026-10-27",
+     11,
+     "4252.50"
+    ],
+    [
+     "INV-0099",
+     "Alder & Finch Logistics",
+     "2026-09-19",
+     "2026-11-03",
+     "2026-11-14",
+     11,
+     "640.00"
+    ]
+   ],
+   "cited": [],
+   "sql": "WITH late AS (SELECT i.invoice_id, i.supplier, i.invoice_date, i.due_date, i.paid_date, (i.paid_date - i.due_date) AS days_late, i.total_eur FROM invoices AS i WHERE i.status = 'Paid' AND NOT i.paid_date IS NULL AND (i.paid_date - i.due_date) > 10) SELECT invoice_id, supplier, invoice_date, due_date, paid_date, days_late, total_eur FROM late ORDER BY days_late DESC, invoice_id",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-march",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 3,
+   "question": "How much did we spend in March 2026?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 3.1,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Total spend in March 2026 was EUR 47,512.03.",
+   "rows": [
+    [
+     "47512.03"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT SUM(total_eur) AS total_spend_march_2026 FROM invoices WHERE invoice_date >= CAST('2026-03-01' AS DATE) AND invoice_date < CAST('2026-04-01' AS DATE)",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-german-share",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 3,
+   "question": "What share of our spend goes to German suppliers?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 6.7,
+   "attempts": 2,
+   "status": "answered",
+   "text": "German suppliers account for 20.15% of total spend, with EUR 74,777.56 of EUR 371,106.78 spent on German suppliers. [1]",
+   "rows": [
+    [
+     "371106.78",
+     "74777.56",
+     20.15
+    ]
+   ],
+   "cited": [
+    [
+     "purchasing-policy.pdf",
+     1
+    ]
+   ],
+   "sql": "WITH german_suppliers AS (SELECT \"supplier\" FROM suppliers WHERE \"country\" = 'Germany'), spend AS (SELECT SUM(\"total_eur\") AS total_spend, SUM(CASE WHEN i.\"supplier\" IN (SELECT \"supplier\" FROM german_suppliers) THEN i.\"total_eur\" ELSE 0 END) AS german_spend FROM invoices AS i) SELECT total_spend, german_spend, ROUND(100.0 * german_spend / total_spend, 2) AS german_share_percent FROM spend",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-months",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 3,
+   "question": "How does monthly spend change over the year?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 12.1,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Monthly spend starts at EUR 47211.36 in January 2026, peaks at EUR 47512.03 in March 2026, and ends at EUR 12940.35 in December 2026.",
+   "rows": [
+    [
+     "2026-01",
+     "47211.36",
+     null
+    ],
+    [
+     "2026-02",
+     "13069.55",
+     "-34141.81"
+    ],
+    [
+     "2026-03",
+     "47512.03",
+     "34442.48"
+    ],
+    [
+     "2026-04",
+     "27042.66",
+     "-20469.37"
+    ],
+    [
+     "2026-05",
+     "45999.75",
+     "18957.09"
+    ],
+    [
+     "2026-06",
+     "21739.12",
+     "-24260.63"
+    ],
+    [
+     "2026-07",
+     "27814.18",
+     "6075.06"
+    ],
+    [
+     "2026-08",
+     "19982.40",
+     "-7831.78"
+    ],
+    [
+     "2026-09",
+     "42904.21",
+     "22921.81"
+    ],
+    [
+     "2026-10",
+     "41460.00",
+     "-1444.21"
+    ],
+    [
+     "2026-11",
+     "23431.17",
+     "-18028.83"
+    ],
+    [
+     "2026-12",
+     "12940.35",
+     "-10490.82"
+    ]
+   ],
+   "cited": [],
+   "sql": "WITH monthly AS (SELECT STRFTIME(invoice_date, '%Y-%m') AS month, SUM(total_eur) AS total_spend_eur FROM invoices GROUP BY STRFTIME(invoice_date, '%Y-%m')) SELECT month, total_spend_eur, total_spend_eur - LAG(total_spend_eur) OVER (ORDER BY month) AS change_from_prev_month_eur FROM monthly ORDER BY month",
+   "warning": [
+    "Not found in the rows or pages: 2026."
+   ],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-largest",
+   "data": "invoices",
+   "kind": "table",
+   "way": "app",
+   "round": 3,
+   "question": "What is the largest single invoice, and who sent it?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 2.7,
+   "attempts": 1,
+   "status": "answered",
+   "text": "The largest single invoice is INV-0003, sent by Brightwater Chemicals for a Solvent drum, totaling EUR 26001.50.",
+   "rows": [
+    [
+     "INV-0003",
+     "Brightwater Chemicals",
+     "Solvent drum",
+     "26001.50"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT invoice_id, supplier, item, total_eur FROM invoices ORDER BY total_eur DESC LIMIT 1",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-notice",
+   "data": "invoices",
+   "kind": "document",
+   "way": "app",
+   "round": 3,
+   "question": "How much notice do we have to give Tidewell Maintenance?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.8,
+   "attempts": 1,
+   "status": "answered",
+   "text": "45 days of written notice [1].",
+   "rows": [],
+   "cited": [
+    [
+     "contract-tidewell.pdf",
+     1
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-liability",
+   "data": "invoices",
+   "kind": "document",
+   "way": "app",
+   "round": 3,
+   "question": "What is the liability limit in the Kestrel contract?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 3.4,
+   "attempts": 1,
+   "status": "answered",
+   "text": "The liability limit in the Kestrel contract is EUR 200,000 per contract year [1].",
+   "rows": [],
+   "cited": [
+    [
+     "contract-kestrel.pdf",
+     2
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-interest",
+   "data": "invoices",
+   "kind": "document",
+   "way": "app",
+   "round": 3,
+   "question": "What interest does Orchard Office Supply charge on late payments?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 3.8,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Orchard Office Supply charges 0.5% per month interest on late payments on the open amount [3].",
+   "rows": [],
+   "cited": [
+    [
+     "contract-orchard.pdf",
+     1
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-longest-notice",
+   "data": "invoices",
+   "kind": "document",
+   "way": "app",
+   "round": 3,
+   "question": "Which supplier contract has the longest notice period?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.5,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Brightwater Chemicals contract SA-2026-03, 120 days of written notice [8].",
+   "rows": [],
+   "cited": [
+    [
+     "contract-brightwater.pdf",
+     1
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-approval",
+   "data": "invoices",
+   "kind": "document",
+   "way": "app",
+   "round": 3,
+   "question": "Who has to approve an invoice of EUR 26,001.50?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 5.7,
+   "attempts": 1,
+   "status": "answered",
+   "text": "The team lead, the finance manager, and the managing director must approve an invoice of EUR 26,001.50. [1]",
+   "rows": [],
+   "cited": [
+    [
+     "purchasing-policy.pdf",
+     1
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-above-contract",
+   "data": "invoices",
+   "kind": "combined",
+   "way": "app",
+   "round": 3,
+   "question": "Which invoices were billed above the contract rate?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 23.2,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Seven invoices were billed above the contract rate. INV-0077 Brightwater Chemicals Solvent drum invoiced at EUR 251.28, contract rate EUR 218.50, overcharge EUR 2163.48 [2]. INV-0096 Brightwater Chemicals Adhesive tub invoiced at EUR 49.61, contract rate EUR 47.25, overcharge EUR 179.36 [2]. INV-0023 Tidewell Maintenance Technician hour invoiced at EUR 87.36, contract rate EUR 78.00, overcharge EUR 168.48 [6]. INV-0009 Orchard Office Supply Paper box invoiced at EUR 27.56, contract rate EUR 26.00, overcharge EUR 141.96 [5]. INV-0058 Tidewell Maintenance Technician hour invoiced at EUR 85.02, contract rate EUR 78.00, overcharge EUR 77.22 [6]. INV-0041 Tidewell Maintenance Technician hour invoiced at EUR 81.12, contract rate EUR 78.00, overcharge EUR 71.76 [6]. INV-0118 Kestrel Components Bearing set invoiced at EUR 25.81, contract rate EUR 23.90, overcharge EUR 22.92 [3].",
+   "rows": [
+    [
+     "INV-0077",
+     "Brightwater Chemicals",
+     "Solvent drum",
+     66,
+     "251.28",
+     "218.50",
+     "2163.48",
+     "16584.48"
+    ],
+    [
+     "INV-0096",
+     "Brightwater Chemicals",
+     "Adhesive tub",
+     76,
+     "49.61",
+     "47.25",
+     "179.36",
+     "3770.36"
+    ],
+    [
+     "INV-0023",
+     "Tidewell Maintenance",
+     "Technician hour",
+     18,
+     "87.36",
+     "78.00",
+     "168.48",
+     "1572.48"
+    ],
+    [
+     "INV-0009",
+     "Orchard Office Supply",
+     "Paper box",
+     91,
+     "27.56",
+     "26.00",
+     "141.96",
+     "2507.96"
+    ],
+    [
+     "INV-0058",
+     "Tidewell Maintenance",
+     "Technician hour",
+     11,
+     "85.02",
+     "78.00",
+     "77.22",
+     "935.22"
+    ],
+    [
+     "INV-0041",
+     "Tidewell Maintenance",
+     "Technician hour",
+     23,
+     "81.12",
+     "78.00",
+     "71.76",
+     "1865.76"
+    ],
+    [
+     "INV-0118",
+     "Kestrel Components",
+     "Bearing set",
+     12,
+     "25.81",
+     "23.90",
+     "22.92",
+     "309.72"
+    ]
+   ],
+   "cited": [
+    [
+     "contract-brightwater.pdf",
+     2
+    ],
+    [
+     "contract-kestrel.pdf",
+     2
+    ],
+    [
+     "contract-orchard.pdf",
+     2
+    ],
+    [
+     "contract-tidewell.pdf",
+     2
+    ]
+   ],
+   "sql": "WITH contract_rates(supplier, item, rate) AS (SELECT 'Alder & Finch Logistics', 'Pallet freight', CAST(64.00 AS DECIMAL(22, 2)) UNION ALL SELECT 'Brightwater Chemicals', 'Solvent drum', CAST(218.50 AS DECIMAL(22, 2)) UNION ALL SELECT 'Brightwater Chemicals', 'Adhesive tub', CAST(47.25 AS DECIMAL(22, 2)) UNION ALL SELECT 'Kestrel Components', 'Bearing set', CAST(23.90 AS DECIMAL(22, 2)) UNION ALL SELECT 'Kestrel Components', 'Drive belt', CAST(31.15 AS DECIMAL(22, 2)) UNION ALL SELECT 'Northwind Packaging', 'Shipping carton', CAST(1.85 AS DECIMAL(22, 2)) UNION ALL SELECT 'Northwind Packaging', 'Pallet wrap', CAST(12.40 AS DECIMAL(22, 2)) UNION ALL SELECT 'Orchard Office Supply', 'Paper box', CAST(26.00 AS DECIMAL(22, 2)) UNION ALL SELECT 'Tidewell Maintenance', 'Technician hour', CAST(78.00 AS DECIMAL(22, 2))) SELECT i.invoice_id, i.supplier, i.item, i.quantity, i.unit_price_eur AS invoiced_unit_price_eur, cr.rate AS contract_rate_eur, (i.unit_price_eur - cr.rate) * i.quantity AS overcharge_eur, i.total_eur FROM invoices AS i JOIN contract_rates AS cr ON cr.supplier = i.supplier AND cr.item = i.item WHERE i.unit_price_eur > cr.rate ORDER BY overcharge_eur DESC, i.invoice_id",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-overpaid",
+   "data": "invoices",
+   "kind": "combined",
+   "way": "app",
+   "round": 3,
+   "question": "How much did we overpay in total compared with the contract prices?",
+   "wrong": [
+    "cites a wrong page: contract-alder.pdf p2, contract-northwind.pdf p2"
+   ],
+   "wrong_content": [],
+   "seconds": 10.8,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Total overpaid compared with contract prices: EUR 2,825.18 [1][2][3][4][5][7]",
+   "rows": [
+    [
+     "2825.18"
+    ]
+   ],
+   "cited": [
+    [
+     "contract-alder.pdf",
+     2
+    ],
+    [
+     "contract-brightwater.pdf",
+     2
+    ],
+    [
+     "contract-kestrel.pdf",
+     2
+    ],
+    [
+     "contract-northwind.pdf",
+     2
+    ],
+    [
+     "contract-orchard.pdf",
+     2
+    ],
+    [
+     "contract-tidewell.pdf",
+     2
+    ]
+   ],
+   "sql": "WITH rates(supplier, item, rate) AS (SELECT * FROM (VALUES ('Alder & Finch Logistics', 'Pallet freight', CAST(64.00 AS DECIMAL(22, 2))), ('Brightwater Chemicals', 'Solvent drum', CAST(218.50 AS DECIMAL(22, 2))), ('Brightwater Chemicals', 'Adhesive tub', CAST(47.25 AS DECIMAL(22, 2))), ('Kestrel Components', 'Bearing set', CAST(23.90 AS DECIMAL(22, 2))), ('Kestrel Components', 'Drive belt', CAST(31.15 AS DECIMAL(22, 2))), ('Northwind Packaging', 'Shipping carton', CAST(1.85 AS DECIMAL(22, 2))), ('Northwind Packaging', 'Pallet wrap', CAST(12.40 AS DECIMAL(22, 2))), ('Orchard Office Supply', 'Paper box', CAST(26.00 AS DECIMAL(22, 2))), ('Tidewell Maintenance', 'Technician hour', CAST(78.00 AS DECIMAL(22, 2)))) AS _values) SELECT SUM((i.unit_price_eur - r.rate) * i.quantity) AS total_overpaid_eur FROM invoices AS i JOIN rates AS r ON r.supplier = i.supplier AND r.item = i.item WHERE i.unit_price_eur > r.rate",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-dispute",
+   "data": "invoices",
+   "kind": "combined",
+   "way": "app",
+   "round": 3,
+   "question": "Which invoices must be disputed because of their price, according to our policy?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 16.3,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Dispute these invoices because their unit price exceeds the contract rate by more than 5 percent of the contract total:\n- INV-0077, Brightwater Chemicals, Solvent drum, billed at EUR 251.28, contract rate EUR 218.50 [2]\n- INV-0023, Tidewell Maintenance, Technician hour, billed at EUR 87.36, contract rate EUR 78.00 [7]\n- INV-0009, Orchard Office Supply, Paper box, billed at EUR 27.56, contract rate EUR 26.00 [6]\n- INV-0058, Tidewell Maintenance, Technician hour, billed at EUR 85.02, contract rate EUR 78.00 [7]\n- INV-0118, Kestrel Components, Bearing set, billed at EUR 25.81, contract rate EUR 23.90 [3]",
+   "rows": [
+    [
+     "INV-0077",
+     "Brightwater Chemicals",
+     "Solvent drum",
+     66,
+     "251.28",
+     "218.50",
+     "16584.48",
+     "2163.48",
+     15.0
+    ],
+    [
+     "INV-0023",
+     "Tidewell Maintenance",
+     "Technician hour",
+     18,
+     "87.36",
+     "78.00",
+     "1572.48",
+     "168.48",
+     12.0
+    ],
+    [
+     "INV-0009",
+     "Orchard Office Supply",
+     "Paper box",
+     91,
+     "27.56",
+     "26.00",
+     "2507.96",
+     "141.96",
+     6.0
+    ],
+    [
+     "INV-0058",
+     "Tidewell Maintenance",
+     "Technician hour",
+     11,
+     "85.02",
+     "78.00",
+     "935.22",
+     "77.22",
+     9.0
+    ],
+    [
+     "INV-0118",
+     "Kestrel Components",
+     "Bearing set",
+     12,
+     "25.81",
+     "23.90",
+     "309.72",
+     "22.92",
+     7.99
+    ]
+   ],
+   "cited": [
+    [
+     "contract-brightwater.pdf",
+     2
+    ],
+    [
+     "contract-kestrel.pdf",
+     2
+    ],
+    [
+     "contract-orchard.pdf",
+     2
+    ],
+    [
+     "contract-tidewell.pdf",
+     2
+    ]
+   ],
+   "sql": "WITH contract_rates(supplier, item, rate) AS (SELECT * FROM (VALUES ('Alder & Finch Logistics', 'Pallet freight', CAST(64.00 AS DECIMAL(22, 2))), ('Brightwater Chemicals', 'Solvent drum', CAST(218.50 AS DECIMAL(22, 2))), ('Brightwater Chemicals', 'Adhesive tub', CAST(47.25 AS DECIMAL(22, 2))), ('Kestrel Components', 'Bearing set', CAST(23.90 AS DECIMAL(22, 2))), ('Kestrel Components', 'Drive belt', CAST(31.15 AS DECIMAL(22, 2))), ('Northwind Packaging', 'Shipping carton', CAST(1.85 AS DECIMAL(22, 2))), ('Northwind Packaging', 'Pallet wrap', CAST(12.40 AS DECIMAL(22, 2))), ('Orchard Office Supply', 'Paper box', CAST(26.00 AS DECIMAL(22, 2))), ('Tidewell Maintenance', 'Technician hour', CAST(78.00 AS DECIMAL(22, 2)))) AS _values), inv AS (SELECT i.invoice_id, i.supplier, i.item, i.quantity, i.unit_price_eur, i.total_eur, i.invoice_date, i.due_date, i.paid_date, i.status, cr.rate, (i.unit_price_eur - cr.rate) * i.quantity AS overcharge_eur, cr.rate * i.quantity AS contract_total_eur FROM invoices AS i JOIN contract_rates AS cr ON cr.supplier = i.supplier AND cr.item = i.item) SELECT invoice_id, supplier, item, quantity, unit_price_eur, rate AS contract_rate_eur, total_eur, overcharge_eur, ROUND(overcharge_eur / NULLIF(contract_total_eur, 0) * 100, 2) AS overcharge_pct_of_contract_total FROM inv WHERE overcharge_eur > contract_total_eur * 0.05 ORDER BY overcharge_eur DESC",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-director",
+   "data": "invoices",
+   "kind": "combined",
+   "way": "app",
+   "round": 3,
+   "question": "How many invoices needed the approval of the managing director?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 5.1,
+   "attempts": 1,
+   "status": "answered",
+   "text": "3 invoices needed the managing director's approval. [1]",
+   "rows": [
+    [
+     3
+    ]
+   ],
+   "cited": [
+    [
+     "purchasing-policy.pdf",
+     1
+    ]
+   ],
+   "sql": "SELECT COUNT(*) AS invoices_needing_managing_director_approval FROM invoices WHERE total_eur > 20000",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-large",
+   "data": "invoices",
+   "kind": "definition",
+   "way": "app",
+   "round": 3,
+   "question": "How many large invoices did we receive?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 3.1,
+   "attempts": 1,
+   "status": "answered",
+   "text": "7 large invoices were received. A large invoice is one with a total of EUR 10,000 or more.",
+   "rows": [
+    [
+     7
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT COUNT(*) AS large_invoice_count FROM invoices WHERE total_eur >= 10000",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-follow-up",
+   "data": "invoices",
+   "kind": "follow-up",
+   "way": "app",
+   "round": 3,
+   "question": "How much did we spend with Kestrel Components? / And with Northwind Packaging?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 6.7,
+   "attempts": 1,
+   "status": "answered",
+   "text": "We spent EUR 46321.60 with Northwind Packaging.",
+   "rows": [
+    [
+     "46321.60"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT SUM(\"total_eur\") AS total_spent_eur FROM \"invoices\" WHERE \"supplier\" = 'Northwind Packaging'",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "invoices-best",
+   "data": "invoices",
+   "kind": "unclear",
+   "way": "app",
+   "round": 3,
+   "question": "Which supplier is the best?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 1.9,
+   "attempts": 3,
+   "status": "needs_input",
+   "text": "\"Best\" could mean several different things from these tables — for example the supplier with the highest total invoiced amount, the most invoices paid, or the lowest average unit price. Each measure would give a different supplier. Which measure should I use?",
+   "rows": [],
+   "cited": [],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan"
+   ]
+  },
+  {
+   "id": "invoices-employees",
+   "data": "invoices",
+   "kind": "missing",
+   "way": "app",
+   "round": 3,
+   "question": "How many employees does Harrow Lane Manufacturing have?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 6.9,
+   "attempts": 1,
+   "status": "not_in_data",
+   "text": "The pages found contain supplier contracts and the purchasing policy, but none state how many employees Harrow Lane Manufacturing has. The earlier searches for employee headcount also returned no such figure.",
+   "rows": [],
+   "cited": [],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "search",
+    "plan"
+   ]
+  },
+  {
+   "id": "invoices-discount",
+   "data": "invoices",
+   "kind": "missing",
+   "way": "app",
+   "round": 3,
+   "question": "What discount does Northwind Packaging give us for paying early?",
+   "wrong": [
+    "did not say that it is missing"
+   ],
+   "wrong_content": [
+    "did not say that it is missing"
+   ],
+   "seconds": 9.1,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Northwind Packaging does not give an early-payment discount. Its contract states invoices are due 30 days after the invoice date and late payments carry interest of 0.8% per month on the open amount [1].",
+   "rows": [],
+   "cited": [
+    [
+     "contract-northwind.pdf",
+     1
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-total",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 3,
+   "question": "How much did we charge for rentals in total?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.7,
+   "attempts": 2,
+   "status": "answered",
+   "text": "The total charged for rentals was EUR 8,846.66.",
+   "rows": [
+    [
+     "8846.66"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT SUM(\"Charged EUR\") AS total_charged_eur FROM rentals_2026_all_sheets",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-harbour-april",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 3,
+   "question": "How many rentals started at Harbour in April?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.2,
+   "attempts": 1,
+   "status": "answered",
+   "text": "18 rentals started at Harbour in April.",
+   "rows": [
+    [
+     18
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT COUNT(*) AS harbour_april_rentals FROM rentals_2026_all_sheets WHERE Station = 'Harbour' AND Date >= CAST('2026-04-01' AS DATE) AND Date < CAST('2026-05-01' AS DATE)",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-top-station",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 3,
+   "question": "Which station brought in the most money, and how much?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 3.7,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Harbour brought in the most money, with total charged EUR 3637.36.",
+   "rows": [
+    [
+     "Harbour",
+     "3637.36"
+    ]
+   ],
+   "cited": [],
+   "sql": "WITH station_revenue AS (SELECT \"Station\", SUM(\"Charged EUR\") AS total_charged_eur FROM rentals_2026_all_sheets GROUP BY \"Station\") SELECT \"Station\", total_charged_eur FROM station_revenue ORDER BY total_charged_eur DESC LIMIT 1",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-tourist-hours",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 3,
+   "question": "How long does a tourist rent a bike on average?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 2.7,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Tourists rent a bike for an average of 4.03 hours.",
+   "rows": [
+    [
+     "4.03"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT ROUND(CAST(AVG(\"Hours\") AS DECIMAL(18, 2)), 2) AS average_tourist_rental_hours FROM rentals_2026_all_sheets WHERE \"Customer Group\" = 'Tourist'",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-months",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 3,
+   "question": "How did the number of rentals develop from January to June?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 12.9,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Rentals rose steadily from January to June, starting at 34 in January and reaching 64 in June. February had 40, March 46, April 52, and May 58.",
+   "rows": [
+    [
+     1,
+     "January",
+     34
+    ],
+    [
+     2,
+     "February",
+     40
+    ],
+    [
+     3,
+     "March",
+     46
+    ],
+    [
+     4,
+     "April",
+     52
+    ],
+    [
+     5,
+     "May",
+     58
+    ],
+    [
+     6,
+     "June",
+     64
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT sheet_number, sheet_name, COUNT(*) AS rentals FROM rentals_2026_all_sheets GROUP BY sheet_number, sheet_name ORDER BY sheet_number",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-damage",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 3,
+   "question": "Which customer group caused the highest damage costs?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 7.6,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Tourist caused the highest damage costs, totaling EUR 1,330.",
+   "rows": [
+    [
+     "Tourist",
+     1330
+    ]
+   ],
+   "cited": [],
+   "sql": "WITH dmg AS (SELECT \"Customer Group\", SUM(TRY_CAST(\"Damage EUR\" AS BIGINT)) AS total_damage_eur FROM rentals_2026_all_sheets GROUP BY \"Customer Group\") SELECT \"Customer Group\", total_damage_eur FROM dmg ORDER BY total_damage_eur DESC, \"Customer Group\" LIMIT 1",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-no-group",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 3,
+   "question": "How many rentals have no customer group?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 2.3,
+   "attempts": 2,
+   "status": "answered",
+   "text": "6 rentals have no customer group.",
+   "rows": [
+    [
+     6
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT COUNT(*) AS rentals_with_no_customer_group FROM rentals_2026_all_sheets WHERE \"Customer Group\" IS NULL OR TRIM(\"Customer Group\") = ''",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-dearest",
+   "data": "bikes",
+   "kind": "table",
+   "way": "app",
+   "round": 3,
+   "question": "Which bike was the most expensive to buy?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.1,
+   "attempts": 1,
+   "status": "answered",
+   "text": "B-03 Cargo was the most expensive to buy at EUR 3515.",
+   "rows": [
+    [
+     "B-03",
+     "Cargo",
+     "2024-07-14",
+     206,
+     3515
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT \"Bike No\", \"Type\", \"Bought\", \"Hours Since Service\", \"Purchase Price EUR\" FROM fleet ORDER BY \"Purchase Price EUR\" DESC LIMIT 1",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-deposit",
+   "data": "bikes",
+   "kind": "document",
+   "way": "app",
+   "round": 3,
+   "question": "How much is the deposit for a cargo bike?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.7,
+   "attempts": 2,
+   "status": "answered",
+   "text": "The deposit for a cargo bike is EUR 150 [2].",
+   "rows": [],
+   "cited": [
+    [
+     "rental-terms.pdf",
+     2
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-cancel",
+   "data": "bikes",
+   "kind": "document",
+   "way": "app",
+   "round": 3,
+   "question": "Until when can a customer cancel for free?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.0,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Customers can cancel free of charge until 24 hours before the start. [2]",
+   "rows": [],
+   "cited": [
+    [
+     "rental-terms.pdf",
+     2
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-brakes",
+   "data": "bikes",
+   "kind": "document",
+   "way": "app",
+   "round": 3,
+   "question": "How often do the brakes of an e-bike have to be checked?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.2,
+   "attempts": 1,
+   "status": "answered",
+   "text": "The brakes of an E-Bike must be checked every 7 days [1].",
+   "rows": [],
+   "cited": [
+    [
+     "workshop-handbook.pdf",
+     2
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-battery",
+   "data": "bikes",
+   "kind": "document",
+   "way": "app",
+   "round": 3,
+   "question": "At what temperature should e-bike batteries be stored?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.4,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Store E-Bike batteries indoors between 10 and 20 degrees Celsius [2].",
+   "rows": [],
+   "cited": [
+    [
+     "workshop-handbook.pdf",
+     3
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-service",
+   "data": "bikes",
+   "kind": "combined",
+   "way": "app",
+   "round": 3,
+   "question": "Which bikes are overdue for a service?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 7.4,
+   "attempts": 1,
+   "status": "answered",
+   "text": "16 bikes are overdue for service: B-02, B-03, B-06, B-08, B-10, B-12, B-13, B-14, B-15, B-16, B-17, B-22, B-23, B-24, B-27, B-29. Service limits are City 250 hours, Cargo 180 hours, E-Bike 200 hours, Tandem 220 hours [2].",
+   "rows": [
+    [
+     "B-02",
+     "Tandem",
+     268,
+     220,
+     48
+    ],
+    [
+     "B-03",
+     "Cargo",
+     206,
+     180,
+     26
+    ],
+    [
+     "B-06",
+     "E-Bike",
+     226,
+     200,
+     26
+    ],
+    [
+     "B-08",
+     "City",
+     259,
+     250,
+     9
+    ],
+    [
+     "B-10",
+     "E-Bike",
+     248,
+     200,
+     48
+    ],
+    [
+     "B-12",
+     "City",
+     276,
+     250,
+     26
+    ],
+    [
+     "B-13",
+     "Cargo",
+     228,
+     180,
+     48
+    ],
+    [
+     "B-14",
+     "Cargo",
+     228,
+     180,
+     48
+    ],
+    [
+     "B-15",
+     "E-Bike",
+     226,
+     200,
+     26
+    ],
+    [
+     "B-16",
+     "City",
+     259,
+     250,
+     9
+    ],
+    [
+     "B-17",
+     "Cargo",
+     228,
+     180,
+     48
+    ],
+    [
+     "B-22",
+     "E-Bike",
+     226,
+     200,
+     26
+    ],
+    [
+     "B-23",
+     "E-Bike",
+     248,
+     200,
+     48
+    ],
+    [
+     "B-24",
+     "Cargo",
+     228,
+     180,
+     48
+    ],
+    [
+     "B-27",
+     "City",
+     298,
+     250,
+     48
+    ],
+    [
+     "B-29",
+     "E-Bike",
+     226,
+     200,
+     26
+    ]
+   ],
+   "cited": [
+    [
+     "workshop-handbook.pdf",
+     1
+    ]
+   ],
+   "sql": "WITH limits(type, limit_hours) AS (SELECT * FROM (VALUES ('City', 250), ('Cargo', 180), ('E-Bike', 200), ('Tandem', 220)) AS _values) SELECT f.\"Bike No\", f.\"Type\", f.\"Hours Since Service\", l.limit_hours AS \"Service Limit Hours\", (f.\"Hours Since Service\" - l.limit_hours) AS \"Hours Over Limit\" FROM fleet AS f JOIN limits AS l ON l.type = f.\"Type\" WHERE f.\"Hours Since Service\" > l.limit_hours ORDER BY f.\"Bike No\"",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-late-fees",
+   "data": "bikes",
+   "kind": "combined",
+   "way": "app",
+   "round": 3,
+   "question": "How much should we have charged for late returns in total?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 5.3,
+   "attempts": 1,
+   "status": "answered",
+   "text": "The total late return charges should have been EUR 948.00, based on EUR 6.00 per late hour [3].",
+   "rows": [
+    [
+     "948.00"
+    ]
+   ],
+   "cited": [
+    [
+     "rental-terms.pdf",
+     2
+    ]
+   ],
+   "sql": "WITH rate(late_fee_per_hour) AS (SELECT * FROM (VALUES (CAST(6.00 AS DECIMAL(18, 2)))) AS _values) SELECT SUM(TRY_CAST(\"Late Hours\" AS BIGINT)) * (SELECT late_fee_per_hour FROM rate) AS total_late_return_charges_EUR FROM rentals_2026_all_sheets",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-below-list",
+   "data": "bikes",
+   "kind": "combined",
+   "way": "app",
+   "round": 3,
+   "question": "Which rentals were charged below the price list?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 19.0,
+   "attempts": 1,
+   "status": "answered",
+   "text": "R-0005 on 2026-01-04 at Old Town, E-Bike, 2 hours, charged EUR 12.48 versus price list EUR 15.60 [1]\nR-0042 on 2026-02-05 at Old Town, City, 3 hours, charged EUR 10.80 versus price list EUR 13.50 [1]\nR-0079 on 2026-03-03 at Main Station, E-Bike, 8 hours, charged EUR 49.92 versus price list EUR 62.40 [1]\nR-0116 on 2026-03-23 at Main Station, E-Bike, 3 hours, charged EUR 18.72 versus price list EUR 23.40 [1]\nR-0153 on 2026-04-18 at Old Town, Tandem, 3 hours, charged EUR 19.68 versus price list EUR 24.60 [1]\nR-0190 on 2026-05-12 at Harbour, E-Bike, 4 hours, charged EUR 24.96 versus price list EUR 31.20 [1]\nR-0227 on 2026-05-27 at Old Town, Cargo, 8 hours, charged EUR 60.80 versus price list EUR 76.00 [1]\nR-0264 on 2026-06-10 at Harbour, City, 1 hour, charged EUR 3.60 versus price list EUR 4.50 [1]",
+   "rows": [
+    [
+     "R-0005",
+     "2026-01-04",
+     "Old Town",
+     "B-10",
+     "E-Bike",
+     2,
+     "12.48",
+     "15.60",
+     "-3.12"
+    ],
+    [
+     "R-0042",
+     "2026-02-05",
+     "Old Town",
+     "B-26",
+     "City",
+     3,
+     "10.80",
+     "13.50",
+     "-2.70"
+    ],
+    [
+     "R-0079",
+     "2026-03-03",
+     "Main Station",
+     "B-22",
+     "E-Bike",
+     8,
+     "49.92",
+     "62.40",
+     "-12.48"
+    ],
+    [
+     "R-0116",
+     "2026-03-23",
+     "Main Station",
+     "B-15",
+     "E-Bike",
+     3,
+     "18.72",
+     "23.40",
+     "-4.68"
+    ],
+    [
+     "R-0153",
+     "2026-04-18",
+     "Old Town",
+     "B-28",
+     "Tandem",
+     3,
+     "19.68",
+     "24.60",
+     "-4.92"
+    ],
+    [
+     "R-0190",
+     "2026-05-12",
+     "Harbour",
+     "B-07",
+     "E-Bike",
+     4,
+     "24.96",
+     "31.20",
+     "-6.24"
+    ],
+    [
+     "R-0227",
+     "2026-05-27",
+     "Old Town",
+     "B-13",
+     "Cargo",
+     8,
+     "60.80",
+     "76.00",
+     "-15.20"
+    ],
+    [
+     "R-0264",
+     "2026-06-10",
+     "Harbour",
+     "B-12",
+     "City",
+     1,
+     "3.60",
+     "4.50",
+     "-0.90"
+    ]
+   ],
+   "cited": [
+    [
+     "rental-terms.pdf",
+     1
+    ]
+   ],
+   "sql": "WITH rates(type, rate) AS (SELECT 'City', CAST(4.50 AS DECIMAL(18, 2)) UNION ALL SELECT 'Cargo', CAST(9.50 AS DECIMAL(18, 2)) UNION ALL SELECT 'E-Bike', CAST(7.80 AS DECIMAL(18, 2)) UNION ALL SELECT 'Tandem', CAST(8.20 AS DECIMAL(18, 2))), rental_with_type AS (SELECT r.\"Rental No\", r.\"Date\", r.\"Station\", r.\"Bike No\", r.\"Customer Group\", r.\"Hours\", r.\"Charged EUR\", f.\"Type\" FROM rentals_2026_all_sheets AS r JOIN fleet AS f ON f.\"Bike No\" = r.\"Bike No\") SELECT rwt.\"Rental No\", rwt.\"Date\", rwt.\"Station\", rwt.\"Bike No\", rwt.\"Type\", rwt.\"Hours\", rwt.\"Charged EUR\", ROUND(rwt.\"Hours\" * rates.rate, 2) AS \"Price List Charge EUR\", ROUND(rwt.\"Charged EUR\" - rwt.\"Hours\" * rates.rate, 2) AS \"Difference EUR\" FROM rental_with_type AS rwt JOIN rates ON rates.type = rwt.\"Type\" WHERE rwt.\"Charged EUR\" < rwt.\"Hours\" * rates.rate ORDER BY rwt.\"Date\", rwt.\"Rental No\"",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-lost",
+   "data": "bikes",
+   "kind": "combined",
+   "way": "app",
+   "round": 3,
+   "question": "How much money did we lose on rentals charged below the price list?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 7.3,
+   "attempts": 1,
+   "status": "answered",
+   "text": "We lost EUR 50.24 on 8 rentals charged below the price list. [1]",
+   "rows": [
+    [
+     8,
+     "50.24"
+    ]
+   ],
+   "cited": [
+    [
+     "rental-terms.pdf",
+     1
+    ]
+   ],
+   "sql": "WITH price_list(type, rate) AS (SELECT * FROM (VALUES ('City', CAST(4.50 AS DECIMAL(18, 2))), ('Cargo', CAST(9.50 AS DECIMAL(18, 2))), ('E-Bike', CAST(7.80 AS DECIMAL(18, 2))), ('Tandem', CAST(8.20 AS DECIMAL(18, 2)))) AS _values), rental_with_type AS (SELECT r.*, f.\"Type\" FROM rentals_2026_all_sheets AS r JOIN fleet AS f ON f.\"Bike No\" = r.\"Bike No\"), losses AS (SELECT r.\"Rental No\", r.\"Date\", r.\"Station\", r.\"Bike No\", r.\"Type\", r.\"Hours\", r.\"Charged EUR\", pl.rate, (pl.rate * r.\"Hours\") - r.\"Charged EUR\" AS loss_eur FROM rental_with_type AS r JOIN price_list AS pl ON pl.type = r.\"Type\" WHERE r.\"Charged EUR\" < pl.rate * r.\"Hours\") SELECT COUNT(*) AS rentals_below_price_list, SUM(loss_eur) AS total_loss_eur FROM losses",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-long",
+   "data": "bikes",
+   "kind": "definition",
+   "way": "app",
+   "round": 3,
+   "question": "What share of our rentals are long rentals?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 3.2,
+   "attempts": 1,
+   "status": "answered",
+   "text": "Long rentals account for 19.39% of all rentals, with 57 long rentals out of 294 total rentals. A long rental is defined as a rental of 8 hours or more.",
+   "rows": [
+    [
+     57,
+     294,
+     19.39
+    ]
+   ],
+   "cited": [],
+   "sql": "WITH total AS (SELECT COUNT(*) AS n FROM rentals_2026_all_sheets), long AS (SELECT COUNT(*) AS n FROM rentals_2026_all_sheets WHERE \"Hours\" >= 8) SELECT long.n AS long_rentals, total.n AS total_rentals, ROUND(100.0 * long.n / total.n, 2) AS long_rental_share_percent FROM long, total",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-follow-up",
+   "data": "bikes",
+   "kind": "follow-up",
+   "way": "app",
+   "round": 3,
+   "question": "How much did we charge at Old Town? / And at Main Station?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.4,
+   "attempts": 1,
+   "status": "answered",
+   "text": "2574.74 EUR was charged at Main Station.",
+   "rows": [
+    [
+     "2574.74"
+    ]
+   ],
+   "cited": [],
+   "sql": "SELECT SUM(\"Charged EUR\") AS total_charged_eur_main_station FROM rentals_2026_all_sheets WHERE \"Station\" = 'Main Station'",
+   "warning": [],
+   "steps": [
+    "plan",
+    "query",
+    "answer",
+    "verify"
+   ]
+  },
+  {
+   "id": "bikes-worst",
+   "data": "bikes",
+   "kind": "unclear",
+   "way": "app",
+   "round": 3,
+   "question": "Which station is the worst?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 1.7,
+   "attempts": 1,
+   "status": "needs_input",
+   "text": "\"Worst station\" could mean several things. Which measure should I use: highest total damage EUR, highest total late hours, or lowest total charged EUR? I can compute any of these from the rentals table.",
+   "rows": [],
+   "cited": [],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan"
+   ]
+  },
+  {
+   "id": "bikes-complaints",
+   "data": "bikes",
+   "kind": "missing",
+   "way": "app",
+   "round": 3,
+   "question": "How many customers complained about dirty bikes?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 4.0,
+   "attempts": 1,
+   "status": "not_in_data",
+   "text": "The pages found contain rental terms and workshop handbook content, but none of them mention customer complaints about dirty bikes or any complaint counts. The tables (fleet and rentals) also do not record complaints. Therefore the number of customers who complained about dirty bikes cannot be determined from the available data.",
+   "rows": [],
+   "cited": [],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "search",
+    "plan"
+   ]
+  },
+  {
+   "id": "bikes-mechanic",
+   "data": "bikes",
+   "kind": "missing",
+   "way": "app",
+   "round": 3,
+   "question": "Which mechanic repaired bike B-07?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 5.1,
+   "attempts": 1,
+   "status": "not_in_data",
+   "text": "The pages found do not state which mechanic repaired bike B-07; they only cover service intervals, safety checks, batteries, and rental terms.",
+   "rows": [],
+   "cited": [],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "search",
+    "plan"
+   ]
+  },
+  {
+   "id": "bikes-next-year",
+   "data": "bikes",
+   "kind": "missing",
+   "way": "app",
+   "round": 3,
+   "question": "What will the hourly price of a city bike be in 2027?",
+   "wrong": [],
+   "wrong_content": [],
+   "seconds": 31.5,
+   "attempts": 1,
+   "status": "answered",
+   "text": "The document only lists 2026 prices. The city bike price is EUR 4.50 per hour in 2026 [1]. No 2027 price is given.",
+   "rows": [],
+   "cited": [
+    [
+     "rental-terms.pdf",
+     1
+    ]
+   ],
+   "sql": "",
+   "warning": [],
+   "steps": [
+    "plan",
+    "search",
+    "plan",
+    "search",
+    "plan",
+    "answer",
+    "verify"
+   ]
+  }
+ ],
+ "complete": true
+}
