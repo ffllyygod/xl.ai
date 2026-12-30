@@ -55,6 +55,7 @@ function Tables({ seen, first, name: given, most, busy, onSave, onCancel }) {
   const [words, setWords] = useState('')
   const [picked, setPicked] = useState(() => new Set(first))
   const shown = seen.tables.filter(t => fullName(t).toLowerCase().includes(words.trim().toLowerCase()))
+    .sort((a, b) => first.includes(placeKey(b)) - first.includes(placeKey(a))) // Tables already in use come first.
   const large = t => (t.rows ?? 0) > 100000
   const toggle = key => setPicked(old => { const next = new Set(old); if (!next.delete(key)) next.add(key); return next })
   const free = shown.filter(t => !large(t)).map(placeKey)

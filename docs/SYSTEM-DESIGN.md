@@ -13,7 +13,7 @@ decisions with their costs. [EVALS.md](EVALS.md) shows how often it is right.
 | Feel quick | First progress at once, first words within seconds |
 | Survive a slow or absent model | Fall back in steps, never hang |
 
-Not a goal today: files above 4 MB, scanned documents, live database connections, writing data back.
+Not a goal today: files above 4 MB, scanned documents, tables above 100,000 rows, writing data back.
 
 ## The parts
 
@@ -28,6 +28,7 @@ flowchart LR
     A -->|public keys| C[Clerk<br>login]
     A --> P[(Postgres on Neon<br>files, passages, conversations,<br>limits, saved answers, records)]
     G --> P
+    X[(Customer's Postgres<br>read-only)] -->|chosen tables, live| A
     G -->|column names, up to 50 rows,<br>matching passages| L[Language model<br>NVIDIA API]
 ```
 
@@ -38,7 +39,8 @@ between instances, because its state is in Postgres.
 
 1. **Limits.** Counters in Postgres hold across all instances. A visitor has a limit, and so has everyone together.
 2. **Saved answer.** In the demo, a question asked before is answered from the checked answer, without the model.
-3. **Load.** The workspace's tables go into a new in-memory DuckDB, which is then locked: no files, no network, no settings.
+3. **Load.** Only the sources chosen for this question are used. Tables from a connected database are read now, in one read-only transaction.
+   Everything goes into a new in-memory DuckDB, which is then locked: no files, no network, no settings.
 4. **Plan (model).** It sees column names and document names, and picks one action: search, query, ask back, or decline.
 5. **Search.** Postgres full-text search returns up to 10 passages per round, at most two rounds.
 6. **Query.** The SQL is parsed, checked against a list of allowed functions and tables, and rebuilt from the parsed form. A value that
@@ -87,7 +89,7 @@ What this says:
 |---|---|---|---|
 | 1 | Model provider | 12 questions a minute for everyone | A question needs 2 to 6 calls. The trial key refuses after a few calls at the same time |
 | 2 | Database connections | 6 per instance | Reads are short, but many instances add up |
-| 3 | Memory for tables | 12 MB of files per workspace | Tables are loaded for every question |
+| 3 | Memory for tables | 12 MB of files per workspace, about 40 MB read from databases | Tables are loaded for every question |
 | 4 | Processor | About 0.1 s per question | Only matters after the first three are solved |
 
 So the first money goes to the model provider, not to more servers.
@@ -109,7 +111,7 @@ So the first money goes to the model provider, not to more servers.
 - Uploads go straight to object storage. A queue reads them in the background, because a large PDF does not fit in one request.
 - Search by meaning next to search by words, for thousands of documents. For the 7 demo documents, words are enough. It has to win
   on a set of questions with known pages before it goes in.
-- Large tables stay in the company's own warehouse. The SQL check stays, the dialect and the connection change.
+- Large tables stay in the company's own database or warehouse. Today a connected table is read in full, up to 100,000 rows. The SQL check stays, the dialect and the connection change.
 - Every query runs in a sandbox of its own. SQL sent through MCP already gets a separate process with hard limits. Queries written by the model still
   run inside the server, in the locked engine.
 - Database split by workspace. Every table already leads back to a workspace, and no query crosses two.
@@ -131,6 +133,7 @@ checked demo answers are used again. The average number of tokens is on the [liv
 | Query is wrong | Error goes back to the model, at most twice | "I could not work this out" |
 | Figure is in no source | Written again once | The answer with a warning |
 | Instruction hidden in a file | The model can only read, its output is checked, no tool has side effects | At worst a wrong text with a warning |
+| A connected database is down or slow | Stops after 25 seconds | What is wrong with which database. Questions about other sources still work |
 | Postgres is down | The demo still answers questions about tables | No documents, no private workspace |
 | Instance stops | State is in Postgres, saved when the question ends | The question has to be asked again |
 | New version changes an answer | Saved answers belong to one version of code, files and model | Nothing |

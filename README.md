@@ -11,6 +11,8 @@ The contract prices are in PDFs and the charges are in a spreadsheet. xl.ai read
 ## What it does
 
 - **Combines files.** One question can use several tables, contracts and policies.
+- **Reads your Postgres database.** Connect it once, choose tables, and every question reads them as they are at that moment. It never writes to them.
+- **Uses only the sources you pick.** Choose files and tables next to the question box.
 - **Calculates with a database.** The model writes a query and DuckDB runs it over every row. The model never does the arithmetic.
 - **Checks its own answers.** Code looks up every figure and page number in the sources. A figure that is in none of them gets a warning.
 - **Asks when a question is unclear.** "Which supplier is the best?" gets a question back, not a guess.
@@ -31,6 +33,7 @@ In the latest full test, 97% of 135 answers were right. The same model without t
 | Tracing | Time, tokens and failures of every step, without storing the question or the answer | [`trace.py`](backend/xlai/trace.py), [live page](https://xl-ai.vercel.app/system) |
 | Failing well | A deadline and a second attempt for each model call, then rows without a summary, exact totals or a saved demo answer | [`llm.py`](backend/xlai/llm.py), [`saved.py`](backend/xlai/saved.py) |
 | Load | One process finished 100 questions at the same time and added about 2 s, with a simulated model and a local database | [System design](docs/SYSTEM-DESIGN.md) |
+| Customer databases | The login is encrypted for one workspace. Only fixed queries run there, in a read-only transaction, over a checked public address | [`databases.py`](backend/xlai/databases.py) |
 | Separation | The workspace comes from a verified token or key. Tests try to cross from one account to another | [`store.py`](backend/xlai/store.py) |
 
 **Not ready for company data yet.** The hosted model is a trial for invented or public files only. The [architecture page](docs/ARCHITECTURE.md) lists what a pilot needs.
@@ -84,6 +87,8 @@ For your own files, create a key in the workspace under "Connect an assistant". 
 
 Sign in at `/workspace` and add CSV, TSV, XLSX, PDF, TXT or MD files: 4 MB each, 20 files and 12 MB in total. Members of a Clerk organization share one workspace. Everyone else has their own.
 
+- **Databases:** an admin connects up to 3 Postgres databases and chooses up to 20 tables of each. A table may have up to 100,000 rows, and a view can stand in for a larger one. See [below](#connect-a-postgres-database).
+- **Sources:** "Answer from" next to the question box limits a question to some files and tables. The server applies it to tables and document search, and the answer says what it was limited to.
 - **Workbooks:** up to 60 visible sheets. Column names may sit below a title. Sheets with the same columns, such as one per month, are combined into one table with a `sheet_name` column. A sheet that cannot be read is skipped, and the upload says why.
 - **Definitions:** a term and its meaning, such as "net revenue: revenue minus refunds". The model is told to use it whenever a question contains the term, and its numbers count as given in the check of the answer.
 - **Reports:** a saved question with its query, never its rows. A run skips the planning, reads the current files and describes the new result. The question is planned again if the query no longer fits, a document value has changed, or a definition it used has changed.
@@ -94,7 +99,19 @@ Sign in at `/workspace` and add CSV, TSV, XLSX, PDF, TXT or MD files: 4 MB each,
 - **Deletion:** removing a file deletes its rows, its pages, the reports that use it and all conversations of the workspace, because conversations quote them. Replacing a file keeps the reports. Workspaces unused for 30 days become eligible for automatic deletion.
 - **Limits:** counted in Postgres, so they hold across server instances. The numbers are at the top of `backend/xlai/limits.py`.
 
-**Use invented or public files only.** The hosted model is an NVIDIA trial. Its terms forbid confidential, personal and financial data, and NVIDIA may use what it receives. A pilot with real company data needs a paid model provider first.
+**Use invented or public data only.** The hosted model is an NVIDIA trial. Its terms forbid confidential, personal and financial data, and NVIDIA may use what it receives. A pilot with real company data needs a paid model provider first.
+
+### Connect a Postgres database
+
+Paste the address, or enter host, user and password one by one, then tick the tables. Nothing is exported, and no copy of the rows is kept except a preview of 50 per table.
+
+- **What runs in your database:** a few fixed queries that list tables and read the chosen ones. SQL written by the model never reaches it. That SQL runs in DuckDB on the rows that were read, behind the same guard as for files.
+- **Read-only:** every connection opens a read-only transaction. A login that could write gets a warning, and the page shows the commands that create one that can only read.
+- **The login** is encrypted with AES-256-GCM. The key is in the server's settings, not in the database, and it opens a login only for the workspace that saved it. It is never shown again.
+- **The connection** needs TLS and a public address. Private networks are refused. If a server cannot prove its name with a public certificate, an admin has to decide before the password is sent.
+- **Not possible yet:** tables above 100,000 rows, databases behind a firewall that allows only fixed addresses, and databases other than Postgres.
+
+A server offers this once `CONNECTIONS_KEY` is set. Losing the key means that every database has to be connected again.
 
 ## What to know
 
