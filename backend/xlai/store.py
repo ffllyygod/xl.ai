@@ -21,6 +21,7 @@ PREVIEW = 50
 MAX_DEFINITIONS = 40
 MAX_REPORTS = 50
 MAX_KEYS = 10
+MAX_CONNECTIONS = 3
 KEEP_KEYS = "90 days"
 
 
@@ -72,7 +73,8 @@ class Store:
             row = await (await db.execute(
                 "INSERT INTO sources (workspace_id, name, content, pages, size) VALUES (%s, %s, %s, %s, %s) RETURNING id",
                 (workspace, upload.name, content if upload.pages else b"", upload.pages, upload.size))).fetchone()
-            taken = await (await db.execute("SELECT name FROM tables WHERE workspace_id = %s", (workspace,))).fetchall()
+            taken = await (await db.execute("SELECT name FROM tables WHERE workspace_id = %s UNION SELECT name FROM connected_tables WHERE workspace_id = %s",
+                                             (workspace, workspace))).fetchall()
             async with db.cursor() as cursor:
                 await cursor.executemany(
                     "INSERT INTO passages (source_id, source_name, page, text) VALUES (%s, %s, %s, %s)",
@@ -122,16 +124,16 @@ class Store:
     async def table_list(self, workspace):
         async with self.pool.connection() as db:
             return await (await db.execute(
-                "SELECT t.name, label, headers, types, row_count, preview FROM tables t JOIN sources s ON s.id = t.source_id "
+                "SELECT t.name, label, headers, types, row_count, preview, s.id::text AS source FROM tables t JOIN sources s ON s.id = t.source_id "
                 "WHERE t.workspace_id = %s ORDER BY s.name, t.id",
                 (workspace,))).fetchall()
 
-    async def tables(self, workspace):
-        """All rows of all tables, ready for the engine."""
+    async def tables(self, workspace, sources=None):
+        """All rows of all tables, or of those that come from the given files, ready for the engine."""
         async with self.pool.connection() as db:
             found = await (await db.execute(
                 "SELECT t.name, label, headers, types, csv, s.name AS file FROM tables t JOIN sources s ON s.id = t.source_id "
-                "WHERE t.workspace_id = %s ORDER BY t.id", (workspace,))).fetchall()
+                "WHERE t.workspace_id = %s AND (%s::text[] IS NULL OR s.id::text = ANY(%s)) ORDER BY t.id", (workspace, sources, sources))).fetchall()
         # The label of a sheet is "file, sheet". A workbook with one sheet is labelled like any other file.
         return [Table(t["name"], t["label"], t["headers"], t["types"], list(csv.reader(io.StringIO(t["csv"], newline=""))),
                       t["file"], t["label"][len(t["file"]) + 2:]) for t in found]
@@ -166,7 +168,7 @@ class Store:
     async def use_report(self, workspace, id):
         async with self.pool.connection() as db:
             return await (await db.execute("UPDATE reports SET ran_at = now() WHERE workspace_id = %s AND id = %s "
-                                           "RETURNING question, sql, searches, definitions", (workspace, id))).fetchone()
+                                           "RETURNING question, sql, searches, definitions, files", (workspace, id))).fetchone()
 
     async def remove_report(self, workspace, id):
         return await self._remove(workspace, "reports", id)
@@ -185,8 +187,8 @@ class Store:
         async with self.pool.connection() as db:
             return (await db.execute(f"DELETE FROM {table} WHERE workspace_id = %s AND id = %s", (workspace, id))).rowcount > 0
 
-    async def search(self, workspace, queries, limit=10):
-        """Full-text search. Any word may match; results from several queries are merged by rank."""
+    async def search(self, workspace, queries, limit=10, names=None):
+        """Full-text search, in all documents or in those with the given names. Any word may match; results from several queries are merged by rank."""
         scores, rows = {}, {}
         async with self.pool.connection() as db:
             for query in queries:
@@ -195,14 +197,84 @@ class Store:
                     WITH q AS (SELECT replace(plainto_tsquery('english', %s)::text, '&', '|')::tsquery AS words)
                     SELECT p.id, p.source_name AS name, p.page, p.text
                     FROM passages p JOIN sources s ON s.id = p.source_id, q
-                    WHERE s.workspace_id = %s AND p.search @@ q.words
+                    WHERE s.workspace_id = %s AND p.search @@ q.words AND (%s::text[] IS NULL OR s.name = ANY(%s))
                     ORDER BY ts_rank_cd(p.search, q.words) DESC, p.id LIMIT %s
-                    """, (query[:300], workspace, limit))).fetchall()
+                    """, (query[:300], workspace, names, names, limit))).fetchall()
                 for rank, row in enumerate(found):
                     rows[row["id"]] = row
                     scores[row["id"]] = scores.get(row["id"], 0) + 1 / (60 + rank)
         best = sorted(scores, key=lambda key: (-scores[key], key))[:limit]
         return [{k: rows[key][k] for k in ("name", "page", "text")} for key in best]
+
+    async def connections(self, workspace):
+        """Connected databases with their tables, for showing. Never with the address."""
+        async with self.pool.connection() as db:
+            found = await (await db.execute("SELECT id::text, name, host, verified, can_write, created_at FROM connections WHERE workspace_id = %s ORDER BY lower(name)",
+                                            (workspace,))).fetchall()
+            tables = await (await db.execute("SELECT id::text, connection_id::text AS connection, name, schema_name AS schema, table_name AS table, headers, types, "
+                                             "row_count, preview, read_at FROM connected_tables WHERE workspace_id = %s ORDER BY schema_name <> 'public', schema_name, table_name",
+                                             (workspace,))).fetchall()
+        return [{**c, "tables": [t for t in tables if t["connection"] == c["id"]]} for c in found]
+
+    async def connection(self, workspace, id):
+        async with self.pool.connection() as db:
+            return await (await db.execute("SELECT id::text, name, secret, verified FROM connections WHERE workspace_id = %s AND id = %s",
+                                           (workspace, id))).fetchone()
+
+    async def to_read(self, workspace):
+        """What is needed to read every connected table: per database its encrypted address and its tables."""
+        async with self.pool.connection() as db:
+            return await (await db.execute(
+                "SELECT c.name, c.secret, c.verified, jsonb_agg(jsonb_build_object('id', t.id, 'schema', t.schema_name, 'table', t.table_name, 'name', t.name) "
+                "ORDER BY t.name) AS tables FROM connections c JOIN connected_tables t ON t.connection_id = c.id WHERE c.workspace_id = %s "
+                "GROUP BY c.id ORDER BY lower(c.name)", (workspace,))).fetchall()
+
+    async def add_connection(self, workspace, name, host, secret, verified, can_write, user, tables):
+        """`tables` holds pairs of (schema, table name) and the Table that was read."""
+        async with self.pool.connection() as db, db.transaction():
+            await db.execute("INSERT INTO workspaces (id) VALUES (%s) ON CONFLICT (id) DO UPDATE SET used_at = now()", (workspace,))
+            held = await (await db.execute("SELECT count(*) AS n, bool_or(lower(name) = lower(%s)) AS taken FROM connections WHERE workspace_id = %s",
+                                           (name, workspace))).fetchone()
+            if held["taken"] or await (await db.execute("SELECT 1 FROM sources WHERE workspace_id = %s AND lower(name) = lower(%s)", (workspace, name))).fetchone():
+                raise WorkspaceFull(f"{name} is already used in this workspace. Choose another name.")
+            if held["n"] >= MAX_CONNECTIONS:
+                raise WorkspaceFull(f"A workspace holds {MAX_CONNECTIONS} databases. Remove one first.")
+            row = await (await db.execute("INSERT INTO connections (workspace_id, name, host, secret, verified, can_write, made_by) "
+                                          "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id::text",
+                                          (workspace, name, host, secret, verified, can_write, user))).fetchone()
+            await self._put_tables(db, workspace, row["id"], tables)
+        return row["id"]
+
+    async def change_tables(self, workspace, id, tables):
+        """Replace the chosen tables. Conversations may quote those that left, so they go. Reports stay, as for a replaced file."""
+        async with self.pool.connection() as db, db.transaction():
+            await db.execute("UPDATE workspaces SET used_at = now() WHERE id = %s", (workspace,))
+            if not await (await db.execute("SELECT 1 FROM connections WHERE workspace_id = %s AND id = %s", (workspace, id))).fetchone():
+                return False
+            await db.execute("DELETE FROM connected_tables WHERE workspace_id = %s AND connection_id = %s", (workspace, id))
+            await self._put_tables(db, workspace, id, tables)
+            await self._forget_all(db, workspace)
+        return True
+
+    async def _put_tables(self, db, workspace, id, tables):
+        taken = await (await db.execute("SELECT name FROM tables WHERE workspace_id = %s UNION SELECT name FROM connected_tables WHERE workspace_id = %s",
+                                        (workspace, workspace))).fetchall()
+        named = unique_names([table for _, table in tables], {t["name"] for t in taken})
+        async with db.cursor() as cursor:
+            await cursor.executemany(
+                "INSERT INTO connected_tables (connection_id, workspace_id, name, schema_name, table_name, headers, types, row_count, preview) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                [(id, workspace, t.name, *place, t.headers, t.types, len(t.rows), Jsonb(t.rows[:PREVIEW])) for (place, _), t in zip(tables, named)])
+
+    async def remove_connection(self, workspace, id):
+        """Forget a database: its address, the previews, and the conversations and reports that may quote it."""
+        async with self.pool.connection() as db, db.transaction():
+            await db.execute("UPDATE workspaces SET used_at = now() WHERE id = %s", (workspace,))
+            gone = await (await db.execute("DELETE FROM connections WHERE workspace_id = %s AND id = %s RETURNING name", (workspace, id))).fetchone()
+            if gone:
+                await db.execute("DELETE FROM reports WHERE workspace_id = %s AND %s = ANY(files)", (workspace, gone["name"]))
+                await self._forget_all(db, workspace)
+        return gone is not None
 
     async def keys(self, workspace):
         async with self.pool.connection() as db:

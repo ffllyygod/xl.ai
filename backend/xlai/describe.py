@@ -11,7 +11,7 @@ def column(name, kind, values, rows):
     distinct = set(values)
     if kind == "VARCHAR" and 0 < len(distinct) <= 12 and max(map(len, distinct)) <= 60:
         described["values"] = sorted(distinct)
-    elif kind == "DATE" and values:
+    elif kind in ("DATE", "TIMESTAMP") and values:
         described["range"] = [min(values), max(values)]
     return described
 

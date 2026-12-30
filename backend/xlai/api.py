@@ -4,6 +4,7 @@ import logging
 import os
 import time
 import random
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated
@@ -18,15 +19,16 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from pydantic import BaseModel, Field, StringConstraints
 from starlette.routing import Route
 
-from . import exact, saved
+from . import databases, exact, saved
 from .assistants import Desk, Endpoint, Refused, key_hash, new_key
 from .auth import Login, LoginUnavailable, Member, NotSignedIn
+from .databases import ConnectionFailed
 from .documents import read_pages
 from .graph import Context, ask, build, is_new, remember
 from .files import read_file
-from .limits import MemoryCounter, anonymous, lookup_rules, question_rules, refusal, upload_rules
+from .limits import MemoryCounter, anonymous, connection_rules, lookup_rules, question_rules, refusal, upload_rules
 from .llm import Model, ModelUnavailable
-from .store import MAX_FILES, MAX_WORKSPACE_BYTES, SharedCounter, Store, WorkspaceFull, pool
+from .store import MAX_CONNECTIONS, MAX_FILES, MAX_WORKSPACE_BYTES, SharedCounter, Store, WorkspaceFull, pool
 from .tables import MAX_BYTES, Engine, read_table
 from .suggest import questions
 from .trace import Trace
@@ -53,12 +55,15 @@ TABLE_QUESTIONS = [
     "Which invoices were paid more than 10 days late?",
     "What share of spend goes to each country?",
 ]
+GONE = "The sources you chose are no longer there. Choose again."
 EXACT_QUESTIONS = ["Total of total_eur", "Average of unit_price_eur", "Highest quantity", "Missing paid_date"]
 
 
 class Question(BaseModel):
     question: str = Field(min_length=2, max_length=500)
     thread: UUID = Field(default_factory=uuid4)
+    # The sources this question may use, by the ids that came with the workspace. Left out means all of them.
+    sources: list[Annotated[str, StringConstraints(max_length=120)]] | None = Field(None, min_length=1, max_length=100)
 
 
 def _text(most):
@@ -80,6 +85,23 @@ class Report(BaseModel):
     files: list[_text(120)] = Field(max_length=20)
 
 
+class Address(BaseModel):
+    address: _text(2000)
+
+
+class Place(BaseModel):
+    schema_name: _text(63) = Field(alias="schema")
+    name: _text(63)
+
+
+class Places(BaseModel):
+    tables: list[Place] = Field(min_length=1, max_length=databases.MAX_TABLES)
+
+
+class NewConnection(Address, Places):
+    name: _text(60)
+
+
 class NewKey(BaseModel):
     name: _text(60)
 
@@ -98,6 +120,8 @@ class Asked:
     documents: list
     definitions: list = field(default_factory=list)
     report: dict | None = None
+    chosen: bool = False  # Whether the reader left some sources out.
+    live: Callable | None = None  # Reads the tables of connected databases, once the answer has begun.
     key: str | None = None  # Under this key the answer may be shown to others who ask the same. None means never.
     found: dict | None = None  # The answer saved under that key.
     down: Exception | None = None  # The database error met so far, so that nobody waits for the same timeout twice.
@@ -136,9 +160,14 @@ def _login():
     return login
 
 
-def _described(name, label, count, headers, types, preview):
+def _described(name, label, count, headers, types, preview, **more):
     return {"name": name, "file": label, "rows": count, "preview": preview,
-            "columns": [{"name": h, "type": k} for h, k in zip(headers, types)]}
+            "columns": [{"name": h, "type": k} for h, k in zip(headers, types)], **more}
+
+
+def _source(id, name, kind, group="Files"):
+    """One thing that a question can use or leave out: a file, or a table of a connected database."""
+    return {"id": id, "name": name, "kind": kind, "group": group}
 
 
 def _outline(documents):
@@ -179,7 +208,7 @@ def create_app(model=None, counter=None, database=None, login=None):
             return
 
         async def search(queries):
-            return await ready.store.search(asked.workspace, queries)
+            return await ready.store.search(asked.workspace, queries, names=[d["name"] for d in asked.documents] if asked.chosen else None)
 
         engine = await asyncio.to_thread(Engine, asked.tables)
         try:
@@ -196,6 +225,13 @@ def create_app(model=None, counter=None, database=None, login=None):
         try:
             if asked.down:
                 raise asked.down
+            if asked.live:
+                yield {"type": "step", "id": "database", "label": "Reading your database"}
+                try:
+                    asked.tables = [*asked.tables, *await asked.live()]
+                except ConnectionFailed as error:
+                    yield {"type": "error", "message": str(error)}
+                    return
             if model is None:
                 raise ModelUnavailable("NotConfigured")
             async for event in model_events(asked):
@@ -294,7 +330,8 @@ def create_app(model=None, counter=None, database=None, login=None):
     def demo():
         tables = [_described(t.name, t.source, len(t.rows), t.headers, t.types, t.rows[:50]) for t in DEMO]
         suggested = [*(DOCUMENT_QUESTIONS if database else []), *TABLE_QUESTIONS] if model else EXACT_QUESTIONS
-        return {"tables": tables, "documents": DOCUMENTS, "questions": suggested, "definitions": DEMO_DEFINITIONS,
+        sources = [*(_source(t.source, t.source, "table") for t in DEMO), *(_source(d["name"], d["name"], "document") for d in DOCUMENTS if database)]
+        return {"tables": tables, "documents": DOCUMENTS, "questions": suggested, "definitions": DEMO_DEFINITIONS, "sources": sources,
                 "model": model is not None}
 
     @app.get("/api/demo/files/{name}")
@@ -318,18 +355,23 @@ def create_app(model=None, counter=None, database=None, login=None):
 
     # Limits and login run as dependencies: once a stream has started, its status code can no longer change.
     async def demo_question(request: Request, body: Question):
-        return await demo_asked(visitor(request), body.question.strip(), str(body.thread))
+        return await demo_asked(visitor(request), body.question.strip(), str(body.thread), body.sources)
 
     def visitor(request):
         address = request.headers.get("x-real-ip") or (request.client.host if request.client else "unknown")
         return anonymous(address, database or "local")
 
-    async def demo_asked(who, question, thread):
+    async def demo_asked(who, question, thread, sources=None):
         own, *shared = question_rules(visitor=who)
         await within([own])
-        documents = _outline(DOCUMENTS) if database else []
-        asked = Asked(question, thread, DEMO_WORKSPACE, DEMO, documents, DEMO_DEFINITIONS)
-        await recall(asked)
+        tables, documents = DEMO, _outline(DOCUMENTS) if database else []
+        if sources is not None:
+            tables, documents = [t for t in tables if t.source in sources], [d for d in documents if d["name"] in sources]
+            if not (tables or documents):
+                raise HTTPException(422, GONE)
+        asked = Asked(question, thread, DEMO_WORKSPACE, tables, documents, DEMO_DEFINITIONS, chosen=sources is not None)
+        if not asked.chosen:  # Saved answers are about all sources.
+            await recall(asked)
         if not asked.found:  # The shared limits protect the model provider, which a saved answer does not need.
             await within(shared)
         return asked
@@ -365,12 +407,20 @@ def create_app(model=None, counter=None, database=None, login=None):
     @private.get("")
     async def workspace(member: SignedIn):
         saved = await store()
-        files, tables, documents, definitions, reports, keys = await asyncio.gather(*(read(member.workspace) for read in (
-            saved.files, saved.table_list, saved.documents, saved.definitions, saved.reports, saved.keys)))
+        files, tables, documents, definitions, reports, keys, connections = await asyncio.gather(*(read(member.workspace) for read in (
+            saved.files, saved.table_list, saved.documents, saved.definitions, saved.reports, saved.keys, saved.connections)))
+        live = [{**t, "label": databases.full_name(t["schema"], t["table"]), "database": c["name"]} for c in connections for t in c["tables"]]
         return {"files": files, "documents": documents, "definitions": definitions, "reports": reports, "keys": [{**k, "made_by": "you" if k["made_by"] == member.user else "another admin"} for k in keys], "admin": member.admin,
-                "tables": [_described(t["name"], t["label"], t["row_count"], t["headers"], t["types"], t["preview"]) for t in tables],
-                "limits": {"files": MAX_FILES, "bytes": MAX_WORKSPACE_BYTES, "file_bytes": MAX_BYTES},
-                "questions": questions(tables, documents)}
+                "tables": [_described(t["name"], t["label"], t["row_count"], t["headers"], t["types"], t["preview"], source=t["source"]) for t in tables]
+                    + [_described(t["name"], t["label"], t["row_count"], t["headers"], t["types"], t["preview"], source=t["id"],
+                                  database=t["database"], read_at=t["read_at"]) for t in live],
+                "connections": [{key: c[key] for key in ("id", "name", "host", "verified", "can_write")}
+                                | {"tables": [{"schema": t["schema"], "name": t["table"]} for t in c["tables"]]} for c in connections],
+                "sources": [_source(f["id"], f["name"], "document" if f["pages"] else "table") for f in files]
+                    + [_source(t["id"], t["label"], "table", t["database"]) for t in live],
+                "limits": {"files": MAX_FILES, "bytes": MAX_WORKSPACE_BYTES, "file_bytes": MAX_BYTES,
+                           "connections": MAX_CONNECTIONS if databases.available() else 0, "tables": databases.MAX_TABLES},
+                "questions": questions([*tables, *live], documents)}
 
     @private.delete("", status_code=204)
     async def delete_workspace(member: SignedIn):
@@ -406,6 +456,76 @@ def create_app(model=None, counter=None, database=None, login=None):
     async def delete_file(id: UUID, member: SignedIn):
         if not await (await store()).remove_file(member.workspace, id):
             raise HTTPException(404, "This file was already removed.")
+
+    # ---- Connected databases. The address goes in once and never comes out again. ----
+
+    async def reaching_out(member: SignedIn):
+        if not member.admin:
+            raise HTTPException(403, "Only an admin of the organization can change database connections.")
+        if not databases.available():
+            raise HTTPException(503, "Databases cannot be connected on this server yet.")
+        await within(connection_rules(member))
+
+    Reaching = [Depends(reaching_out)]
+
+    async def opened(member, id):
+        found = await (await store()).connection(member.workspace, id)
+        if not found:
+            raise HTTPException(404, "This connection was already removed.")
+        return found, databases.unseal(found["secret"], member.workspace)
+
+    async def chosen_tables(target, seen, name, places):
+        """Read the chosen tables once, so that whatever does not fit is said now and not with the first question."""
+        listed = {(t["schema"], t["name"]) for t in seen["tables"]}
+        wanted = list(dict.fromkeys((p.schema_name, p.name) for p in places))
+        if gone := [databases.full_name(*place) for place in wanted if place not in listed]:
+            raise ConnectionFailed(f"There is no readable table {', '.join(gone)}.")
+        found = await databases.read(target, seen["verified"], name, [
+            {"schema": schema, "table": table, "name": databases.short_name(schema, table)} for schema, table in wanted])
+        return list(zip(wanted, found))
+
+    @private.post("/connections/look", dependencies=Reaching)
+    async def look_at_database(body: Address):
+        target = databases.parse(body.address)
+        return {"database": target.database, **await databases.look(target)}
+
+    @private.post("/connections", status_code=201, dependencies=Reaching)
+    async def add_connection(body: NewConnection, member: SignedIn):
+        target = databases.parse(body.address)
+        seen = await databases.look(target)
+        tables = await chosen_tables(target, seen, body.name, body.tables)
+        id = await (await store()).add_connection(member.workspace, body.name, target.host, databases.seal(target, member.workspace),
+                                                  seen["verified"], seen["can_write"], member.user, tables)
+        return {"id": id}
+
+    @private.get("/connections/{id}/tables", dependencies=Reaching)
+    async def connection_tables(id: UUID, member: SignedIn):
+        found, target = await opened(member, id)
+        return await databases.look(target, found["verified"])
+
+    @private.put("/connections/{id}/tables", status_code=204, dependencies=Reaching)
+    async def change_connection(id: UUID, body: Places, member: SignedIn):
+        found, target = await opened(member, id)
+        tables = await chosen_tables(target, await databases.look(target, found["verified"]), found["name"], body.tables)
+        if not await (await store()).change_tables(member.workspace, id, tables):
+            raise HTTPException(404, "This connection was already removed.")
+
+    @private.delete("/connections/{id}", status_code=204)
+    async def delete_connection(id: UUID, member: SignedIn):
+        if not member.admin:
+            raise HTTPException(403, "Only an admin of the organization can change database connections.")
+        if not await (await store()).remove_connection(member.workspace, id):
+            raise HTTPException(404, "This connection was already removed.")
+
+    async def live_tables(workspace, wanted):
+        """Read connected tables as they are now. `wanted` comes from the store."""
+        async def one(connection):
+            try:
+                target = databases.unseal(connection["secret"], workspace)
+                return await databases.read(target, connection["verified"], connection["name"], connection["tables"])
+            except ConnectionFailed as error:
+                raise ConnectionFailed(f"{connection['name']}: {error}") from None
+        return [table for tables in await asyncio.gather(*map(one, wanted)) for table in tables]
 
     @private.post("/definitions", status_code=204)
     async def define(body: Definition, member: SignedIn):
@@ -467,9 +587,13 @@ def create_app(model=None, counter=None, database=None, login=None):
         member = Member(f"key {owner['id']}", owner["workspace"], False)
 
         async def sources():
-            tables, documents, definitions = await asyncio.gather(*(read(member.workspace) for read in (
-                ready.store.tables, ready.store.documents, ready.store.definitions)))
-            return tables, _outline(documents), _terms(definitions)
+            tables, documents, definitions, wanted = await asyncio.gather(*(read(member.workspace) for read in (
+                ready.store.tables, ready.store.documents, ready.store.definitions, ready.store.to_read)))
+            try:
+                live = await live_tables(member.workspace, wanted)
+            except ConnectionFailed as error:
+                raise Refused(str(error)) from None
+            return [*tables, *live], _outline(documents), _terms(definitions)
 
         async def ask_events(question, thread):
             await within(question_rules(member=member))
@@ -500,7 +624,7 @@ def create_app(model=None, counter=None, database=None, login=None):
 
     @private.post("/ask", response_class=EventSourceResponse, dependencies=[Depends(member_allowed)])
     async def ask_workspace(body: Question, member: SignedIn):
-        async for event in from_workspace(member.workspace, body.thread, body.question.strip()):
+        async for event in from_workspace(member.workspace, body.thread, body.question.strip(), chosen=body.sources):
             yield _sse(event)
 
     @private.post("/reports/{id}/ask", response_class=EventSourceResponse, dependencies=[Depends(member_allowed)])
@@ -508,19 +632,24 @@ def create_app(model=None, counter=None, database=None, login=None):
         async for event in from_workspace(member.workspace, body.thread, report=id):
             yield _sse(event)
 
-    async def from_workspace(workspace, thread, question="", report=None):
+    async def from_workspace(workspace, thread, question="", report=None, chosen=None):
         try:
             saved = await store()
-            tables, documents, definitions = await asyncio.gather(
-                saved.tables(workspace), saved.documents(workspace), saved.definitions(workspace))
+            tables, documents, definitions, wanted = await asyncio.gather(
+                saved.tables(workspace, chosen), saved.documents(workspace), saved.definitions(workspace), saved.to_read(workspace))
             if report and not (report := await saved.use_report(workspace, report)):
                 yield {"type": "error", "message": "This report was removed."}
                 return
         except psycopg.Error as error:
             log.error("database unavailable: %s", type(error).__name__)
-            tables, documents = None, None
-        if tables is None or not (tables or documents):
-            message = "Add a file first." if tables is not None else "Your files could not be loaded. Please try again."
+            tables, documents, wanted = None, None, None
+        if report and wanted:  # A report needs only its own databases. Another one that is down must not stop it.
+            wanted = [c for c in wanted if c["name"] in report["files"]]
+        if chosen is not None and tables is not None:
+            documents = [d for d in documents if d["id"] in chosen]
+            wanted = [{**c, "tables": left} for c in wanted if (left := [t for t in c["tables"] if t["id"] in chosen])]
+        if tables is None or not (tables or documents or wanted):
+            message = "Your files could not be loaded. Please try again." if tables is None else GONE if chosen is not None else "Add a file first."
             yield {"type": "error", "message": message}
             return
         documents, definitions = _outline(documents), _terms(definitions)
@@ -529,8 +658,13 @@ def create_app(model=None, counter=None, database=None, login=None):
             # The saved query follows the definitions of its day. If one has changed, the question is planned again.
             same = all(d in definitions for d in report["definitions"])
             report = {"searches": report["searches"], "sql": report["sql"] if same else "", "used": report["definitions"] if same else []}
-        async for event in told(Asked(question, str(thread), workspace, tables, documents, definitions, report)):
+        live = (lambda: live_tables(workspace, wanted)) if wanted else None
+        async for event in told(Asked(question, str(thread), workspace, tables, documents, definitions, report, chosen is not None, live)):
             yield event
+
+    @app.exception_handler(ConnectionFailed)
+    async def not_connected(_, error):
+        return JSONResponse({"detail": str(error)}, 422)
 
     @app.exception_handler(WorkspaceFull)
     async def full(_, error):
