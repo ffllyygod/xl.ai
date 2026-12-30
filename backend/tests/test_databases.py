@@ -82,6 +82,20 @@ class AddressTests(unittest.TestCase):
                              ("8.8.8.8", "db.example.com", mode, "", "scram-sha-256"))
             self.assertNotIn("8.8.8.8", str(caught.exception))
 
+    def test_a_server_without_a_certificate_needs_a_decision(self):
+        tried = []
+
+        async def connect(**settings):
+            tried.append(settings["sslmode"])
+            raise psycopg.OperationalError("SSL error: certificate verify failed")
+
+        async def address(_):
+            return "8.8.8.8"
+        with patch.dict(os.environ, {**SETTINGS, "VERCEL": "1"}), patch.object(databases, "_public_address", address), patch.object(psycopg.AsyncConnection, "connect", connect):
+            with self.assertRaises(databases.Unproven):
+                asyncio.run(databases.look(Target("db.example.com", 5432, "u", "p", "d")))
+        self.assertEqual(tried, ["verify-full"])  # No second try with less care.
+
     def test_numbers_fit(self):
         for given, kept in (("12.50", "12.50"), ("NaN", ""), ("-Infinity", ""), (None, ""), ("0.33333333333333333333", "0.333333333333"),
                             ("1.00000000000000000000", "1"), ("12345678901234567890.12345678901234567", "12345678901234567890.123456789012")):
@@ -155,6 +169,20 @@ class ConnectedTests(Accounts):
         at = urlsplit(DATABASE)
         self.assertTrue(self.call(self.a, "POST", "/connections/look", json={"address": self.login_as(at.username, at.password)}).json()["can_write"])
 
+    def test_a_server_that_cannot_prove_its_name_is_reported(self):
+        modes = []
+
+        async def look(target, verified=True):
+            modes.append(verified)
+            if verified:
+                raise databases.Unproven("No certificate.")
+            return {"tables": [], "can_write": False, "verified": False}
+        with patch.object(databases, "look", look):
+            self.assertEqual(self.call(self.a, "POST", "/connections/look", json={"address": self.address}).json(), {"unproven": urlsplit(DATABASE).hostname})
+            self.assertEqual(self.connect(self.a, "orders").status_code, 422)
+            self.assertFalse(self.call(self.a, "POST", "/connections/look", json={"address": self.address, "trust": True}).json()["verified"])
+        self.assertEqual(modes, [True, True, False])
+
     def test_a_question_reads_the_rows_of_this_moment(self):
         self.assertEqual(self.connect(self.a, "orders", "sales.targets").status_code, 201)
         page = self.call(self.a, "GET").json()
@@ -208,8 +236,8 @@ class ConnectedTests(Accounts):
         self.assertIn("did not accept", refused("orders", address=self.login_as(self.shop, "wrong")))
         self.assertIn("no database", refused("orders", address=self.login_as(self.shop, "p@ss/w:rd", "gone")))
         self.assertIn("not a Postgres address", refused("orders", address="hello"))
-        with patch.object(databases, "MAX_TEXT", 10):
-            self.assertIn("too much text", refused("orders"))
+        with patch.object(databases, "MAX_SIZE", 10):
+            self.assertIn("too much to read", refused("orders"))
         self.assertIn("could not be reached", refused("orders", address="postgresql://a:b@127.0.0.1:1025/d"))
         with patch.dict(os.environ, {"ALLOW_LOCAL_DATABASES": ""}):
             self.assertRegex(refused("orders", address="postgresql://a:b@127.0.0.1:5432/d"), "private network")

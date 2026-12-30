@@ -3,10 +3,12 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { ArrowUp, Check, Square } from 'lucide-react'
 import Answer from './Answer'
 import Brand from './Brand'
+import Pick from './Pick'
 import Sheet from './Sheet'
 import { ask } from './lib/events'
 import { chartOf } from './lib/chart'
 import { citedPages } from './lib/cells'
+import { chosen } from './lib/sources'
 import { apply, begin } from './lib/turn'
 import './workspace.css'
 
@@ -16,6 +18,7 @@ function Steps({ turn }) {
   return <ol className="steps">{done.map((step, i) => <li key={i}><Check size={16} aria-hidden="true"/>{step}</li>)}<li className="now"><i aria-hidden="true"/>{turn.step}</li></ol>
 }
 
+const NONE = []
 const firstTab = data => data.tables[0]?.name ?? data.documents[0]?.name ?? ':files'
 
 // `load` returns tables, documents and suggested questions. `files` is present when the visitor may change them.
@@ -25,6 +28,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
   const [turns, setTurns] = useState([])
   const [view, setView] = useState({ turn: null, tab: '', marked: null, page: null })
   const [question, setQuestion] = useState('')
+  const [left, setLeft] = useState(() => new Set()) // Sources the next question leaves out.
   const [pane, setPane] = useState('talk') // Small screens show either the conversation or its sources.
   const running = useRef(null)
   const count = useRef(0)
@@ -36,18 +40,25 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
   const navigate = useNavigate()
   const busy = turns.at(-1)?.running
   const waiting = turns.at(-1)?.outcome === 'needs_input'
+  const sources = data?.sources ?? NONE
+  const used = chosen(sources, left)
+  const narrowed = used.length < sources.length
+  const latest = useRef(null)
+  latest.current = narrowed ? used : null
 
   useEffect(() => {
     load().then(loaded => {
       setData(loaded)
       setView(v => v.turn ? v : { ...v, tab: firstTab(loaded) })
-      if (loaded.files?.length === 0) setPane('sources')
+      if (loaded.files?.length === 0 && !loaded.connections?.length) setPane('sources')
     }).catch(() => setFailed(true))
   }, [load])
 
   // `report` runs a saved report: its address, shown under its title.
   const send = useCallback(async (text, report) => {
     if (running.current || text.trim().length < 2) return
+    const scope = report ? null : latest.current
+    if (scope?.length === 0) return
     const controller = running.current = new AbortController()
     const id = ++count.current
     const update = event => setTurns(all => all.map(t => t.id === id ? apply(t, event) : t))
@@ -57,7 +68,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
     // The rows of an earlier answer would look like the source of this one.
     setView(v => ({ turn: id, tab: [':result', ':chart', ':sent', ':trace'].includes(v.tab) ? '' : v.tab, marked: null, page: null }))
     let written = begin(id, text.trim())
-    setTurns(all => [...all, begin(id, text.trim(), report && { report, step: 'Opening the report' })])
+    setTurns(all => [...all, begin(id, text.trim(), { scope: scope?.map(s => s.name), ...report && { report, step: 'Opening the report' } })])
     try {
       await ask(text.trim(), thread.current, event => {
         update(event)
@@ -70,7 +81,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
           if (page) setView({ turn: id, tab: page.document, marked: null, page })
         }
         if (event.type === 'done' && event.status === 'needs_input') input.current?.focus()
-      }, controller.signal, { path: report ?? path, token })
+      }, controller.signal, { path: report ?? path, token, sources: scope?.map(s => s.id) })
     } catch (error) {
       update({ type: 'error', message: controller.signal.aborted ? 'Stopped.' : error.message })
     } finally {
@@ -120,6 +131,11 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
     onAdd: file => changed(() => files.add(file), data.files.some(f => f.name === file.name)),
     onRemove: id => changed(() => files.remove(id), true),
     onRemoveAll: () => changed(files.removeAll, true),
+    connections: data.connections ?? NONE,
+    databases: {
+      look: files.look, tablesOf: files.tablesOf, connect: connection => changed(() => files.connect(connection)),
+      change: (id, tables) => changed(() => files.changeTables(id, tables), true), remove: id => changed(() => files.disconnect(id), true),
+    },
   }
   const reports = files && data && {
     reports: data.reports, busy: Boolean(busy), onRemove: id => changed(() => files.removeReport(id)),
@@ -137,7 +153,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
   }
   const save = files && ((title, { question, sql, searches, definitions, files: names }) =>
     changed(() => files.save({ title, question, sql, searches, definitions, files: names })))
-  const empty = Boolean(manage) && !data.files.length
+  const empty = Boolean(manage) && !sources.length
   const closed = Boolean(files) && (!data || empty)
   // Pointing at a figure marks its cell. Choosing it also opens the sources on a small screen.
   const mark = (turn, { row, column }, chosen) => {
@@ -165,12 +181,13 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
         <div ref={log} className="log" onWheel={release} onTouchMove={release} onKeyDown={release} tabIndex={0} role="region" aria-label="Questions and answers">
           {!turns.length && <div className="start">
             <h2>{heading}</h2>
-            <p>{files && !data && !failed ? 'Opening your workspace…' : empty ? 'Add a spreadsheet or a document to begin.' : 'Every answer comes with the rows and pages behind it.'}</p>
+            <p>{files && !data && !failed ? 'Opening your workspace…' : empty ? 'Add a file or connect a database to begin.' : 'Every answer comes with the rows and pages behind it.'}</p>
             {failed && <p role="alert">The workspace could not be loaded. Refresh the page to try again.</p>}
-            <ul>{data?.questions.map(q => <li key={q}><button onClick={() => send(q)}>{q}</button></li>)}</ul>
+            {narrowed ? <p>Your question will use only {used.length ? used.map(s => s.name).join(', ') : 'the sources you choose below'}.</p> : <ul>{data?.questions.map(q => <li key={q}><button onClick={() => send(q)}>{q}</button></li>)}</ul>}
           </div>}
           {turns.map(turn => <article key={turn.id} className={shown?.id === turn.id ? 'current' : ''}>
             <h2>{turn.question}</h2>
+            {turn.scope && <p className="scope">Only from {turn.scope.join(', ')}</p>}
             {turn.text && <Answer turn={turn} onMark={mark} onPage={openPage} onTab={tab => openTab(turn.id, tab)} onSave={save}
               onAgain={busy || waiting ? null : () => send(turn.question)}/>}
             {turn.running && <Steps turn={turn}/>}
@@ -179,10 +196,11 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
           </article>)}
         </div>
         <p className="spoken" aria-live="polite">{busy ? turns.at(-1).step : turns.length ? turns.at(-1).error ?? 'Answer ready' : ''}</p>
+        {sources.length > 1 && <Pick sources={sources} left={left} onChange={setLeft}/>}
         <form onSubmit={e => { e.preventDefault(); send(question) }}>
           <input ref={input} aria-label={waiting ? 'Your reply' : 'Question'} placeholder={waiting ? 'Type your reply' : turns.length ? 'Ask a follow-up' : 'Ask a question'} value={question} disabled={closed} maxLength={500} onChange={e => setQuestion(e.target.value)}/>
           {busy ? <button type="button" aria-label="Stop" onClick={() => running.current?.abort()}><Square size={15} fill="currentColor"/></button> :
-            <button aria-label="Ask" disabled={question.trim().length < 2}><ArrowUp size={20}/></button>}
+            <button aria-label="Ask" disabled={question.trim().length < 2 || !closed && sources.length > 0 && !used.length}><ArrowUp size={20}/></button>}
         </form>
       </section>
       {data && <Sheet tables={data.tables} documents={data.documents ?? []} definitions={definitions} manage={manage} reports={reports} connect={connect} onCell={mark} pdf={pdf} turn={shown} tab={view.tab} marked={view.marked} page={view.page}

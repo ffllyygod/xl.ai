@@ -22,7 +22,7 @@ const reach = promise => promise.catch(error => {
   throw error
 })
 
-export async function ask(question, thread, onEvent, signal, { path = '/api/ask', token, silence = SILENCE } = {}) {
+export async function ask(question, thread, onEvent, signal, { path = '/api/ask', token, sources, silence = SILENCE } = {}) {
   const line = new AbortController()
   const stop = () => line.abort()
   signal?.addEventListener('abort', stop)
@@ -37,7 +37,7 @@ export async function ask(question, thread, onEvent, signal, { path = '/api/ask'
     const response = await reach(fetch(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...login },
-      body: JSON.stringify({ question, thread }),
+      body: JSON.stringify({ question, thread, sources }),
       signal: line.signal,
     }))
     if (!response.ok) {

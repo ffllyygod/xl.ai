@@ -26,7 +26,7 @@ from psycopg.conninfo import conninfo_to_dict
 from .tables import MAX_ROWS, Table, _column_type, table_name
 
 MAX_TABLES = 20
-MAX_TEXT = 24_000_000  # Characters read for one question, over all tables.
+MAX_SIZE = 40_000_000  # Characters read for one question over all tables. Every cell counts as 8 more, because small cells take memory too.
 MAX_CELL = 1000
 MAX_LISTED = 500
 CONNECT_SECONDS, STATEMENT_SECONDS, SECONDS = 8, 15, 25
@@ -36,6 +36,10 @@ log = logging.getLogger("xlai")
 
 class ConnectionFailed(Exception):
     """The database cannot be used like this. The message is for the user and never quotes the server's own words."""
+
+
+class Unproven(ConnectionFailed):
+    """The server has no certificate that proves its name. Nothing was sent to it yet, neither user nor password."""
 
 
 @dataclass(frozen=True)
@@ -146,9 +150,9 @@ async def _connect(target, verified):
     try:
         db = await psycopg.AsyncConnection.connect(**settings, prepare_threshold=None)
     except (psycopg.Error, OSError, UnicodeError) as error:
-        failed = ConnectionFailed(_why(error))
-        failed.certificate = "certificate" in str(error).lower()
-        raise failed from None
+        if verified and "certificate" in str(error).lower():
+            raise Unproven("This server could not prove its name with a public certificate.") from None
+        raise ConnectionFailed(_why(error)) from None
     await db.set_isolation_level(psycopg.IsolationLevel.REPEATABLE_READ)  # All tables as of the same moment.
     await db.set_read_only(True)
     return db
@@ -215,20 +219,8 @@ NUMBERS, FLOATS = {"int2", "int4", "int8", "numeric", "money"}, {"float4", "floa
 
 
 @_guarded
-async def look(target, verified=None):
-    """List the readable tables. Without `verified`, find out whether the server can prove its name with a certificate."""
-    if verified is None:
-        try:
-            return await _list(target, True)
-        except ConnectionFailed as error:
-            # Many hosts sign their own certificates. The connection is still encrypted, and the user is told.
-            if not getattr(error, "certificate", False):
-                raise
-            verified = False
-    return await _list(target, verified)
-
-
-async def _list(target, verified):
+async def look(target, verified=True):
+    """List the readable tables. Raises Unproven for a server without a public certificate. Only a person may then decide to go on."""
     async with _Reading(target, verified) as db:
         rows = await (await db.execute(LISTED, (MAX_LISTED,))).fetchall()
     tables = [{"schema": s, "name": n, "view": view, "rows": rows if rows >= 0 else None} for s, n, view, rows, _ in rows]
@@ -290,9 +282,9 @@ def short_name(schema, name):
 
 
 @_guarded
-async def read(target, verified, connection, wanted):
+async def read(target, verified, connection, wanted, room=None):
     """Read tables completely. `wanted` holds dicts with schema, table and the name to use in queries."""
-    found, room = [], MAX_TEXT
+    found, room = [], room or MAX_SIZE
     async with _Reading(target, verified) as db:
         for item in wanted:
             label = full_name(item["schema"], item["table"])
@@ -311,11 +303,11 @@ async def read(target, verified, connection, wanted):
             async with db.cursor() as cursor:
                 async for row in cursor.stream(query):
                     cells = ["" if value is None else value for value in row]
-                    room -= sum(map(len, cells))
+                    room -= sum(map(len, cells)) + 8 * len(cells)
                     rows.append(cells)
                     if len(rows) > MAX_ROWS:
                         raise ConnectionFailed(f"{label} has more than {MAX_ROWS:,} rows. Make a view with the rows you need, such as the last year, and choose that.")
                     if room < 0:
-                        raise ConnectionFailed(f"These tables hold too much text to read at once. It ran out at {label}. Choose fewer tables.")
+                        raise ConnectionFailed(f"These tables hold too much to read at once. It ran out at {label}. Choose fewer tables.")
             found.append(await asyncio.to_thread(_table, item["name"], connection, label, [c[0] for c in columns], [c[1] for c in columns], rows))
     return found

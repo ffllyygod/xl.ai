@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { FileText, Plus, Table2 } from 'lucide-react'
+import Databases from './Databases'
 import Remove from './Remove'
 import { fileSize } from './lib/cells'
 
@@ -11,7 +12,7 @@ function Notes({ notes }) {
   return <details><summary>{notes.length} notes about its sheets</summary>{notes.map(note => <p key={note}>{note}</p>)}</details>
 }
 
-export default function Files({ files, limits, admin, agreed, onAgree, onAdd, onRemove, onRemoveAll }) {
+export default function Files({ files, limits, admin, agreed, onAgree, onAdd, onRemove, onRemoveAll, connections, databases }) {
   const [status, setStatus] = useState({ reading: null, problems: [], added: [] })
   const [over, setOver] = useState(false)
   const picker = useRef(null)
@@ -34,11 +35,11 @@ export default function Files({ files, limits, admin, agreed, onAgree, onAdd, on
   }
   const run = action => action().catch(error => setStatus({ reading: null, problems: [error.message], added: [] }))
 
-  return <div className="files" tabIndex={0} role="region" aria-label="Your files">
+  return <div className="files" tabIndex={0} role="region" aria-label="Your data">
     <div className="notice">
-      <p><strong>This is a trial. Add only invented or public files.</strong> Column names, result rows and matching pages are sent to a language model
+      <p><strong>This is a trial. Add only invented or public data.</strong> Column names, result rows and matching pages are sent to a language model
         hosted by NVIDIA, which may use them to improve its products.</p>
-      <label><input type="checkbox" checked={agreed} onChange={e => onAgree(e.target.checked)}/>My files contain no confidential, personal or real financial data</label>
+      <label><input type="checkbox" checked={agreed} onChange={e => onAgree(e.target.checked)}/>My data contains no confidential, personal or real financial data</label>
     </div>
     <div className={`drop${over ? ' over' : ''}`} onDragOver={e => { e.preventDefault(); setOver(agreed) }} onDragLeave={() => setOver(false)}
       onDrop={e => { e.preventDefault(); setOver(false); if (agreed) add([...e.dataTransfer.files]) }}>
@@ -59,7 +60,8 @@ export default function Files({ files, limits, admin, agreed, onAgree, onAdd, on
         <Remove question="This also deletes all conversations and the reports that use it." onYes={() => run(() => onRemove(file.id))}/>
       </li>)}</ul>
       <div className="total"><p>{files.length} of {limits.files} files, {fileSize(used)} of {fileSize(limits.bytes)}</p>
-        {admin && <Remove label="Remove everything" question="Delete all files, conversations, reports and definitions?" onYes={() => run(onRemoveAll)}/>}</div>
+        {admin && <Remove label="Remove everything" question="Delete all files, connections, conversations, reports and definitions?" onYes={() => run(onRemoveAll)}/>}</div>
     </>}
+    <Databases connections={connections} limits={limits} admin={admin} agreed={agreed} actions={databases}/>
   </div>
 }

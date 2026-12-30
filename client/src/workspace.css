@@ -204,8 +204,54 @@ height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);background:var(
 .trace small{display:block;margin-top:5px;font-size:14px;color:var(--quiet)}
 .trace .fine{font-size:14px;line-height:1.5;color:var(--quiet)}
 .trace .fine a{color:var(--find-ink);text-decoration:underline;text-underline-offset:3px}
-.connect .copy{position:relative}
-.connect .copy p{font-size:15px;font-weight:550}
-.connect pre{margin-top:8px;padding:14px 16px;border-radius:10px;background:var(--ground);color:#f6f3f1;font-size:14px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
-.connect .copy button{position:absolute;top:0;right:0}
+.files .copy{position:relative}
+.files .copy p{font-size:15px;font-weight:550}
+.files .copy pre{margin-top:8px;padding:14px 16px;border-radius:10px;background:var(--ground);color:#f6f3f1;font-size:14px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.files .copy button{position:absolute;top:0;right:0}
 .connect .lead a{color:var(--find-ink);text-decoration:underline;text-underline-offset:3px}
+.talk .scope{margin:-6px 0 12px;font-size:14px;color:var(--soft);overflow-wrap:anywhere}
+.pick{position:relative;margin-bottom:8px;font-size:15px}
+.pick>button{display:flex;align-items:center;gap:8px;max-width:100%;min-height:36px;padding:0 12px;border-radius:9px;box-shadow:inset 0 0 0 1px var(--rule);color:var(--soft)}
+.pick b{font-weight:550;color:var(--text)}
+.pick .none b{color:var(--find)}
+.pick>button>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pick>button svg{flex:none;transition:rotate .2s}
+.pick>button[aria-expanded=true] svg{rotate:180deg}
+.pick>button:hover,.pick>button[aria-expanded=true]{color:var(--text)}
+.choices{position:absolute;z-index:5;bottom:calc(100% + 6px);left:0;width:min(100%,460px);max-height:min(56dvh,460px);display:flex;flex-direction:column;background:var(--raised);border-radius:14px;box-shadow:0 0 0 1px var(--rule),0 24px 50px -20px #1c192266}
+.choices .top,.choices .end{display:flex;align-items:center;gap:16px;padding:10px 16px}
+.choices .top p{font-weight:600;margin-right:auto}
+.choices .top button,.choices li>button{min-height:32px;color:var(--find);font-weight:550}
+.choices .top button:disabled{color:var(--soft);font-weight:400;cursor:default}
+.choices [type=search]{margin:0 16px 8px;border:1px solid #8d8598;border-radius:9px;padding:8px 12px;font-size:16px}
+.choices .list{overflow:auto;min-height:0;padding:0 16px;scrollbar-width:thin;overscroll-behavior:contain}
+.choices label{display:flex;align-items:center;gap:10px;min-height:38px;cursor:pointer;min-width:0}
+.choices [type=checkbox],.tables [type=checkbox]{width:18px;height:18px;flex:none;accent-color:var(--find-ink)}
+.choices .group{font-weight:600}
+.choices li{display:flex;align-items:center;gap:12px;padding-left:28px}
+.talk .choices li,.talk .choices li:last-child{border:0}
+.choices li label{flex:1}
+.choices li label span{overflow-wrap:anywhere}
+.choices li svg{flex:none;color:var(--soft)}
+.talk .choices li button{width:auto;flex:none;padding:0;font-size:14px;line-height:1.4}
+.choices .empty{padding:8px 0 14px;color:var(--soft)}
+.choices .end{border-top:1px solid var(--rule)}
+.choices .end p{margin-right:auto;color:var(--soft);font-size:14px}
+.choices .done{background:var(--go);color:var(--go-ink);border-radius:9px;padding:8px 16px;font-weight:550}
+.databases{display:grid;gap:16px}
+.databases .offer,.databases .row{display:flex;align-items:center;gap:18px;color:var(--quiet);font-size:14px}
+.databases h2{font-size:19px;font-weight:550;letter-spacing:-.02em}
+.databases form{border:1px solid var(--grid);border-radius:10px;padding:18px;background:#fff}
+.databases .parts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;width:100%}
+.databases .parts label:first-child{grid-column:1/-1}
+.databases details{font-size:15px;width:100%}
+.databases details>*+*{margin-top:10px}
+.databases code{font:13px ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+.databases .care{background:var(--find-paper);border-radius:9px;padding:10px 14px;font-size:15px}
+.databases fieldset{width:100%;min-width:0}
+.databases .tables{max-height:300px;overflow:auto;border-block:1px solid var(--grid);scrollbar-width:thin}
+.databases .tables li{padding:0}
+.databases .tables label{display:flex;align-items:center;gap:10px;min-height:42px;font-size:15px;font-weight:400;cursor:pointer}
+.databases .tables span{overflow-wrap:anywhere;min-width:9ch}
+.databases .tables small{margin:0 0 0 auto;text-align:right}
+@media(max-width:900px){.databases .offer{align-items:flex-start;flex-direction:column;gap:10px}.choices{width:100%}}

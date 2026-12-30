@@ -87,6 +87,7 @@ class Report(BaseModel):
 
 class Address(BaseModel):
     address: _text(2000)
+    trust: bool = False  # A person decided to connect to a server that cannot prove its name.
 
 
 class Place(BaseModel):
@@ -487,12 +488,15 @@ def create_app(model=None, counter=None, database=None, login=None):
     @private.post("/connections/look", dependencies=Reaching)
     async def look_at_database(body: Address):
         target = databases.parse(body.address)
-        return {"database": target.database, **await databases.look(target)}
+        try:
+            return {"database": target.database, **await databases.look(target, not body.trust)}
+        except databases.Unproven:
+            return {"unproven": target.host}
 
     @private.post("/connections", status_code=201, dependencies=Reaching)
     async def add_connection(body: NewConnection, member: SignedIn):
         target = databases.parse(body.address)
-        seen = await databases.look(target)
+        seen = await databases.look(target, not body.trust)
         tables = await chosen_tables(target, seen, body.name, body.tables)
         id = await (await store()).add_connection(member.workspace, body.name, target.host, databases.seal(target, member.workspace),
                                                   seen["verified"], seen["can_write"], member.user, tables)
@@ -522,7 +526,7 @@ def create_app(model=None, counter=None, database=None, login=None):
         async def one(connection):
             try:
                 target = databases.unseal(connection["secret"], workspace)
-                return await databases.read(target, connection["verified"], connection["name"], connection["tables"])
+                return await databases.read(target, connection["verified"], connection["name"], connection["tables"], databases.MAX_SIZE // len(wanted))
             except ConnectionFailed as error:
                 raise ConnectionFailed(f"{connection['name']}: {error}") from None
         return [table for tables in await asyncio.gather(*map(one, wanted)) for table in tables]

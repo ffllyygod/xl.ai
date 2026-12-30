@@ -1,16 +1,8 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import Copy from './Copy'
 import Remove from './Remove'
 import { day, setup } from './lib/connect'
-
-function Copy({ text, label }) {
-  const [copied, setCopied] = useState(false)
-  const box = useRef(null)
-  const copy = () => navigator.clipboard.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000) },
-    () => getSelection().selectAllChildren(box.current)) // Without permission to copy, at least select it.
-  return <div className="copy"><p>{label}</p><pre ref={box} tabIndex={0} aria-label={label}>{text}</pre>
-    <button className="quiet" onClick={copy} aria-live="polite">{copied ? 'Copied' : 'Copy'}</button></div>
-}
 
 const EXAMPLE = 'Which suppliers did we spend the most with? Use xl-ai and show the query.'
 
