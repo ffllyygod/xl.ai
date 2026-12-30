@@ -1,7 +1,7 @@
 """Write docs/EVALS.md and the figures on the home page from saved runs. No number is typed by hand.
 
-Run from backend/: uv run python -m evals.report evals/results/FIRST.json [evals/results/LATER.json]
-The first file is the first full run. The second is a run after changes.
+Run from backend/: uv run python -m evals.report evals/results/FIRST.json [evals/results/LATER.json ...]
+The files are full runs in the order they were made. The first and the last are shown in detail, all of them in one table.
 """
 import json
 import sys
@@ -86,21 +86,32 @@ def describe(run):
     ]
 
 
-def page(first, later=None):
-    now = later or first
+def compared(runs):
+    def row(run):
+        app, known = ways(run)["app"], facts(run)
+        return [run["at"][:10], f"`{run['commit']}`", cell(app, "wrong_content"), cell(app), known["wrong"], known["wrong_warned"], f"{known['median']:.1f} s"]
+    return ["## All runs", "", "The same questions and the same rules each time. The app changed between the runs.", "",
+            *table(["Run", "App version", "Right answer", "And right pages", "Wrong", "Of those with a warning", "Median time"], map(row, runs))]
+
+
+def page(*runs):
+    first, now = runs[0], runs[-1]
     lines = [
         "# Measured results", "",
         "Written by `backend/evals/report.py` from the saved replies in `backend/evals/results`. Do not edit by hand.", "",
         "## Latest run", "", *describe(now), "### What went wrong", "", *failures(now),
     ]
-    if later:
+    if len(runs) > 1:
+        lines += [*compared(runs)]
+        for run in runs[1:-1]:
+            lines += [f"### What went wrong in the run of {run['at'][:10]}, version `{run['commit']}`", "", *failures(run)]
         lines += ["## First run", "", "Before any change that these questions led to.", "", *describe(first), "### What went wrong", "", *failures(first)]
     return "\n".join(lines + [(HERE / "METHOD.md").read_text("utf-8")])
 
 
-def site(first, later=None):
+def site(*runs):
     """For the home page. Both sides are compared without sources, because the model alone cannot cite pages."""
-    now = later or first
+    first, now = runs[0], runs[-1]
     app, alone = ways(now)["app"], ways(now)["alone"] or ways(first)["alone"]
 
     def pair(keep):
@@ -112,7 +123,7 @@ def site(first, later=None):
 
 
 if __name__ == "__main__":
-    runs = [json.loads(Path(name).read_text("utf-8")) for name in sys.argv[1:3]]
+    runs = [json.loads(Path(name).read_text("utf-8")) for name in sys.argv[1:]]
     if not runs:
         sys.exit(__doc__)
     if not all(run.get("complete", True) for run in runs):
