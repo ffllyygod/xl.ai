@@ -5,7 +5,10 @@ import { arrange, totals, views } from '../src/lib/field.js'
 import { chartOf, compact, ticks } from '../src/lib/chart.js'
 import { summary } from '../src/lib/sent.js'
 import { ask, createEventParser } from '../src/lib/events.js'
-import { address, citedPages, columnLetter, formatNumber, linkCells, markFigures, splitCitations, unwrap } from '../src/lib/cells.js'
+import { setup } from '../src/lib/connect.js'
+import { described, seconds, timeline } from '../src/lib/trace.js'
+import { apply, begin } from '../src/lib/turn.js'
+import { address, citedPages, columnLetter, formatNumber, grouped, linkCells, markFigures, splitCitations, unwrap } from '../src/lib/cells.js'
 
 test('events survive any chunk boundary', () => {
   const stream = 'event: token\ndata: {"type":"token","text":"a\\nb"}\n\n: keep-alive\n\nevent: done\ndata: {"type":"done"}\n\n'
@@ -127,7 +130,7 @@ test('results over time become lines in the order of time', () => {
 
 test('other results become bars of the figure they are sorted by', () => {
   const spend = chartOf(table(['month', 'invoice_count', 'total_eur'], [false, true, true], [['2026-01', 5, 9], ['2026-02', 7, 3], ['2026-03', 6, 8]]))
-  assert.equal(spend.measures[spend.first].name, 'total eur')
+  assert.equal(spend.measures[spend.first].name, 'total in EUR')
   const bars = chartOf(table(['supplier', 'invoice_no', 'invoices', 'total'], [false, true, true, true], [['A', 7, 3, 90], ['B', 8, 9, 50], ['C', 2, 4, 10]]))
   assert.deepEqual([bars.kind, bars.measures.map(m => m.name), bars.first], ['bars', ['invoices', 'total'], 1])
   const pairs = chartOf(table(['supplier', 'item', 'n'], [false, false, true], [['A', 'x', 1], ['A', 'y', 2], ['B', 'x', 3]]))
@@ -161,4 +164,32 @@ test('a mistake in our own code is not called a lost connection', async t => {
   await assert.rejects(ask('hello', 't', () => { throw new TypeError('ours') }), /ours/)
   globalThis.fetch.mock.mockImplementation(async () => { throw new TypeError('Failed to fetch') })
   await assert.rejects(ask('hello', 't', () => {}), /connection was lost/)
+})
+
+test('amounts in a sentence are grouped, years and codes are not', () => {
+  assert.equal(grouped('INV-0077 of 2026: EUR 47512.03, then 1234567.80 and 12,940.35.'), 'INV-0077 of 2026: EUR 47,512.03, then 1,234,567.80 and 12,940.35.')
+  assert.equal(grouped('version 1234.5.6, code A1234.50, 1234.50kg, 950.25'), 'version 1234.5.6, code A1234.50, 1234.50kg, 950.25')
+})
+
+test('a turn keeps every step it went through', () => {
+  const turn = ['Planning', 'Running'].reduce((t, label) => apply(t, { type: 'step', label }), begin(1, 'q'))
+  assert.deepEqual([turn.steps, turn.step], [['Planning', 'Running'], 'Running'])
+})
+
+test('a trace gives each model call to its own step', () => {
+  const call = { purpose: 'plan', model: 'm', start: 0, seconds: 1, input: 900, output: 50, error: null }
+  const trace = { seconds: 4, input: 1800, output: 100, spans: [{ id: 'plan', start: 0, seconds: 2 }, { id: 'query', start: 2, seconds: .01 }, { id: 'answer', start: 2.01, seconds: 1.99 }],
+    calls: [{ ...call, step: 0, input: null, output: null, error: 'TimeoutError' }, { ...call, step: 0 }, { ...call, step: 2, start: 2.0099 }] }
+  assert.deepEqual(timeline(trace).map(s => [s.left, s.input, s.failed]), [[0, 900, 1], [50, null, 0], [50.24999999999999, 900, 0]])
+  assert.equal(described(trace), '4.0 s in total. 3 model calls, 1,800 tokens read and 100 written.')
+  assert.equal(described({ seconds: 1, input: null, output: null, calls: [call] }), '1.0 s in total. 1 model call.')
+  assert.deepEqual([seconds(null), seconds(.02), seconds(12.6)], ['', 'under 0.1 s', '13 s'])
+})
+
+test('the texts that connect an assistant carry the address and the key', () => {
+  const own = setup('https://x.example', 'xl_abc')
+  assert.equal(own.command, 'claude mcp add --transport http xl-ai https://x.example/api/mcp --header "Authorization: Bearer xl_abc"')
+  assert.equal(JSON.parse(own.config).mcpServers['xl-ai'].headers.Authorization, 'Bearer xl_abc')
+  const demo = setup('https://x.example', null)
+  assert.ok(!demo.command.includes('Bearer') && !demo.config.includes('Bearer'))
 })

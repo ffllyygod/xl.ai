@@ -2,20 +2,56 @@
 
 Ask questions across your tables and documents, and check where every answer comes from.
 
-## Status
+**[Open the live demo](https://xl-ai.vercel.app)**, no login needed. All its companies and figures are invented.
 
-A public demo on invented data, not yet ready for company data. The [design](docs/superpowers/specs/2026-12-29-data-document-analyst-design.md) lists the phases and what each must prove.
+![A question about supplier invoices. The answer names seven invoices billed above their contract price. One figure is selected, and its cell is marked in the sheet beside the answer.](docs/demo.png)
 
-| Phase | State |
+The contract prices are in PDFs and the charges are in a spreadsheet. xl.ai reads the prices, compares them with every invoice, and links each figure to its cell and each claim to its page.
+
+## What it does
+
+- **Combines files.** One question can use several tables, contracts and policies.
+- **Calculates with a database.** The model writes a query and DuckDB runs it over every row. The model never does the arithmetic.
+- **Checks its own answers.** Code looks up every figure and page number in the sources. A figure that is in none of them gets a warning.
+- **Asks when a question is unclear.** "Which supplier is the best?" gets a question back, not a guess.
+- **Says when the files do not contain the answer.**
+- **Works inside AI assistants.** Claude and others can [query it through MCP](#use-it-from-an-ai-assistant).
+- **Shows its work.** Every answer lists the exact text that the model received, and the time and tokens of each step. [Live numbers](https://xl-ai.vercel.app/system) cover all demo questions.
+- **Keeps company knowledge.** Signed-in teams add their own files, define their terms and save questions as reports.
+
+In the first full test it answered 95% of 135 questions correctly. The same model without the app got 43%. [Every failure is listed](docs/EVALS.md).
+
+## Engineering in short
+
+| Topic | What is in place | Where |
+|---|---|---|
+| Agent design | A fixed LangGraph flow with counted loops, a pause to ask the user, and state in Postgres | [`graph.py`](backend/xlai/graph.py) |
+| Evaluation | 45 questions with answers calculated outside the app, graded by fixed rules, compared with the model alone | [Results](docs/EVALS.md) |
+| Safety | SQL is parsed, checked and rebuilt. Queries sent by assistants run in a separate process with hard limits and no secrets | [`guard.py`](backend/xlai/guard.py), [`apart.py`](backend/xlai/apart.py) |
+| Tracing | Time, tokens and failures of every step, without storing the question or the answer | [`trace.py`](backend/xlai/trace.py), [live page](https://xl-ai.vercel.app/system) |
+| Failing well | A deadline and a second attempt for each model call, then rows without a summary, exact totals or a saved demo answer | [`llm.py`](backend/xlai/llm.py), [`saved.py`](backend/xlai/saved.py) |
+| Load | One process finished 100 questions at the same time and added about 2 s, with a simulated model and a local database | [System design](docs/SYSTEM-DESIGN.md) |
+| Separation | The workspace comes from a verified token or key. Tests try to cross from one account to another | [`store.py`](backend/xlai/store.py) |
+
+**Not ready for company data yet.** The hosted model is a trial for invented or public files only. The [architecture page](docs/ARCHITECTURE.md) lists what a pilot needs.
+
+## Find your way around
+
+| To | Go to |
 |---|---|
-| 0. Clean base | Done |
-| 1. Live answers over tables | Done, [live demo](https://xl-ai.vercel.app) |
-| 2. Documents and combined questions | Done |
-| 3. Accounts and uploads | Done |
-| 4. Company definitions, charts, saved reports | Done |
-| 5. Published evals | Done, [results](docs/EVALS.md) |
+| See it in five minutes | [Demo script](docs/DEMO.md) |
+| Know how often it is right | [Measured results](docs/EVALS.md) |
+| See what limits it and how it would grow | [System design](docs/SYSTEM-DESIGN.md) |
+| Understand the design and its costs | [Architecture](docs/ARCHITECTURE.md) |
+| Read the original plan | [Design](docs/superpowers/specs/2026-12-29-data-document-analyst-design.md) |
 
-See the [architecture](docs/ARCHITECTURE.md) for the reasons behind the design and the [demo script](docs/DEMO.md) for a five-minute tour.
+| Folder | Contents |
+|---|---|
+| `backend/xlai` | FastAPI app, LangGraph flow, SQL guard, answer check, storage |
+| `backend/evals` | Test questions, grading rules, saved replies |
+| `client/src` | React app: home page, demo and workspace |
+
+Built with FastAPI, LangGraph, DuckDB, Postgres, React and Clerk. Runs as one Vercel project.
 
 ## How an answer is made
 
@@ -26,6 +62,23 @@ See the [architecture](docs/ARCHITECTURE.md) for the reasons behind the design a
 5. `backend/xlai/verify.py` looks up every figure and citation of the answer in the rows and pages. A problem gets one correction, then a visible warning.
 
 If the question is unclear, the graph pauses, asks once, and continues from the reply, on any server instance. A failed query returns to the model twice at most. If the model is unavailable, simple column questions are calculated directly.
+
+## Use it from an AI assistant
+
+xl.ai is also a [Model Context Protocol](https://modelcontextprotocol.io) server. The demo needs no key:
+
+```bash
+claude mcp add --transport http xl-ai https://xl-ai.vercel.app/api/mcp
+```
+
+| Tool | What it does |
+|---|---|
+| `list_sources` | Lists tables, columns, documents and defined terms |
+| `ask` | Answers a question with its query, rows, cited pages and warnings. Can ask back |
+| `run_sql` | Runs one read-only `SELECT`, returns at most 100 rows |
+| `search_documents` | Finds passages with file and page |
+
+For your own files, create a key in the workspace under "Connect an assistant". A key opens one workspace, can only read, lasts 90 days and is stored as a hash. Only admins can create or remove keys.
 
 ## Private workspaces
 
@@ -49,7 +102,7 @@ Sign in at `/workspace` and add CSV, TSV, XLSX, PDF, TXT or MD files: 4 MB each,
 
 **How often it is right.** 45 questions over two invented companies, asked three times each: 95% right answers, and 93% when the cited pages must be right too. The same model with all files pasted into its prompt got 43%. The [results](docs/EVALS.md) list every failure and what the numbers do not show.
 
-**Known limits.** Document search matches words, not meaning: vector search is postponed because the embedding models tried at NVIDIA were unavailable. The DuckDB settings reduce risk but are not a full sandbox, so an operating system sandbox is required before real company data.
+**Known limits.** Document search matches words, not meaning. That is enough for a few short documents, and vector search has to prove itself on a larger set first. Queries written by the model run inside the server in a locked DuckDB, which is not a full sandbox, so they need one before real company data.
 
 ## Run locally
 
@@ -75,6 +128,12 @@ Accounts also need `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` in `.env.local`, for both
 ```bash
 cd backend && uv run python -m unittest discover -s tests
 cd client && npm test && npm run lint && npm run build
+```
+
+To see how many questions one server process can take, with a stand-in for the model:
+
+```bash
+cd backend && TEST_DATABASE_URL=postgresql://postgres:dev@127.0.0.1:5544/postgres uv run python -m scripts.load
 ```
 
 No test calls a model provider. Set `TEST_DATABASE_URL` to include the Postgres tests, as CI does.

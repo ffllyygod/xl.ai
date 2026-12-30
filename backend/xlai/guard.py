@@ -1,4 +1,6 @@
 """Allow exactly one read-only SELECT over known tables. The engine is locked separately."""
+import re
+
 import sqlglot
 from sqlglot import exp
 
@@ -15,6 +17,9 @@ starts_with stddev stddev_pop stddev_samp str_position strftime string_agg strpt
 sum time_to_str str_to_time timestamp_trunc trim trunc try_cast ts_or_ds_to_date upper var_pop var_samp variance week
 weekofyear year and or xor not exists in
 """.split())
+
+
+INTERNAL = re.compile(r"(pg_|duckdb_|sqlite_|pragma_|information_schema)", re.I)
 
 
 class SqlRejected(Exception):
@@ -44,6 +49,9 @@ def check(sql, tables):
         raise SqlRejected("Only a read-only SELECT is allowed.")
     known = {t.casefold() for t in tables}
     local = {cte.alias.casefold() for cte in tree.find_all(exp.CTE)}
+    if any(INTERNAL.match(name) for name in local - known):
+        # Such a name would hide a read of the engine's own tables elsewhere in the query.
+        raise SqlRejected("Give the WITH part another name.")
     for table in tree.find_all(exp.Table):
         if not isinstance(table.this, exp.Identifier) or table.db or table.catalog:
             raise SqlRejected("Read only from the listed tables, without functions or schemas.")

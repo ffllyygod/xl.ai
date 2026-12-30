@@ -48,7 +48,8 @@ def query(sql):
 
 async def turn(graph, question, tables, model, search=None, thread="t", definitions=(), report=None):
     with Engine(tables) as engine:
-        return [event async for event in ask(graph, thread, question, Context(engine, model, search, definitions=list(definitions)), report)]
+        return [event async for event in ask(graph, thread, question, Context(engine, model, search, definitions=list(definitions)), report)
+                if event["type"] != "independent"]  # A note to the server, tested with saved answers.
 
 
 def run(question, tables, model, search=None, **more):

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Check, TriangleAlert } from 'lucide-react'
-import { address, citedPages, linkCells, splitCitations } from './lib/cells'
+import { address, citedPages, grouped, linkCells, splitCitations } from './lib/cells'
 
 function Line({ text, turn, onMark, onPage }) {
   return splitCitations(text, turn.pages).map((part, i) => part.page ?
@@ -13,7 +13,7 @@ function Cells({ text, turn, onMark }) {
   return linkCells(text, turn.result).map((part, i) => typeof part === 'string' ? part :
     <button key={i} className="cell" title={`Cell ${address(part.row, part.column)}`}
       aria-label={`${part.text}, cell ${address(part.row, part.column)}`}
-      onMouseEnter={() => onMark(turn.id, part)} onFocus={() => onMark(turn.id, part)} onClick={() => onMark(turn.id, part)}>{part.text}</button>)
+      onMouseEnter={() => onMark(turn.id, part)} onFocus={() => onMark(turn.id, part)} onClick={() => onMark(turn.id, part, true)}>{part.text}</button>)
 }
 
 export function Checked({ problems }) {
@@ -43,18 +43,21 @@ function Save({ turn, onSave, onOpen }) {
   </form>
 }
 
-export default function Answer({ turn, onMark, onPage, onTab, onSave }) {
+const when = at => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(new Date(at))
+
+export default function Answer({ turn, onMark, onPage, onTab, onSave, onAgain }) {
   const sources = citedPages(turn.text, turn.pages)
   const lines = turn.text.split('\n').filter(line => line.trim())
   return <div className="answer">
     {lines.map((line, i) => <p key={i} className={/^[-•] /.test(line) ? 'item' : ''}>
-      <Line text={line.replace(/^[-•] /, '')} turn={turn} onMark={onMark} onPage={onPage}/>
+      <Line text={grouped(line.replace(/^[-•] /, ''))} turn={turn} onMark={onMark} onPage={onPage}/>
     </p>)}
     {!turn.running && sources.length > 0 && <ul className="sources">{sources.map(page => <li key={page.number}>
       <button onClick={() => onPage(turn.id, page)}><span>{page.number}</span>{page.document}, page {page.page}</button></li>)}</ul>}
     {turn.problems && <Checked problems={turn.problems}/>}
     {turn.definitions?.length > 0 && <p className="aside">Uses the definition of {turn.definitions.map((d, i) => <span key={d.term}>{i > 0 && ' and '}
       <button title={d.meaning} onClick={() => onTab(':definitions')}>{d.term}</button></span>)}.</p>}
+    {turn.savedAt && !turn.running && <p className="aside">Someone asked this before, so you see the checked answer from {when(turn.savedAt)}. {onAgain && <button onClick={onAgain}>Ask the model again</button>}</p>}
     {onSave && turn.recipe && !turn.running && <Save turn={turn} onSave={onSave} onOpen={() => onTab(':reports')}/>}
     {turn.mode === 'exact' && <p className="aside">The language model is unavailable, so this was calculated directly. {turn.note}</p>}
   </div>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { ArrowUp, Square } from 'lucide-react'
+import { ArrowUp, Check, Square } from 'lucide-react'
 import Answer from './Answer'
 import Brand from './Brand'
 import Sheet from './Sheet'
@@ -9,6 +9,12 @@ import { chartOf } from './lib/chart'
 import { citedPages } from './lib/cells'
 import { apply, begin } from './lib/turn'
 import './workspace.css'
+
+// What has happened so far. An answer can take a while, and each step says something about where it comes from.
+function Steps({ turn }) {
+  const done = turn.text ? [] : turn.steps.slice(0, -1).slice(-5)
+  return <ol className="steps">{done.map((step, i) => <li key={i}><Check size={16} aria-hidden="true"/>{step}</li>)}<li className="now"><i aria-hidden="true"/>{turn.step}</li></ol>
+}
 
 const firstTab = data => data.tables[0]?.name ?? data.documents[0]?.name ?? ':files'
 
@@ -19,11 +25,12 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
   const [turns, setTurns] = useState([])
   const [view, setView] = useState({ turn: null, tab: '', marked: null, page: null })
   const [question, setQuestion] = useState('')
+  const [pane, setPane] = useState('talk') // Small screens show either the conversation or its sources.
   const running = useRef(null)
   const count = useRef(0)
-  const end = useRef(null)
+  const log = useRef(null)
+  const follow = useRef(true)
   const input = useRef(null)
-  const sheet = useRef(null)
   const thread = useRef(crypto.randomUUID())
   const location = useLocation()
   const navigate = useNavigate()
@@ -34,6 +41,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
     load().then(loaded => {
       setData(loaded)
       setView(v => v.turn ? v : { ...v, tab: firstTab(loaded) })
+      if (loaded.files?.length === 0) setPane('sources')
     }).catch(() => setFailed(true))
   }, [load])
 
@@ -44,7 +52,11 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
     const id = ++count.current
     const update = event => setTurns(all => all.map(t => t.id === id ? apply(t, event) : t))
     setQuestion('')
-    let written = { text: '', sent: [] }
+    setPane('talk')
+    follow.current = true
+    // The rows of an earlier answer would look like the source of this one.
+    setView(v => ({ turn: id, tab: [':result', ':chart', ':sent', ':trace'].includes(v.tab) ? '' : v.tab, marked: null, page: null }))
+    let written = begin(id, text.trim())
     setTurns(all => [...all, begin(id, text.trim(), report && { report, step: 'Opening the report' })])
     try {
       await ask(text.trim(), thread.current, event => {
@@ -74,7 +86,14 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
     send(first)
   }, [location.state, navigate, send])
 
-  useEffect(() => { end.current?.scrollIntoView({ block: 'nearest' }) }, [turns])
+  // Follow a growing answer until its question reaches the top, or until the reader scrolls.
+  useEffect(() => {
+    const box = log.current, latest = box?.querySelector('article:last-of-type')
+    if (!latest || !follow.current) return
+    const top = box.scrollTop + latest.getBoundingClientRect().top - box.getBoundingClientRect().top - 16
+    box.scrollTop = Math.min(top, box.scrollHeight - box.clientHeight)
+  }, [turns])
+  const release = () => { follow.current = false }
 
   const restart = () => {
     running.current?.abort()
@@ -106,6 +125,13 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
     reports: data.reports, busy: Boolean(busy), onRemove: id => changed(() => files.removeReport(id)),
     onRun: report => send(report.title, `/api/workspace/reports/${report.id}/ask`),
   }
+  const connect = data && {
+    keys: data.keys ?? [], admin: data.admin, onCreate: files && (async name => {
+      const made = await files.addKey(name)
+      load().then(setData, () => {}) // The key is shown only once, so it must not wait for the list or get lost with it.
+      return made
+    }), onRemove: id => changed(() => files.removeKey(id)),
+  }
   const definitions = data && {
     definitions: data.definitions, onDefine: files && (d => changed(() => files.define(d))), onRemove: id => changed(() => files.removeDefinition(id)),
   }
@@ -113,34 +139,44 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
     changed(() => files.save({ title, question, sql, searches, definitions, files: names })))
   const empty = Boolean(manage) && !data.files.length
   const closed = Boolean(files) && (!data || empty)
-  const mark = (turn, { row, column }) => setView({ turn, tab: ':result', marked: { row, column }, page: null })
-  const openPage = (turn, page) => setView({ turn, tab: page.document, marked: null, page })
+  // Pointing at a figure marks its cell. Choosing it also opens the sources on a small screen.
+  const mark = (turn, { row, column }, chosen) => {
+    setView({ turn, tab: ':result', marked: { row, column }, page: null })
+    if (chosen) setPane('sources')
+  }
+  const openPage = (turn, page) => {
+    setView({ turn, tab: page.document, marked: null, page })
+    setPane('sources')
+  }
   const openTab = (turn, tab) => {
     setView({ turn, tab, marked: null, page: null })
-    if (window.innerWidth <= 900) sheet.current?.scrollIntoView({ block: 'start' })
+    setPane('sources')
   }
   const shown = turns.find(t => t.id === view.turn)
 
-  return <div className="desk">
+  return <div className={`desk show-${pane}`}>
     <header><Brand href="/"/>{note && <p>{note}</p>}
       {turns.length > 0 && <button className="fresh" onClick={restart}>New conversation</button>}{account}</header>
-    <main className={empty ? 'empty' : ''}>
+    <nav className="panes" aria-label="View">{[['talk', 'Conversation'], ['sources', 'Sources']].map(([id, label]) =>
+      <button key={id} aria-pressed={pane === id} onClick={() => setPane(id)}>{label}</button>)}</nav>
+    <main>
+      <h1 className="spoken">{heading}</h1>
       <section className="talk" aria-label="Conversation">
-        <div className="log" tabIndex={0} role="region" aria-label="Questions and answers">
+        <div ref={log} className="log" onWheel={release} onTouchMove={release} onKeyDown={release} tabIndex={0} role="region" aria-label="Questions and answers">
           {!turns.length && <div className="start">
-            <h1>{heading}</h1>
+            <h2>{heading}</h2>
             <p>{files && !data && !failed ? 'Opening your workspace…' : empty ? 'Add a spreadsheet or a document to begin.' : 'Every answer comes with the rows and pages behind it.'}</p>
             {failed && <p role="alert">The workspace could not be loaded. Refresh the page to try again.</p>}
             <ul>{data?.questions.map(q => <li key={q}><button onClick={() => send(q)}>{q}</button></li>)}</ul>
           </div>}
           {turns.map(turn => <article key={turn.id} className={shown?.id === turn.id ? 'current' : ''}>
             <h2>{turn.question}</h2>
-            {turn.text && <Answer turn={turn} onMark={mark} onPage={openPage} onTab={tab => openTab(turn.id, tab)} onSave={save}/>}
-            {turn.running && !turn.text && <p className="step">{turn.step}…</p>}
+            {turn.text && <Answer turn={turn} onMark={mark} onPage={openPage} onTab={tab => openTab(turn.id, tab)} onSave={save}
+              onAgain={busy || waiting ? null : () => send(turn.question)}/>}
+            {turn.running && <Steps turn={turn}/>}
             {turn.error && <p className="problem">{turn.error} {turn === turns.at(-1) && <button onClick={() => send(turn.question, turn.report)}>Ask again</button>}</p>}
-            {turn.result && shown?.id !== turn.id && <button className="reopen" onClick={() => openTab(turn.id, ':result')}>Show its rows</button>}
+            {turn.result && <button className="reopen rows" onClick={() => openTab(turn.id, ':result')}>Show its rows</button>}
           </article>)}
-          <div ref={end}/>
         </div>
         <p className="spoken" aria-live="polite">{busy ? turns.at(-1).step : turns.length ? turns.at(-1).error ?? 'Answer ready' : ''}</p>
         <form onSubmit={e => { e.preventDefault(); send(question) }}>
@@ -149,7 +185,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
             <button aria-label="Ask" disabled={question.trim().length < 2}><ArrowUp size={20}/></button>}
         </form>
       </section>
-      {data && <Sheet ref={sheet} tables={data.tables} documents={data.documents ?? []} definitions={definitions} manage={manage} reports={reports} onCell={mark} pdf={pdf} turn={shown} tab={view.tab} marked={view.marked} page={view.page}
+      {data && <Sheet tables={data.tables} documents={data.documents ?? []} definitions={definitions} manage={manage} reports={reports} connect={connect} onCell={mark} pdf={pdf} turn={shown} tab={view.tab} marked={view.marked} page={view.page}
         onTab={tab => setView(v => ({ ...v, tab, marked: null, page: null }))}/>}
     </main>
   </div>

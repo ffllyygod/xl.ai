@@ -58,6 +58,8 @@ function Line({ points, values, onCell, name }) {
     else return
     event.preventDefault()
   }
+  // A line that comes from above would run through a label above its last point.
+  const lift = i => i && i === points.length - 1 && values[i - 1] > values[i] && y(values[i]) + 24 < height - SPACE.bottom ? 24 : -13
   const side = i => x(i) > width - 90 ? 'end' : x(i) < SPACE.left + 40 ? 'start' : 'middle'
 
   return <div ref={box} className="line" tabIndex={0} role="group" aria-label={`${name}, ${points.length} points. Use the left and right arrow keys to read them.`}
@@ -69,7 +71,7 @@ function Line({ points, values, onCell, name }) {
       {at !== null && <line className="cross" x1={x(at)} x2={x(at)} y1={SPACE.top} y2={height - SPACE.bottom}/>}
       <polyline points={points.map((_, i) => `${x(i)},${y(values[i])}`).join(' ')}/>
       {[...new Set([peak, points.length - 1, ...(at === null ? [] : [at])])].map(i => <circle key={i} cx={x(i)} cy={y(values[i])} r="5"/>)}
-      {at === null && [...new Set([peak, points.length - 1])].map(i => <text key={i} className="value" x={x(i)} y={y(values[i]) - 13} textAnchor={side(i)}>{formatNumber(points[i].value)}</text>)}
+      {at === null && [...new Set([peak, points.length - 1])].map(i => <text key={i} className="value" x={x(i)} y={y(values[i]) + lift(i)} textAnchor={side(i)}>{formatNumber(points[i].value)}</text>)}
     </svg>
     {at !== null && <p className="tip" style={{ left: Math.min(width - 90, Math.max(90, x(at))), top: Math.max(0, y(values[at]) - 66) }}>
       <b>{formatNumber(points[at].value)}</b>{points[at].text}</p>}

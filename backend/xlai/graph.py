@@ -10,10 +10,9 @@
 A saved report starts at search or run_sql. It reaches plan only if its query no longer fits the files.
 """
 import asyncio
-import math
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, TypedDict
 
@@ -23,7 +22,8 @@ from langgraph.types import Command, interrupt
 
 from .describe import fit
 from .guard import SqlRejected, check, tables_in
-from .tables import Engine, QueryFailed
+from .llm import recorded
+from .tables import Engine, QueryFailed, plain_rows
 from .verify import check_answer, check_copied_values, pages_behind
 
 MAX_REPAIRS = 2
@@ -88,18 +88,15 @@ def _sent(runtime, purpose):
     return lambda messages: runtime.stream_writer({"type": "sent", "purpose": purpose, "messages": [text for _, text in messages]})
 
 
-def _plain(value):
-    if isinstance(value, Decimal):
-        whole, _, decimals = format(value, "f").partition(".")
-        # Columns share their number of decimals, so a price may arrive as 12.5000000.
-        return f"{whole}.{decimals[:2]}{decimals[2:].rstrip('0')}" if decimals else whole
-    if isinstance(value, (date, datetime)):
-        return value.isoformat()
-    if isinstance(value, float) and math.isfinite(value):
-        return float(f"{value:.12g}")  # An average of 2811.415 arrives as 2811.4150000000004.
-    if value is None or isinstance(value, (bool, int, float, str)):
-        return value
-    return str(value)
+@contextmanager
+def _timed(runtime):
+    """Report the model calls made inside, also those that failed."""
+    with recorded() as calls:
+        try:
+            yield
+        finally:
+            for call in calls:
+                runtime.stream_writer({"type": "call", **call})
 
 
 def _numeric(rows, index):
@@ -117,11 +114,13 @@ async def plan(state: State, runtime: Runtime[Context]):
     label = ("Fixing the query" if state["failures"] else "Working out the answer" if state["passages"]
              else "Planning the steps")
     runtime.stream_writer({"type": "step", "id": "plan", "label": label})
-    decision = await context.model.plan(
-        state["question"], fit(await asyncio.to_thread(lambda: context.engine.schema), state["question"]), state["failures"], documents=context.documents,
-        passages=_numbered(state["passages"]), earlier=state.get("earlier", []), searched=state["searched"],
-        can_search=bool(context.search) and state["rounds"] < MAX_SEARCHES and not state["drafts"],
-        can_clarify=state["clarified"] < MAX_CLARIFY, definitions=context.definitions, sent=_sent(runtime, "plan"))
+    schema = fit(await asyncio.to_thread(lambda: context.engine.schema), state["question"])
+    with _timed(runtime):
+        decision = await context.model.plan(
+            state["question"], schema, state["failures"], documents=context.documents,
+            passages=_numbered(state["passages"]), earlier=state.get("earlier", []), searched=state["searched"],
+            can_search=bool(context.search) and state["rounds"] < MAX_SEARCHES and not state["drafts"],
+            can_clarify=state["clarified"] < MAX_CLARIFY, definitions=context.definitions, sent=_sent(runtime, "plan"))
     # Models follow a definition without always naming it, so a term in the question counts as well.
     named = {term.casefold() for term in decision.definitions} if decision.action == "query" else set()
     used = [d for d in context.definitions
@@ -159,7 +158,7 @@ async def run_sql(state: State, runtime: Runtime[Context]):
     shown = {
         "columns": result.columns,
         "numeric": [_numeric(result.rows, i) for i in range(len(result.columns))],
-        "rows": [[_plain(v) for v in row] for row in result.rows],
+        "rows": plain_rows(result.rows),
         "truncated": result.truncated,
     }
     runtime.stream_writer({"type": "sql", "sql": sql})
@@ -189,13 +188,14 @@ async def answer(state: State, runtime: Runtime[Context]):
     if again:
         runtime.stream_writer({"type": "restart"})
     text = ""
-    async for piece in runtime.context.model.answer(state["question"], evidence, sent=_sent(runtime, "answer")):
-        if piece is None:
-            text = ""
-            runtime.stream_writer({"type": "restart"})
-            continue
-        text += piece
-        runtime.stream_writer({"type": "token", "text": piece})
+    with _timed(runtime):
+        async for piece in runtime.context.model.answer(state["question"], evidence, sent=_sent(runtime, "answer")):
+            if piece is None:
+                text = ""
+                runtime.stream_writer({"type": "restart"})
+                continue
+            text += piece
+            runtime.stream_writer({"type": "token", "text": piece})
     return {"text": text, "drafts": state["drafts"] + 1}
 
 
@@ -215,6 +215,7 @@ async def finish(state: State, runtime: Runtime[Context]):
     if not state["problems"]:
         runtime.stream_writer({"type": "recipe", **_recipe(state, runtime.context.engine)})
     runtime.stream_writer({"type": "checked", "problems": state["problems"]})
+    _independent(state, runtime)
     return {"status": "answered", **_remember(state, state["text"])}
 
 
@@ -245,7 +246,15 @@ async def reply(state: State, runtime: Runtime[Context]):
     if state["drafts"]:
         runtime.stream_writer({"type": "restart"})
     runtime.stream_writer({"type": "token", "text": text})
+    _independent(state, runtime)
     return {"status": status, **_remember(state, text)}
+
+
+def _independent(state, runtime):
+    """Say that nothing earlier in the conversation shaped this answer. Only the run itself knows this for certain:
+    two questions sent at the same moment may both look like the first one from outside."""
+    if not state.get("earlier") and not state["clarified"]:
+        runtime.stream_writer({"type": "independent"})
 
 
 def _remember(state, text):
@@ -308,9 +317,24 @@ def build(checkpointer):
     return graph.compile(checkpointer=checkpointer)
 
 
+def _config(thread):
+    return {"configurable": {"thread_id": thread}}
+
+
+async def is_new(graph, thread):
+    """Whether nothing was asked in this conversation yet."""
+    return not (await graph.aget_state(_config(thread))).values
+
+
+async def remember(graph, thread, question, text, sql):
+    """Note a saved answer in the conversation, so that follow-up questions can refer to it."""
+    state = {**fresh(question), "text": text, "sql": sql, "result": {} if not sql else {"rows": []}, "status": "answered"}
+    await graph.aupdate_state(_config(thread), {**state, **_remember(state, text)}, as_node="finish")
+
+
 async def ask(graph, thread, question, context, report=None):
     """Yield progress events, ending with {"type": "done"}. A waiting clarification takes `question` as its reply."""
-    config = {"configurable": {"thread_id": thread}}
+    config = _config(thread)
     waiting = (await graph.aget_state(config)).interrupts
     data = Command(resume=question) if waiting and not report else fresh(question, report)
     if report and report["used"]:

@@ -10,9 +10,9 @@ const KEY = import.meta.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
 
 const appearance = {
   variables: {
-    colorPrimary: '#ffb48f', colorPrimaryForeground: '#211820', colorBackground: '#201e27', colorForeground: '#f6f3f1',
-    colorMutedForeground: '#b5afbd', colorInput: '#2b2834', colorInputForeground: '#f6f3f1', colorNeutral: '#f6f3f1',
-    colorDanger: '#ff9d85', borderRadius: '9px', fontFamily: 'inherit',
+    colorPrimary: '#1c1922', colorPrimaryForeground: '#ffffff', colorBackground: '#ffffff', colorForeground: '#1c1922',
+    colorMutedForeground: '#5b5467', colorInput: '#ffffff', colorInputForeground: '#1c1922', colorNeutral: '#1c1922',
+    colorDanger: '#a8431b', borderRadius: '9px', fontFamily: 'inherit',
   },
 }
 
@@ -36,6 +36,8 @@ function Mine() {
     define: definition => mine.post(getToken, '/definitions', definition),
     removeDefinition: id => mine.remove(getToken, '/definitions', id),
     save: report => mine.post(getToken, '/reports', report),
+    addKey: name => mine.addKey(getToken, name),
+    removeKey: id => mine.remove(getToken, '/keys', id),
     removeReport: id => mine.remove(getToken, '/reports', id),
   }), [agreed, agreement, getToken])
   const pdf = useCallback((document, page) => mine.openPdf(getToken, document.id, page), [getToken])

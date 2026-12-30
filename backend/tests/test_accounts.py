@@ -95,7 +95,7 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_every_private_route_needs_a_login(self):
         spec = [(path, method.upper()) for path, methods in self.app.openapi()["paths"].items() for method in methods
-                if path not in ("/api/health", "/api/demo", "/api/demo/files/{name}", "/api/ask")]
+                if path not in ("/api/health", "/api/demo", "/api/demo/stats", "/api/demo/files/{name}", "/api/ask")]
         self.assertGreaterEqual(len(spec), 6)
         for path, method in spec:
             for headers in ({}, {"Authorization": "Bearer x.y.z"}, {"Cookie": f"__session={token(self.a)}"}):
