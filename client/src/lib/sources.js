@@ -22,8 +22,7 @@ export function summary(sources, left) {
 export function carry(left, before, after) {
   const same = s => JSON.stringify([s.group, s.name])
   const names = new Set(before.filter(s => left.has(s.id)).map(same))
-  const next = after.filter(s => names.has(same(s))).map(s => s.id)
-  return new Set(next.length === after.length ? [] : next) // Never nothing at all, only because sources were removed.
+  return new Set(after.filter(s => names.has(same(s))).map(s => s.id))
 }
 
 export const without = (left, ids) => new Set([...left].filter(id => !ids.includes(id)))

@@ -48,7 +48,7 @@ class Refused(Exception):
 @dataclass
 class Desk:
     """Everything an assistant may use. It belongs to one workspace, which no tool argument can change."""
-    sources: Callable  # Opens the tables (those a query needs), documents, definitions, and says which databases are unavailable.
+    sources: Callable  # Opens the tables (those a query needs), documents, definitions, which databases are unavailable, and the tables that were not read.
     search: Callable[[list], Awaitable[list]]
     ask: Callable  # Takes a question and a conversation, yields the events of an answer.
     allow: Callable[[], Awaitable[None]]  # Raises Refused when there were too many lookups.
@@ -82,7 +82,7 @@ TOOLS = [
 
 
 async def _list_sources(desk):
-    async with desk.sources() as (tables, documents, definitions, unavailable):
+    async with desk.sources() as (tables, documents, definitions, unavailable, _):
         def described():
             with Engine(tables) as engine:
                 return fit(engine.schema, "")
@@ -91,11 +91,12 @@ async def _list_sources(desk):
 
 
 async def _run_sql(desk, sql):
-    async with desk.sources(sql) as (tables, _, _, unavailable):
+    async with desk.sources(sql) as (tables, _, _, unavailable, unread):
         try:
             return await apart.run(tables, sql, MOST_ROWS, MOST_TEXT)
         except QueryFailed as error:
-            raise Refused(" ".join([str(error), *unavailable])) from None
+            more = [f"Also available: {', '.join(unread)}."] if unread and str(error).startswith("Unknown table") else []
+            raise Refused(" ".join([str(error), *more, *unavailable])) from None
 
 
 async def _search_documents(desk, query):

@@ -19,7 +19,7 @@ function Steps({ turn }) {
 }
 
 const NONE = []
-const scopeOf = names => (names ?? NONE).join('\n')
+const scopeOf = scope => (scope ?? NONE).map(s => s.id).join()
 const firstTab = data => data.tables[0]?.name ?? data.documents[0]?.name ?? ':files'
 
 // `load` returns tables, documents and suggested questions. `files` is present when the visitor may change them.
@@ -46,32 +46,31 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
   const latest = useRef(null)
   latest.current = narrowed ? used : null
   // Another choice of sources starts a conversation of its own, so that no earlier answer brings in what was left out.
-  const changedScope = turns.length > 0 && scopeOf(turns.at(-1).scope) !== scopeOf(narrowed ? used.map(s => s.name) : null)
+  const changedScope = turns.length > 0 && scopeOf(turns.at(-1).scope) !== scopeOf(narrowed ? used : null)
   const waiting = !changedScope && turns.at(-1)?.outcome === 'needs_input'
-  const asked = useRef('')
-  const arrived = loaded => {
-    setLeft(old => carry(old, sources, loaded.sources ?? NONE))
+  const fresh = useRef(false)
+  fresh.current = changedScope
+  const known = useRef(NONE) // The latest sources, also for several uploads that began with the same page.
+  const arrived = useCallback(loaded => {
+    const before = known.current, now = known.current = loaded.sources ?? NONE
+    setLeft(old => carry(old, before, now))
     setData(loaded)
-  }
+  }, [])
 
   useEffect(() => {
     load().then(loaded => {
-      setData(loaded)
+      arrived(loaded)
       setView(v => v.turn ? v : { ...v, tab: firstTab(loaded) })
       if (loaded.files?.length === 0 && !loaded.connections?.length) setPane('sources')
     }).catch(() => setFailed(true))
-  }, [load])
+  }, [load, arrived])
 
   // `report` runs a saved report: its address, shown under its title.
   const send = useCallback(async (text, report) => {
     if (running.current || text.trim().length < 2) return
     const scope = report ? null : latest.current
     if (scope?.length === 0) return
-    const ids = scopeOf(scope?.map(s => s.id))
-    if (!report && ids !== asked.current) {
-      asked.current = ids
-      thread.current = crypto.randomUUID()
-    }
+    if (!report && fresh.current) thread.current = crypto.randomUUID()
     const controller = running.current = new AbortController()
     const id = ++count.current
     const update = event => setTurns(all => all.map(t => t.id === id ? apply(t, event) : t))
@@ -81,7 +80,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
     // The rows of an earlier answer would look like the source of this one.
     setView(v => ({ turn: id, tab: [':result', ':chart', ':sent', ':trace'].includes(v.tab) ? '' : v.tab, marked: null, page: null }))
     let written = begin(id, text.trim())
-    setTurns(all => [...all, begin(id, text.trim(), { scope: scope?.map(s => s.name), ...report && { report, step: 'Opening the report' } })])
+    setTurns(all => [...all, begin(id, text.trim(), { scope, ...report && { report, step: 'Opening the report' } })])
     try {
       await ask(text.trim(), thread.current, event => {
         update(event)
@@ -199,7 +198,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
           </div>}
           {turns.map(turn => <article key={turn.id} className={shown?.id === turn.id ? 'current' : ''}>
             <h2>{turn.question}</h2>
-            {turn.scope && <p className="scope">Only from {turn.scope.join(', ')}</p>}
+            {turn.scope && <p className="scope">Only from {turn.scope.map(s => s.name).join(', ')}</p>}
             {turn.text && <Answer turn={turn} onMark={mark} onPage={openPage} onTab={tab => openTab(turn.id, tab)} onSave={save}
               onAgain={busy || waiting ? null : () => send(turn.question)}/>}
             {turn.running && <Steps turn={turn}/>}

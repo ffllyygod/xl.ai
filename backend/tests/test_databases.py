@@ -102,7 +102,7 @@ class AddressTests(unittest.TestCase):
             memory, order = Memory(databases.MAX_SIZE * 2), []
 
             async def one(name, size, wait):
-                async with memory.reading() as used:
+                async with memory.reading(name) as used:
                     order.append(name)
                     used(size)
                     await wait.wait()
@@ -120,6 +120,10 @@ class AddressTests(unittest.TestCase):
             small = [asyncio.create_task(one(name, 5, done)) for name in "efg"]
             await asyncio.sleep(.01)
             self.assertEqual(order[2:], ["e", "f", "g"])  # Small readings give most of it back at once.
+            async with memory.reading("h"):
+                with patch.object(databases, "WAIT", .01), self.assertRaises(ConnectionFailed):
+                    await one("h", 1, done)  # The same workspace has to wait for its own reading.
+            self.assertEqual(memory.reads, set())
             done.set()
             await asyncio.gather(*small)
         asyncio.run(scene())
@@ -443,6 +447,10 @@ class ConnectedTests(Accounts):
         listed = use("list_sources")["structuredContent"]
         self.assertEqual(([t["table"] for t in listed["tables"]], listed["unavailable"][0][:6]), (["salary"], "Shop: "))
         self.assertIn("Shop: ", use("run_sql", sql="SELECT * FROM orders")["content"][0]["text"])
+        self.assertIn("Also available: orders.", use("run_sql", sql="SELECT * FROM ordrs")["content"][0]["text"])
+        self.assertIn("Use run_sql", use("ask", question="What is the pay?")["content"][0]["text"])
+        with patch.object(databases, "read", side_effect=ConnectionFailed("Busy.")):
+            self.assertEqual([t["table"] for t in use("list_sources")["structuredContent"]["tables"]], ["salary"])
 
     def test_a_database_that_is_down_stops_only_what_needs_it(self):
         self.add(self.a, "salary.csv", b"name,pay\nZoe,4242\n")

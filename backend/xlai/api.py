@@ -199,7 +199,13 @@ async def _each(items):
 
 
 def create_app(model=None, counter=None, database=None, login=None):
-    app = FastAPI(title="xl.ai", docs_url=None, redoc_url=None, openapi_url=None)
+    @asynccontextmanager
+    async def running(_):
+        yield
+        if services.pool:
+            await services.pool.close()
+
+    app = FastAPI(title="xl.ai", lifespan=running, docs_url=None, redoc_url=None, openapi_url=None)
     model = model or Model.from_env()
     database = database or os.getenv("DATABASE_URL")
     login = login or _login()
@@ -482,7 +488,7 @@ def create_app(model=None, counter=None, database=None, login=None):
         if not databases.available():
             raise HTTPException(503, "Databases cannot be connected on this server yet.")
         await within(connection_rules(member))
-        async with memory.reading():
+        async with memory.reading(member.workspace):
             yield
 
     Reaching = [Depends(reaching_out)]
@@ -553,7 +559,7 @@ def create_app(model=None, counter=None, database=None, login=None):
         if not ready_to_read:
             yield [], failed
             return
-        async with memory.reading() as used:
+        async with memory.reading(workspace) as used:
             found, problems, size = await databases.read(ready_to_read)
             used(size)
             yield found, [*failed, *(f"{name}: {problem}" for name, problem in problems.items())]
@@ -601,7 +607,7 @@ def create_app(model=None, counter=None, database=None, login=None):
 
             @asynccontextmanager
             async def sources(sql=None):
-                yield DEMO, _outline(DOCUMENTS) if database else [], DEMO_DEFINITIONS, []
+                yield DEMO, _outline(DOCUMENTS) if database else [], DEMO_DEFINITIONS, [], []
 
             async def ask_demo_events(question, thread):
                 async for event in told(await demo_asked(who, question, thread)):
@@ -622,17 +628,20 @@ def create_app(model=None, counter=None, database=None, login=None):
         async def sources(sql=None):
             tables, documents, definitions, wanted = await asyncio.gather(*(read(member.workspace) for read in (
                 ready.store.tables, ready.store.documents, ready.store.definitions, ready.store.to_read)))
+            unread = []
             if sql is not None:  # Only the tables that the query can mean are worth a trip to the database.
+                unread = [t["name"] for c in wanted for t in c["tables"] if t["name"] not in sql.casefold()]
                 wanted = [{**c, "tables": left} for c in wanted if (left := [t for t in c["tables"] if t["name"] in sql.casefold()])]
-            try:
-                async with live_tables(member.workspace, wanted) as (live, failed):
-                    yield [*tables, *live], _outline(documents), _terms(definitions), failed
-            except ConnectionFailed as error:
-                raise Refused(str(error)) from None
+            async with AsyncExitStack() as held:
+                try:
+                    live, failed = await held.enter_async_context(live_tables(member.workspace, wanted))
+                except ConnectionFailed as error:
+                    live, failed = [], [f"{', '.join(c['name'] for c in wanted)}: {error}"]
+                yield [*tables, *live], _outline(documents), _terms(definitions), failed, unread
 
         async def ask_events(question, thread):
             await within(question_rules(member=member))
-            async for event in from_workspace(member.workspace, thread, question):
+            async for event in from_workspace(member.workspace, thread, question, otherwise="Use run_sql and search_documents for the other sources."):
                 yield event
         return _desk(ready, member.workspace, sources, ask_events, lookup_rules(member=member))
 
@@ -667,7 +676,7 @@ def create_app(model=None, counter=None, database=None, login=None):
         async for event in from_workspace(member.workspace, body.thread, report=id):
             yield _sse(event)
 
-    async def from_workspace(workspace, thread, question="", report=None, chosen=None):
+    async def from_workspace(workspace, thread, question="", report=None, chosen=None, otherwise="You can leave it out under “Answer from”."):
         try:
             saved = await store()
             files, tables, documents, definitions, wanted = await asyncio.gather(
@@ -701,7 +710,7 @@ def create_app(model=None, counter=None, database=None, login=None):
             async with live_tables(workspace, wanted) as (found, failed):
                 if failed:
                     others = tables or documents or len(failed) < len(wanted)
-                    raise ConnectionFailed(" ".join([*failed, *(["You can leave it out under “Answer from”."] if others and not report else [])]))
+                    raise ConnectionFailed(" ".join([*failed, *([otherwise] if others and not report else [])]))
                 yield found
 
         thread = _conversation(str(thread), chosen)

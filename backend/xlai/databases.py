@@ -32,8 +32,9 @@ from . import apart
 from .tables import MAX_ROWS, Table, _column_type, table_name
 
 MAX_TABLES = 20
-MAX_SIZE = 120_000_000  # Memory that the tables of one question may take, estimated as characters plus CELL for every cell.
-CELL = 60
+MAX_SIZE = 120_000_000  # Memory that the tables of one question may take, as Python counts it, with SLOT more for every cell.
+SLOT = 11
+PIECE = 2000  # Rows handed over at a time. Taking a large answer apart in one go would hold up every other question.
 ALL_SIZE = 300_000_000  # The same for all questions of this server together.
 MEMORY = 512 * 1024 * 1024  # Hard limit of the reading process, on top of its libraries.
 WAIT = 20
@@ -117,10 +118,13 @@ def unseal(secret, workspace):
 # ---- Memory shared by all questions ----
 
 class Memory:
-    """Every reading reserves the most it could take, then gives back what it did not need. The rest is held until the question ends."""
+    """Every reading reserves the most it could take, then gives back what it did not need. The rest is held until the question ends.
+
+    A workspace reads once at a time, so that one of them cannot keep all others waiting.
+    """
 
     def __init__(self, most=ALL_SIZE):
-        self.free, self.waiting = most, deque()
+        self.free, self.waiting, self.reads = most, deque(), set()
 
     def _change(self, by):
         self.free += by
@@ -129,11 +133,11 @@ class Memory:
                 turn.set_result(None)
 
     @asynccontextmanager
-    async def reading(self):
+    async def reading(self, workspace):
         """Yields a function that takes the size really used."""
         try:
             async with asyncio.timeout(WAIT):
-                while self.free < MAX_SIZE:
+                while self.free < MAX_SIZE or workspace in self.reads:
                     turn = asyncio.get_running_loop().create_future()
                     self.waiting.append(turn)
                     try:
@@ -144,16 +148,20 @@ class Memory:
             raise ConnectionFailed("Many databases are being read right now. Please try again in a moment.") from None
         held = MAX_SIZE
         self.free -= held
+        self.reads.add(workspace)
+        done = False
 
         def used(size):
-            nonlocal held
+            nonlocal held, done
+            if not done:
+                self.reads.discard(workspace)
             kept = min(held, size)
-            held, back = kept, held - kept
+            done, held, back = True, kept, held - kept
             self._change(back)
         try:
             yield used
         finally:
-            self._change(held)
+            used(0)
 
 
 # ---- Connecting ----
@@ -352,7 +360,7 @@ async def _read(target, verified, connection, wanted, room, local=False):
             async with db.cursor() as cursor:
                 async for row in cursor.stream(query):
                     cells = ["" if value is None else value for value in row]
-                    room[0] -= sum(map(len, cells)) + CELL * len(cells)
+                    room[0] -= sum(map(sys.getsizeof, cells)) + SLOT * len(cells)
                     rows.append(cells)
                     if len(rows) > MAX_ROWS:
                         raise ConnectionFailed(f"{label} has more than {MAX_ROWS:,} rows. Make a view with the rows you need, such as the last year, and choose that.")
@@ -373,7 +381,12 @@ async def _order(order):
         raise ConnectionFailed(SLOW) from None
     if said is None:
         raise ConnectionFailed(LARGE)
-    return await asyncio.to_thread(json.loads, said)
+    first, *pieces = said.split(b"\n")
+    found = await asyncio.to_thread(json.loads, first)
+    for piece in pieces:
+        part, table, rows = await asyncio.to_thread(json.loads, piece)
+        found["parts"][part]["tables"][table]["rows"] += rows
+    return found
 
 
 async def look(target, verified=True):
@@ -411,14 +424,20 @@ async def _obey(order):
             parts.append(one.result())
     if "look" in order:
         return parts[0]
-    return {"parts": [p if isinstance(p, dict) else {"tables": [asdict(t) for t in p]} for p in parts], "size": order["room"] - max(0, room[0])}
+    return {"parts": [p if isinstance(p, dict) else {"tables": [vars(t) | {} for t in p]} for p in parts], "size": order["room"] - max(0, room[0])}
 
 
 async def _serve():
     order = json.loads(sys.stdin.buffer.read())
     apart.limit(MEMORY, SECONDS + 5)
-    said = json.dumps(await _obey(order), ensure_ascii=False).encode()
-    sys.stdout.buffer.write(said)
+    found, pieces = await _obey(order), []
+    for i, part in enumerate(found.get("parts", [])):
+        for j, table in enumerate(part.get("tables", [])):
+            rows, table["rows"] = table["rows"], []
+            pieces += [(i, j, rows, start) for start in range(0, len(rows), PIECE)]
+    sys.stdout.buffer.write(json.dumps(found, ensure_ascii=False).encode())
+    for i, j, rows, start in pieces:  # JSON has no line breaks of its own, so every line is a piece.
+        sys.stdout.buffer.write(b"\n" + json.dumps([i, j, rows[start:start + PIECE]], ensure_ascii=False).encode())
     sys.stdout.buffer.flush()
     os._exit(0)  # Without waiting for a server that does not answer.
 

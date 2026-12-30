@@ -206,10 +206,10 @@ test('a question uses every source except those left out', () => {
   assert.deepEqual(groups(sources, 'B.').map(g => g.items[0].name), ['b.pdf'])
 })
 
-test('a source that was replaced stays left out, and one removal never blocks asking', () => {
+test('a source that was replaced stays left out, and a removal never brings one back', () => {
   const [a, b, c] = ['a', 'b', 'c'].map(name => ({ id: name + 1, name, group: 'Files' }))
   assert.deepEqual([...carry(new Set(['b1']), [a, b], [a, { ...b, id: 'b2' }, c])], ['b2'])
-  assert.deepEqual([...carry(new Set(['b1']), [a, b], [b])], [])
+  assert.deepEqual([...carry(new Set(['b1']), [a, b], [b])], ['b1'])
   assert.deepEqual([...carry(new Set(['b1']), [a, b], [a])], [])
 })
 
