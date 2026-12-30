@@ -10,7 +10,7 @@ const count = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`
 // A form that opens can lie below the visible part, so it comes into view.
 function Form(props) {
   const box = useRef(null)
-  useEffect(() => box.current.scrollIntoView({ block: 'nearest' }), [])
+  useEffect(() => { box.current.scrollIntoView({ block: 'nearest' }) }, []) // In braces, because newer browsers return a promise here.
   return <form ref={box} className="define" {...props}/>
 }
 
