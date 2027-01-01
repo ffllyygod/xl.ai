@@ -13,7 +13,7 @@ decisions with their costs. [EVALS.md](EVALS.md) shows how often it is right.
 | Feel quick | First progress at once, first words within seconds |
 | Survive a slow or absent model | Fall back in steps, never hang |
 
-Not a goal today: files above 4 MB, scanned documents, tables above 100,000 rows, writing data back.
+Not a goal today: files above 4 MB, scanned documents, questions over more than 5 million rows, writing data back.
 
 ## The parts
 
@@ -111,7 +111,7 @@ So the first money goes to the model provider, not to more servers.
 - Uploads go straight to object storage. A queue reads them in the background, because a large PDF does not fit in one request.
 - Search by meaning next to search by words, for thousands of documents. For the 7 demo documents, words are enough. It has to win
   on a set of questions with known pages before it goes in.
-- Large tables stay in the company's own database or warehouse. Today a connected table is read in full, up to 100,000 rows. The SQL check stays, the dialect and the connection change.
+- Large tables stay in the company's own database or warehouse. Today the columns and days that a query needs are copied for each question, up to 5 million rows. Beyond that the checked query itself has to run there. The SQL check stays, the dialect and the connection change.
 - Every query runs in a sandbox of its own. SQL sent through MCP already gets a separate process with hard limits. Queries written by the model still
   run inside the server, in the locked engine.
 - Database split by workspace. Every table already leads back to a workspace, and no query crosses two.

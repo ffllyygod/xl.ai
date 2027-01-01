@@ -6,9 +6,10 @@ import { chartOf, compact, ticks } from '../src/lib/chart.js'
 import { summary } from '../src/lib/sent.js'
 import { ask, createEventParser } from '../src/lib/events.js'
 import { setup } from '../src/lib/connect.js'
-import { about, addressOf, carry, chosen, groups, recentRows, summary as sourcesUsed, without } from '../src/lib/sources.js'
+import { about, addressOf, carry, chosen, groups, summary as sourcesUsed, without } from '../src/lib/sources.js'
 import { described, seconds, timeline } from '../src/lib/trace.js'
 import { apply, begin } from '../src/lib/turn.js'
+import { asked, drawing, firstMeasure, groupings, open as openGroup, position, sortBy, start, untouched } from '../src/lib/view.js'
 import { remember, signedInBefore } from '../src/lib/visit.js'
 import { address, citedPages, columnLetter, formatNumber, grouped, linkCells, markFigures, splitCitations, unwrap } from '../src/lib/cells.js'
 
@@ -226,11 +227,58 @@ test('a database address survives any password', () => {
   assert.equal(about({ rows: 1234 }), 'about 1,234 rows')
   assert.equal(about({ rows: null }), '')
   assert.equal(about({ rows: null, view: true }), 'view')
-  assert.match(about({ rows: 200000 }), /too many/)
+  assert.equal(about({ rows: 3260000 }), 'about 3,260,000 rows')
 })
 
-test('a view for a large table quotes every name', () => {
-  assert.match(recentRows({ schema: 'public', name: 'NSE "ticks"' }), /^CREATE VIEW "public"\."NSE ""ticks""_recent" AS\nSELECT \* FROM "public"\."NSE ""ticks"""\n/)
+const SHARES = { name: 'equity', file: 'equity', database: 'nse', daily: true, rows: 200000, preview: [], columns: [
+  { name: 'symbol', type: 'VARCHAR' }, { name: 'trade_date', type: 'DATE' }, { name: 'open', type: 'DECIMAL(38,2)' }, { name: 'close', type: 'DECIMAL(38,2)' }, { name: 'volume', type: 'BIGINT' }] }
+
+test('share prices open on their latest day, other tables on all rows', () => {
+  assert.deepEqual(asked(start(SHARES)).days, { column: 'trade_date', latest: true })
+  const other = { ...SHARES, daily: false, database: undefined }
+  assert.equal(asked(start(other)).days, null)
+  assert.equal(untouched(start(other), other), true)
+  assert.equal(untouched({ ...start(other), find: 'x' }, other), false)
+  assert.equal(untouched(start(SHARES), SHARES), false)
+})
+
+test('a table offers groups that make sense', () => {
+  assert.deepEqual(groupings(SHARES).map(g => g.label), ['symbol', 'Day', 'Month', 'Year'])
+  assert.equal(firstMeasure(SHARES), 'close')
+  assert.equal(firstMeasure({ columns: [{ name: 'invoice_id', type: 'BIGINT' }, { name: 'qty', type: 'BIGINT' }, { name: 'unit_price', type: 'DECIMAL(38,2)' }, { name: 'total_eur', type: 'DECIMAL(38,2)' }] }), 'total_eur')
+  assert.equal(firstMeasure({ columns: [{ name: 'name', type: 'VARCHAR' }] }), null)
+})
+
+test('opening one company shows all its days, opening a day keeps the other choices', () => {
+  const view = { ...start(SHARES), group: { column: 'symbol', by: 'value' }, sort: 3, offset: 50 }
+  const one = asked(openGroup(view, view.group, 'STK1'))
+  assert.deepEqual([one.days, one.group, one.only, one.sort, one.offset], [null, null, [{ column: 'symbol', by: 'value', value: 'STK1' }], null, 0])
+  const month = openGroup(openGroup(view, view.group, 'STK1'), { column: 'trade_date', by: 'month' }, '2026-12')
+  assert.equal(month.only.length, 2)
+  assert.equal(openGroup(month, { column: 'symbol', by: 'value' }, 'STK2').only.length, 2)
+})
+
+test('sorting starts with the largest number and turns on the second click', () => {
+  const view = { ...start(SHARES), offset: 100 }
+  assert.deepEqual([sortBy(view, 3, true).down, sortBy(view, 0, false).down, sortBy(sortBy(view, 3, true), 3, true).down, sortBy(view, 3, true).offset], [true, false, false, 0])
+})
+
+test('a group over time is drawn from the first to the last, even when only the latest fit', () => {
+  const columns = [{ name: 'trade_date', type: 'VARCHAR' }, { name: 'Rows', type: 'BIGINT' }, ...['Lowest', 'Average', 'Highest', 'Total'].map(name => ({ name, type: 'DECIMAL' }))]
+  const view = { ...start(SHARES), group: { column: 'trade_date', by: 'day' }, down: true }
+  const result = { columns, rows: [['2026-12-03', '1', '3', '3', '3', '3'], ['2026-12-02', '1', '2', '2', '2', '2'], ['2026-12-01', '1', '1', '1', '1', '1']], total: 900, page: 400, offset: 0 }
+  const chart = drawing(result, view)
+  assert.deepEqual([chart.kind, chart.points.map(p => p.row), chart.measures[chart.first].name], ['line', [2, 1, 0], 'Average close'])
+  assert.equal(drawing(result, { ...view, sort: 3 }), null)
+  assert.equal(drawing({ ...result, rows: result.rows.map(r => [r[0].slice(0, 4) + r[0].slice(9), ...r.slice(1)]), total: 3 }, { ...view, group: { column: 'trade_date', by: 'year' } }).points[0].row, 2)
+  assert.equal(drawing(result, { ...view, group: { column: 'symbol', by: 'value' } }), null)
+})
+
+test('the position says how much there is', () => {
+  const page = { page: 50, offset: 50, total: 2500, rows: Array(50) }
+  assert.equal(position(page, false), '51 to 100 of 2,500 rows')
+  assert.equal(position({ ...page, total: 1, offset: 0, rows: [1] }, true), '1 group')
+  assert.equal(position({ ...page, total: 0, rows: [] }, false), 'No rows')
 })
 
 test('the home page knows a signed-in visitor, and works without storage', () => {

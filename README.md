@@ -87,7 +87,8 @@ For your own files, create a key in the workspace under "Connect an assistant". 
 
 Sign in at `/workspace` and add CSV, TSV, XLSX, PDF, TXT or MD files: 4 MB each, 20 files and 12 MB in total. Members of a Clerk organization share one workspace. Everyone else has their own.
 
-- **Databases:** an admin connects up to 3 Postgres databases and chooses up to 20 tables of each. A table may have up to 100,000 rows, one question can read about 1.8 million cells, and a view can stand in for a larger one. See [below](#connect-a-postgres-database).
+- **Databases:** an admin connects up to 3 Postgres databases and chooses up to 20 tables of each. Tables can be large: with 3.26 million rows, one question reads only what it needs. See [below](#connect-a-postgres-database).
+- **Look through a table:** pick a day or a period, search, sort, group by name, day, month or year, open a group, and draw it. This works on all rows and needs no model. `backend/xlai/explore.py` turns a view into SQL for Postgres, or for DuckDB if the table came from a file.
 - **Sources:** "Answer from" next to the question box limits a question to some files and tables. The server applies it to tables and document search, and the answer says what it was limited to. Another choice starts a conversation of its own, so earlier answers cannot bring in what was left out.
 - **Workbooks:** up to 60 visible sheets. Column names may sit below a title. Sheets with the same columns, such as one per month, are combined into one table with a `sheet_name` column. A sheet that cannot be read is skipped, and the upload says why.
 - **Definitions:** a term and its meaning, such as "net revenue: revenue minus refunds". The model is told to use it whenever a question contains the term, and its numbers count as given in the check of the answer.
@@ -103,14 +104,16 @@ Sign in at `/workspace` and add CSV, TSV, XLSX, PDF, TXT or MD files: 4 MB each,
 
 ### Connect a Postgres database
 
-Paste the address, or enter host, user and password one by one, then tick the tables. Nothing is exported, and no copy of the rows is kept except a preview of 50 per table.
+Paste the address, or enter host, user and password one by one, then tick the tables. No copy of the rows is kept except a preview of 50 per table. What a question reads is deleted when it is answered.
 
-- **What runs in your database:** a few fixed queries that list tables and read the chosen ones. SQL written by the model never reaches it. That SQL runs in DuckDB on the rows that were read, behind the same guard as for files.
+- **What runs in your database:** queries that this program puts together itself, to list tables, read them and show them. SQL written by the model never reaches it. That SQL runs in DuckDB on the rows that were read, behind the same guard as for files.
+- **Large tables:** up to 100,000 rows are read completely. From a larger table the model sees the columns, the range of its dates and a sample. Its query is then taken apart to find the columns, days and names it uses, and only those are read, up to 5 million rows or 200 MB (`backend/xlai/large.py`). Every value is checked against the type that the sample suggested. If one does not fit, the query is planned again.
+- **Data transfer:** hosts count what leaves the database. In a test with 3.26 million rows, a question about one company read less than 0.1 MB, one month 1.7 MB, and a comparison of all companies over five years 93 MB. Neon's free plan includes 5 GB a month.
 - **Read-only:** every connection opens a read-only transaction. A login that could write gets a warning, and the page shows the commands that create one that can only read.
 - **The login** is encrypted with AES-256-GCM. The key is in the server's settings, not in the database, and it opens a login only for the workspace that saved it. It is never shown again.
 - **The connection** needs TLS and a public address. Private networks are refused. If a server cannot prove its name with a public certificate, an admin has to decide before the password is sent.
 - **Imported CSV files:** text columns that hold only numbers or dates such as `01-Dec-2026` are read as numbers and dates, spaces around names and values are dropped, and a day stored as midnight in India stays that day.
-- **Not possible yet:** tables above 100,000 rows (the page shows the commands for a view of the last 30 days), databases behind a firewall that allows only fixed addresses, and databases other than Postgres.
+- **Not possible yet:** questions that need more than 5 million rows at once, databases behind a firewall that allows only fixed addresses, and databases other than Postgres.
 
 A server offers this once `CONNECTIONS_KEY` is set. Losing the key means that every database has to be connected again.
 

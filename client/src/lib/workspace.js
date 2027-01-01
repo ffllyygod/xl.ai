@@ -17,6 +17,7 @@ export async function request(getToken, path = '', options = {}) {
 export const load = getToken => request(getToken).then(r => r.json())
 export const addFile = (getToken, file) => request(getToken, `/files?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } }).then(r => r.json())
 export const post = (getToken, path, body) => request(getToken, path, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } })
+export const explore = (getToken, table, view, signal) => request(getToken, '/explore', { method: 'POST', body: JSON.stringify({ table, view }), headers: { 'Content-Type': 'application/json' }, signal }).then(r => r.json())
 export const addKey = (getToken, name) => post(getToken, '/keys', { name }).then(r => r.json())
 export const look = (getToken, address, trust) => post(getToken, '/connections/look', { address, trust }).then(r => r.json())
 export const tablesOf = (getToken, id) => request(getToken, `/connections/${id}/tables`).then(r => r.json())

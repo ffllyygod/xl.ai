@@ -21,7 +21,8 @@ from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool, ToolAn
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from . import apart
+from . import apart, large
+from .databases import ConnectionFailed
 from .describe import fit
 from .tables import Engine, QueryFailed
 
@@ -48,7 +49,8 @@ class Refused(Exception):
 @dataclass
 class Desk:
     """Everything an assistant may use. It belongs to one workspace, which no tool argument can change."""
-    sources: Callable  # Opens the tables (those a query needs), documents, definitions, which databases are unavailable, and the tables that were not read.
+    workspace: str
+    sources: Callable  # Opens the tables (those a query needs), documents, definitions, which databases are unavailable, the tables that were not read, and the addresses of large ones.
     search: Callable[[list], Awaitable[list]]
     ask: Callable  # Takes a question and a conversation, yields the events of an answer.
     allow: Callable[[], Awaitable[None]]  # Raises Refused when there were too many lookups.
@@ -82,7 +84,7 @@ TOOLS = [
 
 
 async def _list_sources(desk):
-    async with desk.sources() as (tables, documents, definitions, unavailable, _):
+    async with desk.sources() as (tables, documents, definitions, unavailable, _, _):
         def described():
             with Engine(tables) as engine:
                 return fit(engine.schema, "")
@@ -91,9 +93,15 @@ async def _list_sources(desk):
 
 
 async def _run_sql(desk, sql):
-    async with desk.sources(sql) as (tables, _, _, unavailable, unread):
+    async with desk.sources(sql) as (tables, _, _, unavailable, unread, addresses):
         try:
+            if any(t.remote and t.name in sql.casefold() for t in tables):
+                with await asyncio.to_thread(Engine, tables) as engine:
+                    found = await large.look_up(engine, sql, addresses, desk.workspace, MOST_ROWS, MOST_TEXT)
+                return {key: found[key] for key in ("sql", "columns", "rows", "truncated", "note") if key in found}
             return await apart.run(tables, sql, MOST_ROWS, MOST_TEXT)
+        except ConnectionFailed as error:
+            raise Refused(str(error)) from None
         except QueryFailed as error:
             more = [f"Also available: {', '.join(unread)}."] if unread and str(error).startswith("Unknown table") else []
             raise Refused(" ".join([str(error), *more, *unavailable])) from None

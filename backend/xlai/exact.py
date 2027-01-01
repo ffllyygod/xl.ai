@@ -23,7 +23,7 @@ def answer(tables, question):
     if not match:
         return None
     op, name = match.groups()
-    found = _column(tables, name)
+    found = _column([t for t in tables if not t.remote], name)  # A sample would give a wrong total.
     if len(found) != 1:
         return None
     table, index = found[0]

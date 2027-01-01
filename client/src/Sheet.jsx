@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import Chart from './Chart'
 import Connect from './Connect'
 import Definitions from './Definitions'
+import Explore from './Explore'
 import Files from './Files'
 import Reports from './Reports'
 import Sent from './Sent'
@@ -68,7 +69,7 @@ function Open({ document, page, pdf, isPrivate }) {
 }
 
 // Tabs that are not files start with a colon, which no file or table name can.
-export default function Sheet({ tables, documents, definitions, manage, reports, connect, turn, tab, onTab, onCell, marked, page, pdf }) {
+export default function Sheet({ tables, documents, definitions, manage, reports, connect, turn, tab, onTab, onCell, marked, page, pdf, explore }) {
   const chart = useMemo(() => chartOf(turn?.result), [turn?.result])
   const tabs = [
     turn?.result && { id: ':result', label: 'Result' }, // Tabs of the answer, of the workspace, then the files.
@@ -91,13 +92,13 @@ export default function Sheet({ tables, documents, definitions, manage, reports,
   const count = table ? table.rows : result?.rows.length
   const shown = table ? table.preview.length : result?.rows.length
   const status = document ? (page ? `Page ${page.page} of ${document.pages.length}` : `${document.pages.length} ${document.pages.length === 1 ? 'page' : 'pages'}`) :
-    count === undefined ? '' : result?.truncated ? `First ${shown} rows` : shown < count ? `Showing ${shown} of ${count} rows` :
+    count === undefined || table && explore ? '' : result?.truncated ? `First ${shown} rows` : shown < count ? `Showing ${shown} of ${count} rows` :
       `${count} ${count === 1 ? 'row' : 'rows'}`
   const about = { ':files': 'Files and databases of this workspace', ':reports': 'Saved reports', ':definitions': 'Your company’s own words', ':connect': 'Use these sources from another program', ':sent': `For “${turn?.question}”`, ':trace': `For “${turn?.question}”` }[current]
   return <section className="sheet" aria-label="Sources behind the answer">
     {result ? <Formula key={`sql-${turn.id}`} sql={turn.sql}/> : <p className="formula about">
       {about && <span className="fits">{about}</span>}
-      {table && (table.database ? `${table.file} from ${table.database}, as it was on ${day(table.read_at)}. Questions read it live.` : `${table.file} has ${table.rows} rows and ${table.columns.length} columns`)}
+      {table && (table.database ? explore ? `${table.file} in ${table.database}, read live` : `${table.file} from ${table.database}, as it was on ${day(table.read_at)}. Questions read it live.` : `${table.file} has ${table.rows} rows and ${table.columns.length} columns`)}
       {document && <><span>{page ? 'Marked figures also appear in the answer or its rows' : 'Text of the document'}</span>
         <Open key={document.name} document={document} page={page?.page ?? 1} pdf={pdf} isPrivate={Boolean(manage)}/></>}</p>}
     {current === ':result' && <Grid key={`rows-${turn.id}`} {...result} marked={marked}/>}
@@ -108,7 +109,8 @@ export default function Sheet({ tables, documents, definitions, manage, reports,
     {current === ':reports' && <Reports {...reports}/>}
     {current === ':definitions' && <Definitions {...definitions}/>}
     {current === ':connect' && <Connect {...connect}/>}
-    {table && <Grid key={`table-${table.name}`} columns={table.columns.map(c => c.name)}
+    {table && explore && <Explore key={`table-${table.name}`} table={table} explore={explore}/>}
+    {table && !explore && <Grid key={`table-${table.name}`} columns={table.columns.map(c => c.name)}
       numeric={table.columns.map(c => /^(BIGINT|DECIMAL|DOUBLE)/.test(c.type))} rows={table.preview}/>}
     {document && <Pages key={`pages-${document.name}`} document={document} page={page} turn={turn}/>}
     {!current && <div/>}

@@ -23,7 +23,7 @@ const scopeOf = scope => (scope ?? NONE).map(s => s.id).join()
 const firstTab = data => data.tables[0]?.name ?? data.documents[0]?.name ?? ':files'
 
 // `load` returns tables, documents and suggested questions. `files` is present when the visitor may change them.
-export default function Workspace({ load, path, token, pdf, files, heading, note, account }) {
+export default function Workspace({ load, path, token, pdf, explore, files, heading, note, account }) {
   const [data, setData] = useState(null)
   const [failed, setFailed] = useState(false)
   const [turns, setTurns] = useState([])
@@ -225,7 +225,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
             <button aria-label="Ask" disabled={question.trim().length < 2 || !closed && sources.length > 0 && !used.length}><ArrowUp size={20}/></button>}
         </form>
       </section>
-      {data && <Sheet tables={data.tables} documents={data.documents ?? []} definitions={definitions} manage={manage} reports={reports} connect={connect} onCell={mark} pdf={pdf} turn={shown} tab={view.tab} marked={view.marked} page={view.page}
+      {data && <Sheet tables={data.tables} documents={data.documents ?? []} definitions={definitions} manage={manage} reports={reports} connect={connect} onCell={mark} pdf={pdf} explore={explore} turn={shown} tab={view.tab} marked={view.marked} page={view.page}
         onTab={tab => { onShown(); setView(v => ({ ...v, tab, marked: null, page: null })) }}/>}
     </main>
   </div>
