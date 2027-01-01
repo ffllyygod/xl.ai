@@ -3,8 +3,9 @@ import unittest
 from datetime import date, timedelta
 
 from xlai import market
-from xlai.guard import check, crossed
+from xlai.guard import check
 from xlai.tables import Engine, Table, read_table
+from xlai.verify import crossed
 
 NSE = ["SYMBOL", "SERIES", "DATE1", "PREV_CLOSE", "OPEN_PRICE", "HIGH_PRICE", "LOW_PRICE", "LAST_PRICE", "CLOSE_PRICE", "AVG_PRICE", "TTL_TRD_QNTY", "TURNOVER_LACS", "NO_OF_TRADES", "DELIV_QTY", "DELIV_PER"]
 UDIFF = ["TradDt", "BizDt", "Sgmt", "TckrSymb", "SctySrs", "OpnPric", "HghPric", "LwPric", "ClsPric", "LastPric", "PrvsClsgPric", "TtlTradgVol", "TtlTrfVal"]
