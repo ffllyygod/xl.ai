@@ -4,6 +4,32 @@ import re
 MONEY = re.compile(r"total|amount|revenue|sales|cost|spend|price|value|betrag|umsatz", re.I)
 CODE = re.compile(r"(^|[\s_-])(id|no|nr|number|code|zip|year|phone)$", re.I)
 
+# Columns of daily share prices, as exchanges and common data services name them. Compared without signs and capitals.
+SHARES = {
+    "name": {"symbol", "ticker", "tckrsymb", "tradingsymbol", "scrip", "stock"},
+    "high": {"high", "highprice", "hghpric", "dayhigh"},
+    "low": {"low", "lowprice", "lwpric", "daylow"},
+    "close": {"close", "closeprice", "closingprice", "clspric"},
+    "volume": {"volume", "tottrdqty", "ttltradgvol", "ttltrdqnty", "totaltradedquantity", "tradedquantity"},
+}
+
+
+def _share_prices(table):
+    """Questions about a table of share prices, or none if it does not look like one."""
+    place = {}
+    for i, header in enumerate(table["headers"]):
+        plain = re.sub(r"[^a-z]", "", header.casefold())
+        for part, names in SHARES.items():
+            if plain in names:
+                place.setdefault(part, i)
+    if not {"name", "high", "low", "close"} <= set(place) or not any(kind in ("DATE", "TIMESTAMP") for kind in table["types"]):
+        return []
+    first = next((row[place["name"]] for row in table["preview"] if row[place["name"]]), None)
+    return ["Which 5 stocks gained the most in percent from the first to the last day?",
+            *([f"Show the closing price of {first} day by day"] if first else []),
+            *(["Which 5 stocks had the highest total volume?"] if "volume" in place else []),
+            "Which 5 stocks fell the most in percent on the last day?"]
+
 
 def _said(name):
     return re.sub(r"[\s_]+", " ", name).strip()
@@ -31,6 +57,8 @@ def questions(tables, documents):
         if len(sheets) > 1 and amount:
             found.append(f"How does {_said(amount)} change across the sheets of {file}.xlsx?")
             found.append(f"What is the total {_said(amount)} over all sheets?")
+    for table in tables:
+        found += _share_prices(table)
     for table in tables:
         columns = list(zip(table["headers"], table["types"]))
         amount = _amount(table)

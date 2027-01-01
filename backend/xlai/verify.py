@@ -10,6 +10,17 @@ CITATION = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 ORDINAL = re.compile(r"\b(?:top|first|leading|last|next)\s+\d+\b", re.I)
 DATE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
 
+# "Fell 2.8 percent" is how people say -2.8. What counts is the last such word before the figure, in the same sentence.
+FALL = r"f[ae]ll(?:s|en|ing)?|drop(?:s|ped)?|declin(?:e|es|ed)|decreas(?:e|es|ed)|lost|loss(?:es)?|losers?|losing|shrank"
+RISE = (r"ris(?:e|es|en|ing)|rose|gain\w*|increas\w*|grew|grow\w*|up|higher|above|more|not|no|rall(?:y|ied|ies)|climb\w*|jump\w*|surg\w*|soar\w*"
+        r"|advanc\w*|recover\w*|rebound\w*|return\w*|add(?:s|ed)?")
+DIRECTION = re.compile(rf"\b(?:(?P<fall>{FALL})|{RISE})\b", re.I)
+SENTENCE = re.compile(r"[;\n]|[.!?]\s")
+# These words also compare, as in "below 900", so they count only right next to the figure.
+LOWER = "down|lower|below|less"
+LOWER_BEFORE = re.compile(rf"\b(?:{LOWER})\s(?:by\s)?(?:about\s|around\s)?$", re.I)
+FALL_AFTER = re.compile(rf"\s?(?:%|percent|per cent)?\s(?:{FALL}|{LOWER})\b", re.I)
+
 
 def numbers(text):
     """Numbers in free text. Dates count as year, month and day."""
@@ -27,6 +38,18 @@ def is_supported(value, evidence):
         return True
     step = Decimal(1).scaleb(value.as_tuple().exponent)
     return any(abs(value - known) * 2 <= step for known in evidence)
+
+
+def _signed(match, evidence):
+    """The figure as it is, or with a minus where the sentence says that something fell and only the negative number is known."""
+    figure = match[0]
+    value = Decimal(figure.replace(",", ""))
+    if value <= 0 or is_supported(value, evidence) or not is_supported(-value, evidence):
+        return figure
+    before = SENTENCE.split(match.string[:match.start()])[-1]
+    words = [*DIRECTION.finditer(before)]
+    fell = words[-1]["fall"] if words else FALL_AFTER.match(match.string, match.end())
+    return f"-{figure}" if fell or LOWER_BEFORE.search(before) else figure
 
 
 def _cells(result):
@@ -59,6 +82,8 @@ def check_answer(answer, question, result, passages, sql="", behind=()):
             text = text.replace(cell, " ")  # Identifiers such as INV-0053 or "Line 7B" are labels, not figures.
     if result:
         evidence.add(Decimal(len(result["rows"])))
+
+    text = NUMBER.sub(lambda m: _signed(m, evidence), text)
     missing = [n for n in dict.fromkeys(numbers(text)) if not is_supported(n, evidence)]
     if missing:
         problems.append(f"Not found in the rows or pages: {', '.join(format(n, 'f') for n in missing)}.")

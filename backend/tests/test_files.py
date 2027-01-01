@@ -81,6 +81,18 @@ class FileTests(unittest.TestCase):
             "Which region has the highest total eur?", "How does total eur change by month?", "What is the average total eur?",
             "What are the main points of p.pdf?"])
 
+    def test_share_prices_get_questions_of_their_own(self):
+        for headers in (["symbol", "trade_date", "open", "high", "low", "close", "volume"],
+                        ["TckrSymb", "TradDt", "OpnPric", "HghPric", "LwPric", "ClsPric", "TtlTradgVol"],
+                        ["SYMBOL", "DATE1", "OPEN_PRICE", "HIGH_PRICE", "LOW_PRICE", "CLOSE_PRICE", "TTL_TRD_QNTY"]):
+            described = {"label": "daily", "headers": headers, "types": ["VARCHAR", "DATE", *["DECIMAL(38,2)"] * 4, "BIGINT"],
+                         "preview": [["ABC", "2026-12-01", "1.00", "2.00", "1.00", "2.00", "5"]]}
+            self.assertEqual(questions([described], []), [
+                "Which 5 stocks gained the most in percent from the first to the last day?", "Show the closing price of ABC day by day",
+                "Which 5 stocks had the highest total volume?", "Which 5 stocks fell the most in percent on the last day?"])
+        other = {"label": "shops", "headers": ["stock", "close"], "types": ["BIGINT", "VARCHAR"], "preview": [["5", "18:00"]]}
+        self.assertNotIn("stocks", " ".join(questions([other], [])))
+
 
 if __name__ == "__main__":
     unittest.main()

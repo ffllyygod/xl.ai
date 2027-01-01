@@ -4,6 +4,7 @@ import { ClerkProvider, OrganizationSwitcher, Show, SignIn, UserButton, useAuth,
 import Brand from './Brand'
 import Workspace from './Workspace'
 import * as mine from './lib/workspace'
+import { remember } from './lib/visit'
 import './account.css'
 
 const KEY = import.meta.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
@@ -47,7 +48,7 @@ function Mine() {
   }), [agreed, agreement, getToken])
   const pdf = useCallback((document, page) => mine.openPdf(getToken, document.id, page), [getToken])
   return <Workspace load={load} path="/api/workspace/ask" token={getToken} pdf={pdf} files={files} heading="Ask about your data"
-    account={<div className="account"><Link to="/demo">Demo</Link><Teams/><UserButton/></div>}/>
+    account={<div className="account"><Link to="/demo">See the demo</Link><Teams/><UserButton/></div>}/>
 }
 
 // Appears once somebody belongs to an organization. Its members share one workspace.
@@ -58,7 +59,14 @@ function Teams() {
 
 function Signed() {
   const { userId, orgId } = useAuth()
+  useEffect(() => remember(true), [])
   return <Mine key={`${userId} ${orgId}`}/>
+}
+
+// Shown to everybody who is not signed in, also right after signing out.
+function SignedOut() {
+  useEffect(() => remember(false), [])
+  return <Door><SignIn routing="hash" withSignUp fallbackRedirectUrl="/workspace" signUpFallbackRedirectUrl="/workspace"/></Door>
 }
 
 function Door({ children }) {
@@ -71,9 +79,9 @@ export default function Account() {
   const navigate = useNavigate()
   useEffect(() => { document.title = 'Your workspace, xl.ai' ; return () => { document.title = 'xl.ai' } }, [])
   if (!KEY) return <Door><p role="alert">Accounts are not set up on this server.</p></Door>
-  return <ClerkProvider publishableKey={KEY} appearance={appearance} localization={localization} afterSignOutUrl="/"
+  return <ClerkProvider publishableKey={KEY} appearance={appearance} localization={localization} afterSignOutUrl="/workspace"
     routerPush={to => navigate(to)} routerReplace={to => navigate(to, { replace: true })}>
     <Show when="signed-in"><Signed/></Show>
-    <Show when="signed-out"><Door><SignIn routing="hash" withSignUp fallbackRedirectUrl="/workspace" signUpFallbackRedirectUrl="/workspace"/></Door></Show>
+    <Show when="signed-out"><SignedOut/></Show>
   </ClerkProvider>
 }

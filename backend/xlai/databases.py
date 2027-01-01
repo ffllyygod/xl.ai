@@ -18,7 +18,7 @@ import sys
 from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_EVEN, Context, Decimal
 
 import certifi
@@ -273,6 +273,9 @@ COLUMNS = """
         AND has_column_privilege(c.oid, a.attnum, 'SELECT')
     ORDER BY a.attnum
 """
+WRITTEN = {"text", "varchar", "bpchar"}
+NAMED_DATE = re.compile(r"(\d{1,2})[- ]([A-Za-z]{3})[- ](\d{4})")
+MONTHS = {name: i for i, name in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
 NUMBERS, FLOATS = {"int2", "int4", "int8", "numeric", "money"}, {"float4", "float8"}
 
 
@@ -312,6 +315,31 @@ def _is_iso(value):
         return False
 
 
+def _named_date(value):
+    """2026-12-01 for a text such as 01-Dec-2026, or None. Only month names leave no doubt about the order."""
+    found = NAMED_DATE.fullmatch(value)
+    try:
+        return found and date(int(found[3]), MONTHS[found[2].lower()], int(found[1])).isoformat()
+    except (KeyError, ValueError):
+        return None
+
+
+def _written(values):
+    """A text column may hold numbers or dates, often after an import of a CSV file. As text, 9 would be more than 10."""
+    values = [v.strip() for v in values]
+    kind = _column_type(values)
+    if kind != "VARCHAR" or not any(values):
+        return kind, values
+    dates = [v and _named_date(v) for v in values]
+    if None not in dates:
+        return "DATE", dates
+    if "-" in values:  # A common sign for a missing number.
+        numbers = ["" if v == "-" else v for v in values]
+        if (kind := _column_type(numbers)) == "BIGINT" or kind.startswith("DECIMAL"):
+            return kind, numbers
+    return "VARCHAR", values
+
+
 def _typed(kind, values):
     """Type and cells of one column. A column whose values do not fit its type, such as a date in the year 20000, becomes text."""
     if kind in FLOATS:  # Their size varies too much for a fixed number of decimals.
@@ -321,9 +349,12 @@ def _typed(kind, values):
         return ("BIGINT" if not any(values) else _column_type(values)), values
     if kind == "date":
         return "DATE" if _column_type(values) == "DATE" or not any(values) else "VARCHAR", values
+    if kind == "timestamptz" and any(values) and all(v.endswith(" 18:30:00") and _is_iso(v) for v in values if v):
+        # Midnight in India, which is how daily prices from there are often stored. In UTC they would fall on the day before.
+        return "DATE", [v and (date.fromisoformat(v[:10]) + timedelta(days=1)).isoformat() for v in values]
     if kind in ("timestamp", "timestamptz"):
         return "TIMESTAMP" if all(_is_iso(v) for v in values if v) else "VARCHAR", values
-    return "VARCHAR", values
+    return _written(values) if kind in WRITTEN else ("VARCHAR", values)
 
 
 def _table(name, connection, label, headers, kinds, rows):
@@ -347,8 +378,8 @@ async def _read(target, verified, connection, wanted, room, local=False):
             label = full_name(item["schema"], item["table"])
             columns, seen = [], set()
             for name, kind in await (await db.execute(COLUMNS, (item["schema"], item["table"]))).fetchall():
-                if name.casefold() not in seen and name.strip() and len(name) <= 63:  # DuckDB does not tell "Name" from "name".
-                    seen.add(name.casefold())
+                if name.strip().casefold() not in seen | {""} and len(name) <= 63:  # DuckDB does not tell "Name" from "name".
+                    seen.add(name.strip().casefold())
                     columns.append((name, kind))
             if not columns:
                 raise ConnectionFailed(f"The table {label} is no longer there. Choose the tables of this database again.")
@@ -360,13 +391,13 @@ async def _read(target, verified, connection, wanted, room, local=False):
             async with db.cursor() as cursor:
                 async for row in cursor.stream(query):
                     cells = ["" if value is None else value for value in row]
-                    room[0] -= sum(map(sys.getsizeof, cells)) + SLOT * len(cells)
+                    room[0] -= sum(sys.getsizeof(cell) for cell in cells if cell) + SLOT * len(cells)  # All blank cells are one object.
                     rows.append(cells)
                     if len(rows) > MAX_ROWS:
                         raise ConnectionFailed(f"{label} has more than {MAX_ROWS:,} rows. Make a view with the rows you need, such as the last year, and choose that.")
                     if room[0] < 0:
                         raise ConnectionFailed(f"These tables hold too much to read at once. It ran out at {label}. Choose fewer tables.")
-            found.append(_table(item["name"], connection, label, [c[0] for c in columns], [c[1] for c in columns], rows))
+            found.append(_table(item["name"], connection, label, [c[0].strip() for c in columns], [c[1] for c in columns], rows))
     return found
 
 

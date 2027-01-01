@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { FileText, Plus, Table2 } from 'lucide-react'
 import Databases from './Databases'
 import Remove from './Remove'
@@ -12,10 +12,21 @@ function Notes({ notes }) {
   return <details><summary>{notes.length} notes about its sheets</summary>{notes.map(note => <p key={note}>{note}</p>)}</details>
 }
 
-export default function Files({ files, limits, admin, agreed, onAgree, onAdd, onRemove, onRemoveAll, connections, databases }) {
+export default function Files({ files, limits, admin, agreed, onAgree, onAdd, onRemove, onRemoveAll, connections, databases, wanted, onShown }) {
   const [status, setStatus] = useState({ reading: null, problems: [], added: [] })
   const [over, setOver] = useState(false)
   const picker = useRef(null)
+  const consent = useRef(null)
+  const connecting = wanted?.what === 'database'
+  // Nothing can be added before the box is ticked. A button that leads here points at it first and goes on once it is.
+  const first = Boolean(wanted) && !agreed
+  useEffect(() => {
+    if (first) consent.current.focus()
+    else if (wanted && !connecting) {
+      picker.current.nextElementSibling.focus()
+      onShown()
+    }
+  }, [wanted, first, connecting, onShown])
   const used = files.reduce((sum, f) => sum + f.size, 0)
 
   const add = async chosen => {
@@ -39,7 +50,8 @@ export default function Files({ files, limits, admin, agreed, onAgree, onAdd, on
     <div className="notice">
       <p><strong>This is a trial. Add only invented or public data.</strong> Column names, result rows and matching pages are sent to a language model
         hosted by NVIDIA, which may use them to improve its products.</p>
-      <label><input type="checkbox" checked={agreed} onChange={e => onAgree(e.target.checked)}/>My data contains no confidential, personal or real financial data</label>
+      <label className={first ? 'first' : ''}><input ref={consent} type="checkbox" checked={agreed} onChange={e => onAgree(e.target.checked)}/>My data is invented or public. Nothing in it is confidential, personal or about somebody’s finances</label>
+      <p role="status">{first && 'Please tick this box to go on.'}</p>
     </div>
     <div className={`drop${over ? ' over' : ''}`} onDragOver={e => { e.preventDefault(); setOver(agreed) }} onDragLeave={() => setOver(false)}
       onDrop={e => { e.preventDefault(); setOver(false); if (agreed) add([...e.dataTransfer.files]) }}>
@@ -62,6 +74,6 @@ export default function Files({ files, limits, admin, agreed, onAgree, onAdd, on
       <div className="total"><p>{files.length} of {limits.files} files, {fileSize(used)} of {fileSize(limits.bytes)}</p>
         {admin && <Remove label="Remove everything" question="Delete all files, connections, conversations, reports and definitions?" onYes={() => run(onRemoveAll)}/>}</div>
     </>}
-    <Databases connections={connections} limits={limits} admin={admin} agreed={agreed} actions={databases}/>
+    <Databases connections={connections} limits={limits} admin={admin} agreed={agreed} actions={databases} opened={connecting && agreed} onShown={onShown}/>
   </div>
 }
