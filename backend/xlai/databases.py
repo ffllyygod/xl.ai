@@ -486,6 +486,17 @@ async def _read(target, verified, connection, wanted, room, local=False):
     return found
 
 
+async def _mark(target, verified, local=False):
+    """What changes with every write to this server, or None if something could change without that.
+
+    It is the list of finished and running transactions. Postgres never goes back in it, unlike its counters of changed rows.
+    """
+    async with Reading(target, verified, local) as db:
+        mark, elsewhere, standby = await (await db.execute(
+            "SELECT txid_current_snapshot()::text, EXISTS (SELECT 1 FROM pg_catalog.pg_foreign_table), pg_is_in_recovery()")).fetchone()
+    return {"mark": None if elsewhere or standby else mark}
+
+
 # ---- The process that connects ----
 
 async def _order(order):
@@ -523,8 +534,17 @@ async def read(connections):
     return tables, {c["name"]: part["failed"] for c, part in zip(connections, found["parts"]) if "failed" in part}, found["size"]
 
 
+async def marks(connections):
+    """For each database what shows whether anything was written since. None if that cannot be told for all of them."""
+    found = await _order({"mark": [{"target": asdict(c["target"]), "verified": c["verified"]} for c in connections]})
+    said = [part.get("mark") for part in found["parts"]]
+    return said if all(said) else None
+
+
 async def _obey(order):
-    if "look" in order:
+    if "mark" in order:
+        work = [_mark(Target(**c["target"]), c["verified"], order["local"]) for c in order["mark"]]
+    elif "look" in order:
         work = [_look(Target(**order["look"]), order["verified"], order["local"])]
     else:
         room = [order["room"]]
@@ -540,6 +560,8 @@ async def _obey(order):
             parts.append(one.result())
     if "look" in order:
         return parts[0]
+    if "mark" in order:
+        return {"parts": parts}
     return {"parts": [p if isinstance(p, dict) else {"tables": [vars(t) | {} for t in p]} for p in parts], "size": order["room"] - max(0, room[0])}
 
 

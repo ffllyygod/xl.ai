@@ -1,7 +1,8 @@
-"""Answers of the open demo that can be shown again.
+"""Answers that can be shown again.
 
-Most visitors ask the suggested questions about files that never change. A checked answer to the very same question
-is as good the second time, costs nothing, and still works while the model provider is down.
+Many people ask the same questions. A checked answer to the very same question about the very same data is as good the second
+time, costs nothing, and still works while the model provider is down. In a private workspace it is only shown there, and
+only until a file, a definition or anything in a connected database changes.
 """
 import hashlib
 import json
@@ -10,17 +11,17 @@ import re
 from pathlib import Path
 
 # An answer is only reused while everything that shaped it is the same, including this code.
-SHAPING = ("describe", "documents", "graph", "guard", "llm", "market", "rounding", "store", "tables", "verify")
+SHAPING = ("describe", "documents", "graph", "guard", "large", "llm", "market", "rounding", "store", "tables", "verify")
 SETTINGS = ("LLM_BASE_URL", "LLM_EXTRA_BODY")
 TODAY = re.compile(r"current_date|\btoday\b|\bnow\b", re.I)
 
 
-def version(model, tables, documents, definitions):
+def version(model, tables, documents, definitions, live=None):
     """Changes whenever the model, the files, the definitions or the answering code change."""
     code = [(Path(__file__).parent / f"{name}.py").read_text("utf-8") for name in SHAPING]
     names = [chat.model_name for chat in getattr(model, "chats", ())]
     data = [[t.name, t.headers, t.types, t.rows] for t in tables]
-    return hashlib.sha256(json.dumps([code, [os.getenv(name) for name in SETTINGS], names, data, documents, definitions]).encode()).hexdigest()
+    return hashlib.sha256(json.dumps([code, [os.getenv(name) for name in SETTINGS], names, data, documents, definitions, *([live] if live else [])]).encode()).hexdigest()
 
 
 def key(version, question):

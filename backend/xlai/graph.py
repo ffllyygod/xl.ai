@@ -11,6 +11,7 @@ A saved report starts at search or run_sql. It reaches plan only if its query no
 """
 import asyncio
 import re
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, TypedDict
@@ -20,7 +21,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, interrupt
 
 from .describe import fit
-from . import market
+from . import large, market
 from .guard import SqlRejected, check, tables_in
 from .llm import recorded
 from .tables import Engine, QueryFailed
@@ -120,7 +121,7 @@ async def plan(state: State, runtime: Runtime[Context]):
             passages=_numbered(state["passages"]), earlier=state.get("earlier", []), searched=state["searched"],
             can_search=bool(context.search) and state["rounds"] < MAX_SEARCHES and not state["drafts"],
             can_clarify=can_clarify, definitions=context.definitions,
-            rules=market.plan_rules(signals) + market.reading(state["question"], signals), sent=_sent(runtime, "plan"))
+            rules=market.plan_rules(signals), hint=market.reading(state["question"], signals, [h for t in context.engine.tables for h in t.headers]), sent=_sent(runtime, "plan"))
     with _timed(runtime):
         decision = await planned(can_ask and not market.settled(state["question"], signals))
         if decision.action == "clarify" and can_ask and market.settled(decision.message, signals):  # Such as a question with a typing error.
@@ -163,7 +164,9 @@ async def run_sql(state: State, runtime: Runtime[Context]):
             runtime.stream_writer({"type": "step", "id": "query", "label": "Reading what it needs from your database"})
             shown = await runtime.context.large(engine, sql)
         else:
+            began = time.monotonic()
             shown = await asyncio.to_thread(engine.show, sql)
+            shown |= {"fetched": large.used_in(engine, sql), "seconds": {"query": round(time.monotonic() - began, 3)}}
         twice = repeated(state["question"], shown)
         if twice and not any(SAME in failure["error"] for failure in state["failures"]):  # Said once. After that the model knows better.
             raise SqlRejected(f"{SAME}: {twice}. First bring the rows down to one for each, then choose the first ones. "

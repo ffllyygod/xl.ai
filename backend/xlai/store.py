@@ -121,6 +121,7 @@ class Store:
     async def _forget_all(self, db, workspace):
         rows = await (await db.execute("DELETE FROM threads WHERE workspace_id = %s RETURNING id", (workspace,))).fetchall()
         await _forget(db, [row["id"] for row in rows])
+        await db.execute("DELETE FROM answers WHERE workspace_id = %s", (workspace,))
 
     async def documents(self, workspace):
         async with self.pool.connection() as db:
@@ -356,6 +357,7 @@ class Store:
                     percentile_cont(0.5) WITHIN GROUP (ORDER BY seconds) FILTER (WHERE made) AS half,
                     percentile_cont(0.95) WITHIN GROUP (ORDER BY seconds) FILTER (WHERE made) AS most,
                     percentile_cont(0.5) WITHIN GROUP (ORDER BY first_word) FILTER (WHERE made) AS first_word,
+                    avg((SELECT sum((call->>'cost')::float8) FROM jsonb_array_elements(calls) call)) FILTER (WHERE made) AS cost,
                     avg(input_tokens) FILTER (WHERE made) AS input, avg(output_tokens) FILTER (WHERE made) AS output,
                     count(*) FILTER (WHERE made) AS made
                 FROM (SELECT *, status = 'answered' AND mode = 'model' AND NOT saved AS made FROM runs
@@ -368,7 +370,7 @@ class Store:
                 WHERE workspace_id = %s AND at > now() - make_interval(days => %s) AND NOT saved AND status = 'answered' AND mode = 'model'
                 GROUP BY 1
                 """, (workspace, days))).fetchall()
-        numbers = {k: round(float(v), 2) if k in ("half", "most", "first_word", "input", "output") and v is not None else v for k, v in total.items()}
+        numbers = {k: round(float(v), 6 if k == "cost" else 2) if k in ("half", "most", "first_word", "input", "output", "cost") and v is not None else v for k, v in total.items()}
         return {"days": days, **numbers, "steps": {s["id"]: {"seconds": round(s["seconds"], 3), "times": s["times"]} for s in steps}}
 
     async def saved_answer(self, workspace, key):
@@ -376,11 +378,12 @@ class Store:
             return await (await db.execute("SELECT events, trace, made_at FROM answers WHERE workspace_id = %s AND key = %s "
                                            f"AND made_at > now() - interval '{KEEP_ANSWERS}'", (workspace, key))).fetchone()
 
-    async def save_answer(self, workspace, key, events, trace):
+    async def save_answer(self, workspace, key, events, trace, thread):
+        """Only while its conversation is there. Deleting a file removes that, and an answer that was just being written must not stay behind."""
         async with self.pool.connection() as db:
-            await db.execute("INSERT INTO answers (workspace_id, key, events, trace) VALUES (%s, %s, %s, %s) "
+            await db.execute("INSERT INTO answers (workspace_id, key, events, trace) SELECT %s, %s, %s, %s WHERE EXISTS (SELECT 1 FROM threads WHERE id = %s FOR SHARE) "
                              "ON CONFLICT (workspace_id, key) DO UPDATE SET events = excluded.events, trace = excluded.trace, made_at = now()",
-                             (workspace, key, Jsonb(events), Jsonb(trace)))
+                             (workspace, key, Jsonb(events), Jsonb(trace), thread))
 
     async def use_thread(self, workspace, thread):
         """Claim a thread for this workspace. False means it belongs to another one."""

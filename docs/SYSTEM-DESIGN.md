@@ -38,7 +38,8 @@ between instances, because its state is in Postgres.
 ## One question, step by step
 
 1. **Limits.** Counters in Postgres hold across all instances. A visitor has a limit, and so has everyone together.
-2. **Saved answer.** In the demo, a question asked before is answered from the checked answer, without the model.
+2. **Saved answer.** A question asked before is answered from the checked answer, without the model, as long as nothing it depends on has changed. For a
+   connected Postgres one small query for the list of finished transactions shows whether anything was written since.
 3. **Load.** Only the sources chosen for this question are used. Tables from a connected database are read now, in one read-only transaction.
    Everything goes into a new in-memory DuckDB, which is then locked: no files, no network, no settings.
 4. **Plan (model).** It sees column names and document names, and picks one action: search, query, ask back, or decline.
@@ -103,7 +104,7 @@ So the first money goes to the model, not to more servers.
 **Stage 2: tens of companies, hundreds of questions a minute.**
 - Higher limits at the gateway. It already moves a call to another provider of the same model, and each call has its own deadline and a second attempt with a larger model.
 - Limits per company by plan, counted in Redis, because Postgres then handles a write for every limit of every question.
-- Saved answers for private workspaces, with the file versions as part of the key. Today they are only for the demo, on purpose.
+- The measures of a share table calculated once after each trading day instead of for each question. They are the same for everybody until the next day.
 - Table files as Parquet in object storage, kept on the instance's disk by version. That removes loading CSV on every question.
 - A smaller model for planning simple questions, only if the evaluation shows no loss.
 
@@ -122,7 +123,8 @@ So the first money goes to the model, not to more servers.
                       + 0.1 s processor + a few small database writes
 
 The model dominates. Three things keep it small: whole files are never sent, large schemas are cut to the columns that may matter, and
-checked demo answers are used again. The average number of tokens is on the [live page](https://xl-ai.vercel.app/system).
+checked answers are used again. The rules that are the same for every question are cached by the provider and then cost a tenth. The gateway
+reports the price of every call, so each answer shows what it really cost. The average price and number of tokens are on the [live page](https://xl-ai.vercel.app/system).
 
 ## When something fails
 

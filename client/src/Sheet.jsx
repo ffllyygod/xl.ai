@@ -104,7 +104,7 @@ export default function Sheet({ tables, documents, definitions, manage, reports,
     {current === ':result' && <Grid key={`rows-${turn.id}`} {...result} marked={marked}/>}
     {current === ':chart' && <Chart key={`chart-${turn.id}`} chart={chart} rows={result.rows} onCell={cell => onCell(turn.id, cell)}/>}
     {current === ':sent' && <Sent calls={turn.sent}/>}
-    {current === ':trace' && <Trace trace={turn.trace} saved={Boolean(turn.savedAt)}/>}
+    {current === ':trace' && <Trace trace={turn.trace} saved={Boolean(turn.savedAt)} sql={turn.sql} result={turn.result}/>}
     {current === ':files' && <Files {...manage}/>}
     {current === ':reports' && <Reports {...reports}/>}
     {current === ':definitions' && <Definitions {...definitions}/>}

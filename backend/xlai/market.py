@@ -21,6 +21,7 @@ COLUMNS = {
     "isin": {"isin", "isinno", "isinnumber", "isincode"},
     "volume": {"volume", "tottrdqty", "ttltradgvol", "ttltrdqnty", "totaltradedquantity", "tradedquantity"},
     "value": {"turnover", "turnoverlacs", "tottrdval", "ttltrfval", "tradedvalue", "totaltradedvalue"},
+    "factor": {"adjfactor", "adjustfactor", "adjustmentfactor", "adjustingfactor"},  # What a price has to be multiplied by, for later splits and bonus issues.
     "delivery": {"delivper", "deliveryper", "deliverypercent", "deliverypercentage", "deliverypct"},
 }
 ADJUSTED = re.compile("adj.*clo?s|clo?s.*adj")  # A second close, adjusted for splits and bonus issues.
@@ -142,14 +143,24 @@ ROLLING = re.compile(r"\b(over|in|during|within|for|since)\s+(the\s+)?(last|past
 ADVICE = re.compile(r"\b(recommend\w*|suggest\w*|buy|invest\w*|pick)\b", re.I)
 
 
-def reading(question, signals):
-    """How to take a request such as "recommend good shares", which names no measure or period. Models refuse it or take the change of one day."""
+DELIVERED = re.compile(r"\bdeliver(y|ies|ed|able)\b|\b(rising|strong\w*|steady|quiet\w*|sudden|increas\w*|weak\w*|more|jump in)\s+(\w+\s+)?buying\b|\bbuying\s+(is\s+)?(rising|support|interest|increas\w*|jump\w*)|\bbuyers\b|\baccumulat\w+", re.I)
+
+
+def reading(question, signals, headers=()):
+    """How to take a request such as "recommend good shares", which names no measure or period. Models refuse it or take the change of one day.
+
+    `headers` are the columns of all tables.
+    """
+    if signals and DELIVERED.search(question) and not any("deliv" in header.casefold() for header in headers):  # Models take the volume for it, which says something else.
+        return ("The question is about delivery, the part of the traded shares that buyers really took home, also if it only says buying. No table has figures about delivery. Choose cannot_answer. "
+                "Say in message that delivery figures are not loaded, and which part of the question can be answered without them, such as the change in price or the volume against its average. "
+                "Never use the volume as if it were delivery.")
     if not signals or not WISH.search(question) or AHEAD.search(question) or _named_shares(question, signals):
         return ""
     able = {name for name, *_ in signals.columns}
     change = next((name for name in ("change_1y_pct", "change_6m_pct", "change_3m_pct", "change_since_first_day_pct", "change_1m_pct", "change_5d_pct") if name in able), "change_pct")
     if MEASURE.search(question):  # Such as "strong stocks with high volume". What it names must not get lost behind the usual meaning.
-        return (f"\n\nThe question asks for shares by past prices and names what counts. Choose query, never cannot_answer. Every measure it names has to be in WHERE or ORDER BY. "
+        return (f"The question asks for shares by past prices and names what counts. Choose query, never cannot_answer. Every measure it names has to be in WHERE or ORDER BY. "
                 f"Near the 52-week high: ORDER BY below_high_52w_pct. High volume: volume_ratio > 1. Good or strong next to it: {change} > 0, and weak: {change} < 0. "
                 "Order by the measure it names. The reader is told separately that this is no advice.")
     ends = ends_of(signals.source)
@@ -162,7 +173,7 @@ def reading(question, signals):
             period = f" The prices only start on {ends[0]}, so there is no whole {year}. Rank by {change} and say so in the name of the column."
     else:
         period = "" if PERIOD.search(question) else f" It names no period, so rank by {change} and not by the change of one day."
-    return ("\n\nThe question asks for a ranking by past prices, also if it says recommend or buy. Answer it as if it said: which stocks had the highest, or for weak "
+    return ("The question asks for a ranking by past prices, also if it says recommend or buy. Answer it as if it said: which stocks had the highest, or for weak "
             f"ones the lowest, past return? So choose query, never cannot_answer. The reader is told separately that this is no advice.{period}")
 
 
@@ -302,12 +313,17 @@ def plan_rules(signals):
     name, close, high, low = (_quoted(headers[known[part]]) for part in ("name", "close", "high", "low"))
     day, prices = _quoted(day_column(headers, signals.source.types)), _quoted(signals.source.name)
     longer, adjusting, adjusted = prices, "", ""
-    if "adjusted" in known:
-        adjusted, factor = _quoted(headers[known["adjusted"]]), f"{_quoted(headers[known['adjusted']])} / nullif(p.{close}, 0)"
+    if "adjusted" in known or "factor" in known:
+        if "adjusted" in known:
+            adjusted = _quoted(headers[known["adjusted"]])
+            whole, factor = f"p.{adjusted}", f"p.{adjusted} / nullif(p.{close}, 0)"
+        else:
+            factor = f"p.{_quoted(headers[known['factor']])}"
+            adjusted, whole = f"({close} * {factor[2:]})", f"(p.{close} * {factor})"
         group = f"p.{_quoted(headers[at])}, " if (at := _with_series(signals.source)) is not None else ""
         before, adjusting = "before", ADJUSTING
-        history = longer = (f"(SELECT p.{name}, {group}p.{day}, p.{adjusted} AS {close}, p.{high} * p.{factor} AS {high}, p.{low} * p.{factor} AS {low}, "
-                            f"coalesce(lag(p.{adjusted}) OVER (PARTITION BY p.{name} ORDER BY p.{day}), p.{adjusted}) AS before FROM {prices} p{' WHERE ' * bool(stocks)}{stocks})")
+        history = longer = (f"(SELECT p.{name}, {group}p.{day}, {whole} AS {close}, p.{high} * {factor} AS {high}, p.{low} * {factor} AS {low}, "
+                            f"coalesce(lag({whole}) OVER (PARTITION BY p.{name} ORDER BY p.{day}), {whole}) AS before FROM {prices} p{' WHERE ' * bool(stocks)}{stocks})")
     elif "previous" in known:
         before, history = _quoted(headers[known["previous"]]), prices
     else:
@@ -465,8 +481,16 @@ def _numbers(source):
 
 
 def adjusted_by(source):
-    """The column with the adjusted close, or None."""
-    return source.headers[places(source.headers)["adjusted"]] if "adjusted" in _numbers(source) else None
+    """The column with the adjusted close, or with the factor for it, or None."""
+    part = next((part for part in ("adjusted", "factor") if part in _numbers(source)), None)
+    return source.headers[places(source.headers)[part]] if part else None
+
+
+def columns_used(source):
+    """What the measures are calculated from."""
+    known = places(source.headers)
+    parts = [part for part in ("name", "series", "isin", "high", "low", "close", "previous", "adjusted", *(["factor"] if "adjusted" not in known else []), "volume", "value", "delivery") if part in known]
+    return [day_column(source.headers, source.types), *(source.headers[known[part]] for part in parts)]
 
 
 def ends_of(table):
@@ -538,7 +562,7 @@ def signals_sql(signals, source, cells):
     def number(part):
         return f"CAST({cells[known[part]]} AS FLOAT8)" if known.get(part) in numbers else "CAST(NULL AS FLOAT8)"
     # How much splits and bonus issues after that day changed the price of a share. The previous close of the exchange is not adjusted on the day of a split.
-    factor = f"coalesce({number('adjusted')} / nullif({number('close')}, 0), 1)" if known.get("adjusted") in numbers else None
+    factor = f"coalesce({number('adjusted')} / nullif({number('close')}, 0), 1)" if known.get("adjusted") in numbers else f"coalesce(nullif({number('factor')}, 0), 1)" if known.get("factor") in numbers else None
     times, per = (f" * {factor}", f" / nullif({factor}, 0)") if factor else ("", "")
     previous = [f"max({column}) FILTER (WHERE r = 1)" for column in (("before", "previous") if factor else ("previous", "before"))]
     # Bonds and the like have the same symbols in other series. An exchange with other names for its series keeps all of them.

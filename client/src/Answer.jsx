@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Check, TriangleAlert } from 'lucide-react'
+import { called, money, seconds } from './lib/trace'
 import { address, citedPages, grouped, linkCells, splitCitations } from './lib/cells'
 
 // A real button would be left out when someone selects the answer and copies it.
@@ -50,6 +51,12 @@ function Save({ turn, onSave, onOpen }) {
   </form>
 }
 
+// Time, price and model of an answer in one line. It opens the details.
+function Bill({ trace, saved, onOpen }) {
+  const parts = saved ? ['$0', 'no model needed'] : [seconds(trace.seconds), trace.cost != null && money(trace.cost), ...called(trace)].filter(Boolean)
+  return <p className="aside bill-line"><span>{parts.join(' · ')}</span> <button onClick={onOpen}>See how it was made</button></p>
+}
+
 const when = at => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(new Date(at))
 
 export default function Answer({ turn, onMark, onPage, onTab, onSave, onAgain }) {
@@ -64,7 +71,8 @@ export default function Answer({ turn, onMark, onPage, onTab, onSave, onAgain })
     {turn.problems && <Checked problems={turn.problems}/>}
     {turn.definitions?.length > 0 && <p className="aside">Uses the definition of {turn.definitions.map((d, i) => <span key={d.term}>{i > 0 && ' and '}
       <button title={d.meaning} onClick={() => onTab(':definitions')}>{d.term}</button></span>)}.</p>}
-    {turn.savedAt && !turn.running && <p className="aside">Someone asked this before, so you see the checked answer from {when(turn.savedAt)}. {onAgain && <button onClick={onAgain}>Ask the model again</button>}</p>}
+    {turn.savedAt && !turn.running && <p className="aside">Asked before, and nothing has changed since. This is the checked answer from {when(turn.savedAt)}. {onAgain && <button onClick={onAgain}>Ask the model again</button>}</p>}
+    {turn.trace && !turn.running && <Bill trace={turn.trace} saved={Boolean(turn.savedAt)} onOpen={() => onTab(':trace')}/>}
     {onSave && turn.recipe && !turn.running && <Save turn={turn} onSave={onSave} onOpen={() => onTab(':reports')}/>}
     {turn.mode === 'exact' && <p className="aside">The language model is unavailable, so this was calculated directly. {turn.note}</p>}
   </div>

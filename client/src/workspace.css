@@ -200,11 +200,21 @@ height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);background:var(
 .trace li p{display:flex;gap:10px;align-items:baseline;font-size:15px}
 .trace li b{font-weight:550}
 .trace li span{color:var(--quiet);font-size:14px}
-.trace li em{margin-left:auto;font-style:normal;font-variant-numeric:tabular-nums}
+.trace li em{margin-left:auto;white-space:nowrap;font-style:normal;font-variant-numeric:tabular-nums}
 .trace .axis{position:relative;height:12px;margin-top:6px;border-radius:4px;background:var(--band)}
 .trace .axis i{position:absolute;inset-block:0;min-width:3px;border-radius:4px;background:#8d8499}
 .trace .axis .model{background:var(--find-ink)}
 .trace small{display:block;margin-top:5px;font-size:14px;color:var(--quiet)}
+.trace .bill{display:flex;flex-wrap:wrap;gap:10px 34px;margin-bottom:12px}
+.trace .bill dt{font-size:14px;color:var(--quiet)}
+.trace .bill dd{font-size:24px;font-weight:550;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.trace .ran{display:grid;gap:12px;margin-top:12px;font-size:14px;line-height:1.5}
+.trace .ran pre{max-height:40vh;overflow:auto;background:var(--band);border-radius:8px;padding:14px;font:12.5px/1.55 ui-monospace,"SF Mono",Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.trace .ran p{display:block;font-size:14px}
+.trace .fetched{display:grid;gap:6px}
+.trace .fetched ul{display:flex;flex-wrap:wrap;gap:6px}
+.trace .fetched li{background:var(--band);border-radius:6px;padding:2px 8px;font:12.5px/1.6 ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+.bill-line{font-variant-numeric:tabular-nums}
 .trace .fine{font-size:14px;line-height:1.5;color:var(--quiet)}
 .trace .fine a{color:var(--find-ink);text-decoration:underline;text-underline-offset:3px}
 .files .copy{position:relative}

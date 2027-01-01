@@ -8,7 +8,7 @@ import tempfile
 import time
 import unittest
 import uuid
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from unittest.mock import patch
 from urllib.parse import quote, urlsplit
 
@@ -465,6 +465,52 @@ class ConnectedTests(Accounts):
         self.assertIn('FROM shares WHERE "SYMBOL"', self.model.calls[0]["rules"])
         joined = self._result(self.ask(self.a, "What is it?", plans=[query("SELECT s.symbol, count(*) AS n, max(s.rsi_14) = max(s.rsi_14) AS same FROM stock_signals s JOIN shares p ON s.symbol = p.\"SYMBOL\" WHERE p.\"SERIES\" = 'EQ' AND s.symbol = 'RELIANCE' GROUP BY 1")]))
         self.assertEqual(joined, [["RELIANCE", 400, True]])
+
+    def test_an_answer_says_what_was_read_from_the_database(self):
+        self.connect(self.a, "shares", "orders")
+
+        def rows(sql_text):
+            return next(e for e in self.ask(self.a, "What is it?", plans=[query(sql_text)]) if e["type"] == "rows")
+        found = rows("SELECT symbol, rsi_14 FROM stock_signals ORDER BY rsi_14 LIMIT 3")
+        [one] = found["fetched"]
+        self.assertEqual((one["table"], one["of"], one["measures"]), ("shares", 120000, True))
+        self.assertEqual(one["columns"], ["DATE1", "SYMBOL", "SERIES", "HIGH", "LOW", "CLOSE", "VOLUME", "DELIV_PER"])
+        self.assertTrue(250 < one["rows"] < 300 and found["seconds"]["database"] > 0)
+        [one] = rows("SELECT max(\"CLOSE\") AS m FROM shares WHERE \"SYMBOL\" = 'RELIANCE' AND \"SERIES\" = 'EQ'")["fetched"]
+        self.assertEqual(one, {"table": "shares", "columns": ["SYMBOL", "SERIES", "CLOSE"], "rows": 400, "of": 120000})
+        self.assertEqual(rows("SELECT sum(total) AS s FROM orders")["fetched"], [{"table": "orders", "columns": ["total"], "rows": 2}])
+
+    def test_an_answer_is_used_again_until_the_database_changes(self):
+        self.connect(self.a, "orders")
+        self.connect(self.b, "orders")
+        said = ["1:1:"]
+
+        async def marks(connections):
+            return said if all(said) else None
+
+        def asked(who=None):
+            self.model.calls = []
+            events = self.ask(who or self.a, "What is the total?", plans=[query("SELECT sum(total) AS s FROM orders")], words=("It is 20.03.",))
+            return "saved" in [e["type"] for e in events], len(self.model.calls)
+        with patch.object(databases, "marks", marks):
+            self.assertEqual([asked()[0], asked()], [False, (True, 0)])
+            self.assertFalse(asked(self.b)[0])  # Never what another workspace got.
+            said[0] = "2:2:"  # Something was written.
+            self.assertFalse(asked()[0])
+            said[0] = None
+            self.assertFalse(asked()[0])
+
+    def test_every_write_changes_the_mark_of_a_database(self):
+        part = psycopg.conninfo.conninfo_to_dict(self.owner)
+        here = [{"target": Target(part["host"], int(part["port"]), part["user"], part["password"], part["dbname"]), "verified": False}]
+        before = asyncio.run(databases.marks(here))
+        with psycopg.connect(self.owner) as db:
+            db.execute("UPDATE many SET n = n WHERE n = 1")
+            during = asyncio.run(databases.marks(here))
+        after = asyncio.run(databases.marks(here))
+        self.assertTrue(before and during and after)
+        self.assertNotIn(after, (before, during))  # An answer from before the commit, when the change could not be seen yet, does not count as one from later.
+        self.assertIsNone(asyncio.run(databases.marks([{**here[0], "target": replace(here[0]["target"], database="nothing_here")}])))
 
     def test_measures_leave_nothing_out_without_a_word(self):
         self.connect(self.a, "shares")

@@ -1,4 +1,4 @@
-"""What happened during one question: steps, model calls, time and tokens. Never any content."""
+"""What happened during one question: steps, model calls, time, tokens and price. Never any content."""
 import time
 from uuid import uuid4
 
@@ -28,7 +28,7 @@ class Trace:
             case "call":
                 # A call is reported before the next step begins, so it belongs to the last one.
                 self.calls.append({"step": len(self.spans) - 1, "purpose": event["purpose"], "model": event["model"], "start": round(event["at"] - self.started, 3),
-                                   **{key: event[key] for key in ("seconds", "input", "output", "error")}})
+                                   **{key: event.get(key) for key in ("seconds", "input", "output", "cached", "cost", "error")}})
 
     def _tokens(self, kind):
         known = [call[kind] for call in self.calls if call[kind] is not None]
@@ -37,4 +37,4 @@ class Trace:
     def end(self):
         self._close()
         return {"id": self.id, "seconds": self._now(), "first_word": self.first_word, "input": self._tokens("input"),
-                "output": self._tokens("output"), "spans": self.spans, "calls": self.calls}
+                "output": self._tokens("output"), "cost": self._tokens("cost"), "spans": self.spans, "calls": self.calls}

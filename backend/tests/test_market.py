@@ -168,8 +168,10 @@ class MeasureTests(unittest.TestCase):
             for name in ("adj_close", "ADJ CLOSE", "close_adjusted"):
                 with self.subTest(split=split, name=name):
                     self.assertEqual(measures(rows, headers=[*SIMPLE, name], kinds=[*KINDS[:7], "DOUBLE", *KINDS[8:], "DECIMAL(38,2)"]), measures(clean, kinds=[*KINDS[:7], "DOUBLE", *KINDS[8:]]))
+            factors = [[*r[:-1], "0.5" if r[0] == "TCS" and r[2] < split else "1"] for r in rows]
+            self.assertEqual(measures(factors, headers=[*SIMPLE, "adj_factor"], kinds=[*KINDS[:7], "DOUBLE", *KINDS[8:], "DECIMAL(38,10)"]), measures(clean, kinds=[*KINDS[:7], "DOUBLE", *KINDS[8:]]))
         self.assertIsNotNone(measures([r[:10] for r in rows])[1]["possible_split"])
-        self.assertNotIn("adjusted", market.places(["prev_close_adj", "adj_factor", "adjustment", "close"]))
+        self.assertEqual(market.places(["prev_close_adj", "prev_adj_factor", "adj_factor", "adjustment", "close"]), {"factor": 2, "close": 4})
 
 
     def test_a_split_is_named_also_when_percentages_arrive_as_text(self):
@@ -298,6 +300,19 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(dict((r[0], r[1]) for r in period)["TCS"], rows[0][4])
         self.assertEqual(len(total), 2)
 
+    def test_the_example_queries_use_the_factor_for_splits(self):
+        rows = [[*r[:3], *(f"{float(v) * 2:.2f}" for v in r[3:7]), *r[7:], "0.5"] if r[2] < "2022-12-15" else [*r, "1"] for r in [*walk("TCS", 60), *walk("BOND", 60, "GS")]]
+        headers, kinds = [*SIMPLE, "adj_factor"], [*KINDS, "DECIMAL(38,10)"]
+        _, months, period, *_ = self.examples(headers, kinds, rows)
+        clean = [r for r in walk("TCS", 60) if r[2] < "2023-01-01"]
+        [[symbol, before, last, _, highest, *_]] = period
+        self.assertEqual((symbol, float(before), float(last)), ("TCS", float(clean[0][5]), float(clean[-1][5])))
+        self.assertAlmostEqual(float(highest), max(float(r[3]) for r in clean), places=2)
+        self.assertAlmostEqual(float(months[0][2]), max(float(r[3]) for r in clean), places=2)
+        with Engine([table(rows, headers, kinds)]) as engine:
+            self.assertIn("lag((close * adj_factor))", market.plan_rules(engine.signals))
+            self.assertEqual(market.adjusted_by(engine.signals.source), "adj_factor")
+
     def test_the_example_queries_use_adjusted_prices(self):
         rows = [[*r[:3], *(f"{float(v) * 2:.2f}" for v in r[3:7]), *r[7:], r[5]] if r[2] < "2022-12-15" else [*r, r[5]] for r in [*walk("TCS", 60), *walk("BOND", 60, "GS")]]
         days, months, period, *_ = self.examples([*SIMPLE, "ADJ CLOSE"], [*KINDS, "DECIMAL(38,2)"], rows)
@@ -355,6 +370,11 @@ class RuleTests(unittest.TestCase):
             with self.subTest(question):
                 self.assertIn("never cannot_answer", market.reading(question, signals))
                 self.assertEqual("rank by change_1y_pct" in market.reading(question, signals), year)
+        for question in ("steady price and rising delivery buying", "Which stocks had a sudden jump in buying?", "price fell but buyers are stepping in", "highest delivery percentage", "signs of accumulation"):
+            self.assertIn("No table has figures about delivery", market.reading(question, signals, SIMPLE[:5]), question)
+            self.assertNotIn("No table has figures", market.reading(question, signals, [*SIMPLE, "DELIV_PER"]), question)
+        for question in ("best stocks for buying", "which stocks are worth buying", "recommend good shares"):
+            self.assertNotIn("delivery", market.reading(question, signals), question)
         for question, named in (("strong stock with high volume", True), ("good stocks near 52 week high", True), ("best momentum", True), ("best stocks", False)):
             self.assertEqual("names what counts" in market.reading(question, signals), named, question)
         for question in ("should I buy TCS?", "best time to buy RELIANCE", "which stock will be the best tomorrow?", "Is TCS a good stock?", "Show the closing price of TCS"):
