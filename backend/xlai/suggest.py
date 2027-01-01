@@ -1,29 +1,17 @@
 """First questions for a workspace, built from its column names. No model call needed."""
 import re
 
+from .market import has_prices, places
+
 MONEY = re.compile(r"total|amount|revenue|sales|cost|spend|price|value|betrag|umsatz", re.I)
 CODE = re.compile(r"(^|[\s_-])(id|no|nr|number|code|zip|year|phone)$", re.I)
-
-# Columns of daily share prices, as exchanges and common data services name them. Compared without signs and capitals.
-SHARES = {
-    "name": {"symbol", "ticker", "tckrsymb", "tradingsymbol", "scrip", "stock"},
-    "high": {"high", "highprice", "hghpric", "dayhigh"},
-    "low": {"low", "lowprice", "lwpric", "daylow"},
-    "close": {"close", "closeprice", "closingprice", "clspric"},
-    "volume": {"volume", "tottrdqty", "ttltradgvol", "ttltrdqnty", "totaltradedquantity", "tradedquantity"},
-}
 
 
 def _share_prices(table):
     """Questions about a table of share prices, or none if it does not look like one."""
-    place = {}
-    for i, header in enumerate(table["headers"]):
-        plain = re.sub(r"[^a-z]", "", header.casefold())
-        for part, names in SHARES.items():
-            if plain in names:
-                place.setdefault(part, i)
-    if not {"name", "high", "low", "close"} <= set(place) or not any(kind in ("DATE", "TIMESTAMP") for kind in table["types"]):
+    if not has_share_prices(table):
         return []
+    place = places(table["headers"])
     first = next((row[place["name"]] for row in table["preview"] if row[place["name"]]), None)
     return ["Which 5 stocks gained the most in percent from the first to the last day?",
             *([f"Show the closing price of {first} day by day"] if first else []),
@@ -32,7 +20,7 @@ def _share_prices(table):
 
 
 def has_share_prices(table):
-    return bool(_share_prices(table))
+    return has_prices(table["headers"], table["types"])
 
 
 def _said(name):

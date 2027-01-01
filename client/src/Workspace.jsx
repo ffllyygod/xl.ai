@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowUp, Check, Database, Plus, Square } from 'lucide-react'
 import Answer from './Answer'
 import Brand from './Brand'
@@ -18,11 +18,13 @@ function Steps({ turn }) {
   return <ol className="steps">{done.map((step, i) => <li key={i}><Check size={16} aria-hidden="true"/>{step}</li>)}<li className="now"><i aria-hidden="true"/>{turn.step}</li></ol>
 }
 
+const Suggested = ({ questions, onAsk }) => <ul>{questions.map(q => <li key={q}><button onClick={() => onAsk(q)}>{q}</button></li>)}</ul>
+
 const NONE = []
 const scopeOf = scope => (scope ?? NONE).map(s => s.id).join()
-const firstTab = data => data.tables[0]?.name ?? data.documents[0]?.name ?? ':files'
+const firstTab = data => data.first ?? data.tables[0]?.name ?? data.documents[0]?.name ?? ':files'
 
-// `load` returns tables, documents and suggested questions. `files` is present when the visitor may change them.
+// `load` returns tables, documents and suggested questions, for one subject also `groups` of questions, what it is `about` and the `first` tab to open. `files` is present when the visitor may change them.
 export default function Workspace({ load, path, token, pdf, explore, files, heading, note, account }) {
   const [data, setData] = useState(null)
   const [failed, setFailed] = useState(false)
@@ -201,11 +203,13 @@ export default function Workspace({ load, path, token, pdf, explore, files, head
         <div ref={log} className="log" onWheel={release} onTouchMove={release} onKeyDown={release} tabIndex={0} role="region" aria-label="Questions and answers">
           {!turns.length && <div className="start">
             <h2>{heading}</h2>
-            <p>{files && !data && !failed ? 'Opening your workspace…' : empty ? data.limits.connections ? 'Add a file or connect a database to begin.' : 'Add a file to begin.' : 'Every answer comes with the rows and pages behind it.'}</p>
+            <p>{files && !data && !failed ? 'Opening your workspace…' : empty ? data.limits.connections ? 'Add a file or connect a database to begin.' : 'Add a file to begin.' : data?.about ?? 'Every answer comes with the rows and pages behind it.'}</p>
             {failed && <p role="alert">The workspace could not be loaded. Refresh the page to try again.</p>}
             {manage && data.admin && data.limits.connections > 0 && !data.connections?.length &&
               <button className="link-database" onClick={() => openData('database')}><Database size={18} aria-hidden="true"/>Connect a database</button>}
-            {narrowed ? <p>Your question will use only {used.length ? used.map(s => s.name).join(', ') : 'the sources you choose below'}.</p> : <ul>{data?.questions.map(q => <li key={q}><button onClick={() => send(q)}>{q}</button></li>)}</ul>}
+            {narrowed ? <p>Your question will use only {used.length ? used.map(s => s.name).join(', ') : 'the sources you choose below'}.</p> : data?.groups ? data.groups.map(g => <section key={g.title} className="group"><h3>{g.title}</h3><Suggested questions={g.questions} onAsk={send}/></section>) :
+              <Suggested questions={data?.questions ?? NONE} onAsk={send}/>}
+            {files && !data?.groups && data?.tables.some(t => t.daily) && <p className="more"><Link to="/stocks">Open the daily stock hunt</Link></p>}
           </div>}
           {turns.map(turn => <article key={turn.id} className={shown?.id === turn.id ? 'current' : ''}>
             <h2>{turn.question}</h2>

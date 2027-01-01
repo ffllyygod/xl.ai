@@ -181,9 +181,9 @@ class Model:
         ) for name in names))
 
     async def plan(self, question, schema, failures, documents=(), passages=(), earlier=(), searched=(),
-                   can_search=True, can_clarify=True, definitions=(), sent=None):
-        """`sent` is called with the exact messages, so that the reader can see what left the workspace."""
-        messages = [("system", PLAN_RULES), ("user", json.dumps({
+                   can_search=True, can_clarify=True, definitions=(), rules="", sent=None):
+        """`rules` are added for tables of a known kind. `sent` is called with the exact messages, so that the reader can see what left the workspace."""
+        messages = [("system", "\n\n".join(filter(None, [PLAN_RULES, rules]))), ("user", json.dumps({
             "tables": schema, "documents": list(documents), "definitions": list(definitions), "earlier": list(earlier), "searches_done": list(searched),
             "pages": list(passages), "question": question}, ensure_ascii=False))]
         if searched and not failures:
@@ -196,25 +196,33 @@ class Model:
             messages.append(("user", "This SQL failed. Fix it.\n" + json.dumps(failed, ensure_ascii=False)))
         if sent:
             sent(messages)
-        problem = None
+        problem = silent = None
         for chat in self.chats:
             with _call("plan", chat) as call:
                 try:
                     async with asyncio.timeout(self.PLAN_SECONDS):
                         plan = await chat.with_structured_output(
                             offered(can_search, can_clarify), method="function_calling").ainvoke(messages)
-                    if plan is not None:
+                    if plan is not None and (plan.action != "cannot_answer" or plan.message.strip()):
                         return plan
-                    problem = ValueError("NoPlan")
+                    if plan and not silent:  # "It is not there", without saying what. Often a slip, so it is worth another try.
+                        messages.append(("user", "You chose cannot_answer without a message. If a table has the columns for this question, choose query. The values shown "
+                                                 "for a column can be examples only, so query for a name that is not among them. Otherwise say in message what is missing."))
+                        if sent:
+                            sent(messages)
+                    silent = plan or silent
+                    problem = ValueError("NoReason" if plan else "NoPlan")
                 except (openai.OpenAIError, ValidationError, ValueError, TimeoutError) as error:
                     problem = error
                 call["error"] = type(problem).__name__
             log.warning("plan failed on %s: %s", chat.model_name, type(problem).__name__)
+        if silent:
+            return silent
         raise ModelUnavailable(type(problem).__name__) from problem
 
-    async def answer(self, question, evidence, sent=None):
+    async def answer(self, question, evidence, rules="", sent=None):
         """Yield pieces of text. None means: discard what came so far, the answer starts again."""
-        messages = [("system", ANSWER_RULES), ("user", json.dumps({"question": question, **evidence}, ensure_ascii=False))]
+        messages = [("system", "\n\n".join(filter(None, [ANSWER_RULES, rules]))), ("user", json.dumps({"question": question, **evidence}, ensure_ascii=False))]
         if sent:
             sent(messages)
         problem = None

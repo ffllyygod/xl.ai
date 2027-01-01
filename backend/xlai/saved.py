@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 
 # An answer is only reused while everything that shaped it is the same, including this code.
-SHAPING = ("describe", "documents", "graph", "guard", "llm", "rounding", "store", "tables", "verify")
+SHAPING = ("describe", "documents", "graph", "guard", "llm", "market", "rounding", "store", "tables", "verify")
 SETTINGS = ("LLM_BASE_URL", "LLM_EXTRA_BODY")
 TODAY = re.compile(r"current_date|\btoday\b|\bnow\b", re.I)
 

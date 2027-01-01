@@ -5,6 +5,7 @@ import Brand from './Brand'
 import Workspace from './Workspace'
 import * as mine from './lib/workspace'
 import { remember } from './lib/visit'
+import { huntOf } from './lib/stocks'
 import './account.css'
 
 const KEY = import.meta.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
@@ -23,11 +24,15 @@ const localization = {
   signUp: { start: { title: TITLE, titleCombined: TITLE, subtitle: 'With Google or your email address', subtitleCombined: 'With Google or your email address' } },
 }
 
-function Mine() {
+function Mine({ stocks }) {
   const { getToken, userId } = useAuth()
   const agreement = `xl.ai agreed ${userId}`
   const [agreed, setAgreed] = useState(() => localStorage.getItem(agreement) === 'yes')
-  const load = useCallback(() => mine.load(getToken), [getToken])
+  const load = useCallback(async () => {
+    if (!stocks) return mine.load(getToken)
+    const [all, hunt] = await Promise.all([mine.load(getToken), mine.stocks(getToken).catch(error => ({ groups: [], problem: error.message }))])
+    return { ...all, ...huntOf(hunt) }
+  }, [getToken, stocks])
   const files = useMemo(() => ({
     agreed,
     onAgree: value => { localStorage.setItem(agreement, value ? 'yes' : 'no'); setAgreed(value) },
@@ -48,26 +53,26 @@ function Mine() {
   }), [agreed, agreement, getToken])
   const pdf = useCallback((document, page) => mine.openPdf(getToken, document.id, page), [getToken])
   const explore = useCallback((table, view, signal) => mine.explore(getToken, table, view, signal), [getToken])
-  return <Workspace load={load} path="/api/workspace/ask" token={getToken} pdf={pdf} explore={explore} files={files} heading="Ask about your data"
-    account={<div className="account"><Link to="/demo">See the demo</Link><Teams/><UserButton/></div>}/>
+  return <Workspace load={load} path="/api/workspace/ask" token={getToken} pdf={pdf} explore={explore} files={files} heading={stocks ? 'Daily stock hunt' : 'Ask about your data'}
+    account={<div className="account">{stocks ? <Link to="/workspace">All your data</Link> : <Link to="/demo">See the demo</Link>}<Teams here={stocks ? '/stocks' : '/workspace'}/><UserButton/></div>}/>
 }
 
 // Appears once somebody belongs to an organization. Its members share one workspace.
-function Teams() {
+function Teams({ here }) {
   const { user } = useUser()
-  return user?.organizationMemberships.length > 0 ? <OrganizationSwitcher afterSelectOrganizationUrl="/workspace" afterCreateOrganizationUrl="/workspace"/> : null
+  return user?.organizationMemberships.length > 0 ? <OrganizationSwitcher afterSelectOrganizationUrl={here} afterCreateOrganizationUrl={here}/> : null
 }
 
-function Signed() {
+function Signed({ stocks }) {
   const { userId, orgId } = useAuth()
   useEffect(() => remember(true), [])
-  return <Mine key={`${userId} ${orgId}`}/>
+  return <Mine stocks={stocks} key={`${userId} ${orgId}`}/>
 }
 
 // Shown to everybody who is not signed in, also right after signing out.
-function SignedOut() {
+function SignedOut({ here }) {
   useEffect(() => remember(false), [])
-  return <Door><SignIn routing="hash" withSignUp fallbackRedirectUrl="/workspace" signUpFallbackRedirectUrl="/workspace"/></Door>
+  return <Door><SignIn routing="hash" withSignUp fallbackRedirectUrl={here} signUpFallbackRedirectUrl={here}/></Door>
 }
 
 function Door({ children }) {
@@ -76,13 +81,14 @@ function Door({ children }) {
       <p>Add spreadsheets and documents or connect a Postgres database, then ask across them. Only your workspace can see them, and removing a file deletes everything read from it.</p></section>{children}</div></main>
 }
 
-export default function Account() {
+export default function Account({ stocks = false }) {
+  const here = stocks ? '/stocks' : '/workspace'
   const navigate = useNavigate()
-  useEffect(() => { document.title = 'Your workspace, xl.ai' ; return () => { document.title = 'xl.ai' } }, [])
+  useEffect(() => { document.title = stocks ? 'Daily stock hunt, xl.ai' : 'Your workspace, xl.ai'; return () => { document.title = 'xl.ai' } }, [stocks])
   if (!KEY) return <Door><p role="alert">Accounts are not set up on this server.</p></Door>
-  return <ClerkProvider publishableKey={KEY} appearance={appearance} localization={localization} afterSignOutUrl="/workspace"
+  return <ClerkProvider publishableKey={KEY} appearance={appearance} localization={localization} afterSignOutUrl={here}
     routerPush={to => navigate(to)} routerReplace={to => navigate(to, { replace: true })}>
-    <Show when="signed-in"><Signed/></Show>
-    <Show when="signed-out"><SignedOut/></Show>
+    <Show when="signed-in"><Signed stocks={stocks}/></Show>
+    <Show when="signed-out"><SignedOut here={here}/></Show>
   </ClerkProvider>
 }

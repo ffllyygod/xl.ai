@@ -1,7 +1,7 @@
 import unittest
 from decimal import Decimal
 
-from xlai.verify import check_answer, check_copied_values, crossed, pages_behind, repeated
+from xlai.verify import check_answer, check_copied_values, crossed, first_of_all, pages_behind, repeated
 
 RESULT = {"rows": [["INV-0053", "Northwind Packaging", "201297.84", 54.24, "2026-07-09"], ["INV-0013", "Line 7B", "382.40", 5, None]]}
 PAGES = [{"name": "contract.pdf", "page": 2, "text": "Bearing set: EUR 23.90 per set. Notice: 90 days."}]
@@ -62,6 +62,24 @@ class AnswerTests(unittest.TestCase):
         for sql in ("SELECT MIN(close), ARG_MIN(day, close) FROM p", "SELECT MIN(close), MAX(close), ARG_MAX(day, close) FROM p", "SELECT MIN(close), ARG_MAX(day, volume) FROM p",
                     "SELECT ARG_MAX(close, day) - ARG_MIN(close, day) AS change FROM p", "SELECT MIN(close), (SELECT ARG_MAX(day, close) FROM p) FROM p"):
             self.assertIsNone(crossed(sql), sql)
+
+    def test_the_value_before_a_day_is_the_last_one(self):
+        for wrong in ("SELECT arg_min(close, day) AS c FROM prices WHERE symbol = 'A' AND day < '2025-01-01'", "WITH x AS (SELECT s, arg_min(close, day) FROM p WHERE DATE '2025-01-01' >= day GROUP BY s) SELECT * FROM x"):
+            self.assertIn("arg_max", first_of_all(wrong).casefold())
+        for fine in ("SELECT arg_min(close, day) FROM p WHERE day BETWEEN '2025-01-01' AND '2025-12-31'", "SELECT arg_min(close, day) FROM p WHERE day >= '2025-01-01' AND day < '2026-01-01'",
+                     "SELECT arg_min(close, day) FROM p", "SELECT arg_max(close, day) FROM p WHERE day < '2025-01-01'", "SELECT arg_min(close, day) FROM p WHERE total < 5"):
+            self.assertIsNone(first_of_all(fine), fine)
+
+    def test_a_date_is_checked_as_a_whole(self):
+        result = {"rows": [["2023-04-28", "2144.23"], ["2024-12-31", "4054.15"]]}
+        for wrong in ("Lowest was 2144.23 on 28 April 2024.", "Lowest on April 28, 2024.", "Lowest on 2024-04-28.", "Lowest on 28th of Apr 2024."):
+            self.assertEqual(check_answer(wrong, "When?", result, []), ["No row has the date 2024-04-28."])
+        for fine in ("Lowest was 2144.23 on 28 April 2023.", "Highest on December 31, 2024 and 2024-12-31.", "From the 28th Apr 2023."):
+            self.assertEqual(check_answer(fine, "When?", result, []), [])
+        self.assertEqual(check_answer("Since 1 May 2023.", "What since 1 May 2023?", result, []), [])
+
+    def test_a_word_in_a_cell_is_not_taken_out_of_the_answer(self):
+        self.assertEqual(check_answer("Infosys fell 3.84 percent.", "How?", {"rows": [["INFY", "-3.84", "fell"]]}, []), [])
 
     def test_different_ones_are_asked_for(self):
         def rows(*found):

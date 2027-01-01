@@ -298,3 +298,9 @@ height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);background:var(
 .explore .turn span{margin-right:auto;color:var(--quiet)}
 .explore .turn button{min-height:34px;padding:0 13px;border:1px solid #8d8598;border-radius:8px;background:#fff}
 @media(max-width:600px){.explore .tools{padding:10px 12px;gap:8px}.explore .days{width:100%}.explore .modes{flex:1}.explore .modes button{flex:1}.explore .step{width:100%}.explore .step input{flex:1;max-width:none;min-width:0}.explore .tools label{flex:1 1 40%;min-width:0}.explore select{flex:1;min-width:0;max-width:none}.explore [type=search]{flex-basis:100%;max-width:none}}
+.talk .start .group{margin-top:26px}
+.talk .start .group h3{margin:0 0 8px;font-size:15px;font-weight:600;color:var(--soft)}
+.talk .start .group li button{padding:12px 2px}
+.talk .start .more{margin-top:22px;font-size:16px}
+.talk .start .more a{text-decoration:underline;text-underline-offset:4px}
+.talk .start .more a:hover{color:var(--find)}

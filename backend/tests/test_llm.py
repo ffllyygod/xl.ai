@@ -62,6 +62,14 @@ class DeadlineTests(unittest.TestCase):
         with self.assertRaises(ModelUnavailable):
             asyncio.run(Quick(Chat(), Chat()).plan("?", [], []))
 
+    def test_it_is_not_there_needs_a_reason(self):
+        silent, said, sent = Plan(action="cannot_answer"), Plan(action="cannot_answer", message="No such column."), []
+        for second, expected in ((Plan(action="query", sql="SELECT 1"), "query"), (said, "cannot_answer")):
+            self.assertEqual(asyncio.run(Quick(Chat(plan=silent), Chat(plan=second)).plan("?", [], [], sent=lambda messages: sent.append(len(messages)))).action, expected)
+        self.assertEqual(sent, [2, 3, 2, 3])
+        self.assertIs(asyncio.run(Quick(Chat(plan=silent), Chat()).plan("?", [], [])), silent)
+        self.assertIs(asyncio.run(Quick(Chat(plan=said), Chat()).plan("?", [], [])), said)
+
     def test_restarted_answer_keeps_only_the_second_text(self):
         plan = query('SELECT "Temperature" FROM stations')
         model = Quick(Chat("It is 99", 60, plan=plan), Chat("It is 22.", plan=plan))

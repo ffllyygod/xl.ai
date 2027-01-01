@@ -17,7 +17,7 @@ from psycopg import sql
 
 from test_accounts import DATABASE, WorkspaceTests as Accounts, token
 from test_api import query, search_for
-from xlai import databases, large
+from xlai import databases, large, store
 from xlai.databases import ConnectionFailed, Memory, Target, _number, parse, seal, unseal
 from xlai.llm import Plan
 from xlai.tables import Engine, QueryFailed, Table
@@ -230,8 +230,14 @@ class ConnectedTests(Accounts):
                     FROM generate_series('2025-01-01'::date, '2026-02-04', '1 day') WITH ORDINALITY AS days(at, n), LATERAL (SELECT at::date AS d) AS x, generate_series(1, 300) s;
                 UPDATE prices SET close = close + 0.125 WHERE day = '2026-02-03' AND symbol = ' S002 ';
                 ANALYZE prices;
+                CREATE TABLE shares AS SELECT CASE WHEN s = 7 THEN 'RELIANCE' ELSE 'S' || lpad(s::text, 3, '0') END || ' ' AS "SYMBOL", CASE WHEN s % 50 = 0 THEN 'GS' WHEN s % 9 = 0 THEN ' BE' ELSE ' EQ' END AS "SERIES",
+                    ((d - 1)::text || ' 18:30:00+00')::timestamptz AS "DATE1", c + 1.5 AS "HIGH", c - 1.5 AS "LOW", c AS "CLOSE", (1000 + (s * 37 + n * 101) % 900)::bigint AS "VOLUME",
+                    CASE WHEN s % 11 = 0 THEN '-' ELSE ((s * 7 + n * 13) % 100)::text END AS "DELIV_PER"
+                    FROM generate_series('2025-01-01'::date, '2026-02-04', '1 day') WITH ORDINALITY AS days(at, n), LATERAL (SELECT at::date AS d) AS x, generate_series(1, 300) s,
+                        LATERAL (SELECT round((200 + s + 20 * sin(n / (5.0 + s % 13)) + n * (s % 7 - 3) / 20.0)::numeric, 2) AS c) AS y;
+                ANALYZE shares;
                 GRANT USAGE ON SCHEMA sales TO {cls.shop};
-                GRANT SELECT ON orders, sales.targets, recent, empty, nothing, many, prices TO {cls.shop};
+                GRANT SELECT ON orders, sales.targets, recent, empty, nothing, many, prices, shares TO {cls.shop};
             """)
         cls.addClassCleanup(cls._drop)
 
@@ -267,7 +273,7 @@ class ConnectedTests(Accounts):
     def test_looking_shows_only_what_the_login_may_read(self):
         seen = self.call(self.a, "POST", "/connections/look", json={"address": self.address}).json()
         self.assertEqual([(t["schema"], t["name"], t["view"]) for t in seen["tables"]],
-                         [("public", "empty", False), ("public", "many", False), ("public", "nothing", False), ("public", "orders", False), ("public", "prices", False), ("public", "recent", True), ("sales", "targets", False)])
+                         [("public", "empty", False), ("public", "many", False), ("public", "nothing", False), ("public", "orders", False), ("public", "prices", False), ("public", "recent", True), ("public", "shares", False), ("sales", "targets", False)])
         self.assertEqual((seen["can_write"], seen["database"]), (False, self.shop))
         self.assertEqual(self.call(self.a, "GET").json()["connections"], [])
         at = urlsplit(DATABASE)
@@ -439,6 +445,86 @@ class ConnectedTests(Accounts):
         self.assertIn("read_csv", run("SELECT * FROM read_csv('/etc/passwd'), prices")["content"][0]["text"] + "read_csv")
         self.assertTrue(run("SELECT * FROM prices, pg_catalog.pg_authid")["isError"])
 
+    def test_measures_of_a_large_table_are_calculated_by_the_database(self):
+        self.connect(self.a, "shares")
+        with psycopg.connect(self.owner) as db:
+            rows = [[v or "" for v in row] for row in db.execute("""SELECT trim("SYMBOL"), trim("SERIES"), ("DATE1" AT TIME ZONE 'Asia/Kolkata')::date::text, "HIGH"::text, "LOW"::text, "CLOSE"::text, "VOLUME"::text,
+                nullif("DELIV_PER", '-') FROM shares""").fetchall()]
+        here = Table("shares", "shares.csv", ["SYMBOL", "SERIES", "DATE1", "HIGH", "LOW", "CLOSE", "VOLUME", "DELIV_PER"], ["VARCHAR", "VARCHAR", "DATE", *["DECIMAL(38,2)"] * 3, "BIGINT", "BIGINT"], rows)
+        query_text = "SELECT * FROM stock_signals ORDER BY symbol LIMIT 150"
+        with Engine([here]) as engine:
+            expected = engine.show(query_text)
+        events = self.ask(self.a, "What is it?", plans=[query(query_text)])
+        found = next(e for e in events if e["type"] == "rows")
+        self.assertEqual(found["columns"], expected["columns"])
+        self.assertEqual(len(found["columns"]), 32)
+        for mine, theirs in zip(expected["rows"], found["rows"], strict=True):
+            self.assertEqual(mine, theirs)
+        self.assertEqual([c for c, v in zip(found["columns"], found["rows"][0]) if v is None], ["possible_split"])
+        self.assertIn("stock_signals", [t["table"] for t in self.model.calls[0]["schema"]])
+        self.assertIn('FROM shares WHERE "SYMBOL"', self.model.calls[0]["rules"])
+        joined = self._result(self.ask(self.a, "What is it?", plans=[query("SELECT s.symbol, count(*) AS n, max(s.rsi_14) = max(s.rsi_14) AS same FROM stock_signals s JOIN shares p ON s.symbol = p.\"SYMBOL\" WHERE p.\"SERIES\" = 'EQ' AND s.symbol = 'RELIANCE' GROUP BY 1")]))
+        self.assertEqual(joined, [["RELIANCE", 400, True]])
+
+    def test_measures_leave_nothing_out_without_a_word(self):
+        self.connect(self.a, "shares")
+        self._undo("""UPDATE shares SET "DELIV_PER" = 'n/a' WHERE "SYMBOL" = 'S299 ' AND "DATE1" = '2026-02-03 18:30:00+00'""")
+        self.addCleanup(self._undo, """UPDATE shares SET "DELIV_PER" = '5' WHERE "DELIV_PER" = 'n/a'""")
+        events = self.ask(self.a, "What is it?", plans=[query("SELECT max(delivery_pct) AS m FROM stock_signals"), query("SELECT count(*) AS n FROM stock_signals")])
+        self.assertEqual(self._result(events), [[294]])
+        self.assertIn("DELIV_PER is VARCHAR", self.model.calls[1]["failures"][0]["error"])
+        self.assertNotIn("delivery_pct", json.dumps(self.model.calls[1]["schema"]))
+
+    def test_an_assistant_can_use_the_measures(self):
+        self.connect(self.a, "shares")
+        key = self.call(self.a, "POST", "/keys", json={"name": "k"}).json()["key"]
+        said = self.client.post("/api/mcp", headers={"Authorization": f"Bearer {key}", "Accept": "application/json, text/event-stream"}, json={
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "run_sql", "arguments": {"sql": "SELECT count(*) AS n FROM stock_signals WHERE days_rising > 0"}}}).json()["result"]
+        self.assertGreater(said["structuredContent"]["rows"][0][0], 10)
+
+    def test_the_stock_page(self):
+        empty = self.call(self.a, "GET", "/stocks").json()
+        self.assertEqual(empty, {"table": None, "groups": []})
+        self.connect(self.a, "orders", "shares")
+        found = self.call(self.a, "GET", "/stocks").json()
+        self.assertEqual([found[k] for k in ("table", "first", "last", "days")], ["shares", "2025-01-01", "2026-02-04", 400])
+        asked = [q for g in found["groups"] for q in g["questions"]]
+        self.assertTrue(any("RELIANCE" in q for q in asked) and any("52-week" in q for q in asked))
+        self.assertFalse(any("3 years" in q or "turnover" in q for q in asked))
+        self.assertIsNone(self.call(self.b, "GET", "/stocks").json()["table"])
+        self._undo(sql.SQL("REVOKE SELECT ON shares FROM {}").format(sql.Identifier(self.shop)))
+        self.addCleanup(self._undo, f"GRANT SELECT ON shares TO {self.shop}")
+        down = self.call(self.a, "GET", "/stocks").json()
+        self.assertTrue(down["problem"] and down["groups"])
+
+    def test_a_connected_workspace_is_kept_longer(self):
+        self.connect(self.a, "orders")
+        self.add(self.b, "groups.csv", b"symbol,sector\nS001,Banks\n")
+
+        def age(days):
+            with psycopg.connect(DATABASE) as db:
+                db.execute("UPDATE workspaces SET used_at = now() - make_interval(days => %s) WHERE id = ANY(%s)", (days, [self.a, self.b]))
+        age(40)
+        self.clean()
+        self.assertEqual(self.kept(), {self.a})
+        self.call(self.a, "GET", "/stocks")
+        self.clean()
+        with psycopg.connect(DATABASE) as db:
+            self.assertTrue(db.execute("SELECT used_at > now() - interval '1 minute' FROM workspaces WHERE id = %s", (self.a,)).fetchone()[0])
+        age(181)
+        self.clean()
+        self.assertEqual(self.kept(), set())
+
+    def clean(self):
+        async def work():
+            async with store.pool(DATABASE) as pool:
+                await store.Store(pool).clean_up(1000)
+        asyncio.run(work())
+
+    def kept(self):
+        with psycopg.connect(DATABASE) as db:
+            return {row[0] for row in db.execute("SELECT id FROM workspaces WHERE id = ANY(%s)", ([self.a, self.b],))}
+
     def look(self, who, table, **view):
         return self.call(who, "POST", "/explore", json={"table": table, "view": view})
 
@@ -533,7 +619,7 @@ class ConnectedTests(Accounts):
         thread = str(uuid.uuid4())
         self.ask(self.a, "How many?", thread, [query("SELECT COUNT(*) AS n FROM orders")], ("2 orders.",))
         self.call(self.a, "POST", "/reports", json={"title": "Orders", "question": "How many?", "sql": "SELECT 1", "searches": [], "definitions": [], "files": ["Shop"]})
-        self.assertEqual(len(self.call(self.a, "GET", f"/connections/{id}/tables").json()["tables"]), 7)
+        self.assertEqual(len(self.call(self.a, "GET", f"/connections/{id}/tables").json()["tables"]), 8)
         self.assertEqual(self.call(self.a, "PUT", f"/connections/{id}/tables", json={"tables": [{"schema": "public", "name": "recent"}]}).status_code, 204)
         page = self.call(self.a, "GET").json()
         self.assertEqual(([t["file"] for t in page["tables"]], len(page["reports"])), (["recent"], 1))

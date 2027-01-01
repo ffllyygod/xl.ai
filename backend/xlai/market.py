@@ -1,0 +1,338 @@
+"""What the app knows about daily share prices from Indian exchanges: how to recognise them, how to calculate with them, and what to ask."""
+import re
+from dataclasses import dataclass
+from datetime import date
+
+from .guard import tables_in
+
+# Columns as the exchanges and common data services name them. Compared without signs and capitals.
+COLUMNS = {
+    "name": {"symbol", "ticker", "tckrsymb", "tradingsymbol", "scrip", "stock"},
+    "high": {"high", "highprice", "hghpric", "dayhigh"},
+    "low": {"low", "lowprice", "lwpric", "daylow"},
+    "close": {"close", "closeprice", "closingprice", "clspric"},
+    "previous": {"prevclose", "previousclose", "prvsclsgpric", "prevcloseprice", "previouscloseprice"},
+    "series": {"series", "sctysrs"},
+    "volume": {"volume", "tottrdqty", "ttltradgvol", "ttltrdqnty", "totaltradedquantity", "tradedquantity"},
+    "value": {"turnover", "turnoverlacs", "tottrdval", "ttltrfval", "tradedvalue", "totaltradedvalue"},
+    "delivery": {"delivper", "deliveryper", "deliverypercent", "deliverypercentage", "deliverypct"},
+}
+STOCKS = "('EQ', 'BE', 'BZ')"  # Series of shares at the NSE. Others are bonds, funds and the like.
+WELL_KNOWN = "RELIANCE"  # Most people know it, so it is the best example if the table has it.
+
+PLAN = """Some of these tables hold daily share prices from an Indian stock exchange (NSE or BSE). Rules for questions about them:
+- "SIGNALS" has one row for each share that was traded on the newest day, with the usual measures already calculated:
+  change, averages, RSI, breakouts, 52-week high, rises in a row, growth. Whenever it has what a question needs, use it
+  alone and do not calculate the same again. For example:
+  breakout: close > high_20. Crossed above the 50-day average on the last day: days_above_avg_50 = 1. 50-day average crossed
+  above the 200-day average in the last 5 days: days_avg_50_above_200 <= 5. Higher on each of the last 5 days: days_rising >= 5.
+  Nearest to the 52-week high: order by below_high_52w_pct. How many rose or fell: count by moved.
+- Use the table with the daily prices for one share over time, for an earlier day, or for a period that SIGNALS does not have.
+- One share day by day, for at most 50 trading days and without a period the newest 50:
+  SELECT DAY, CLOSE FROM PRICES WHERE SYMBOL = 'TCS'STOCKS ORDER BY DAY DESC LIMIT 50
+- One share over a longer time, one row for each month:
+  SELECT max(DAY) AS month_end, arg_max(CLOSE, DAY) AS close, max(HIGH) AS highest, min(LOW) AS lowest FROM PRICES
+  WHERE SYMBOL = 'TCS'STOCKS GROUP BY date_trunc('month', DAY) ORDER BY month_end
+- How one or a few shares did in a month, a year or between two days. Use this query as it is, with other symbols and days. BEFORE has
+  the close of the day before, so the first one in the period is the close before the period:
+  SELECT SYMBOL, arg_min(BEFORE, DAY) AS close_before, arg_max(CLOSE, DAY) AS last_close,
+  round((arg_max(CLOSE, DAY) / arg_min(BEFORE, DAY) - 1) * 100, 2) AS change_pct, max(HIGH) AS highest, arg_max(DAY, HIGH) AS highest_on,
+  min(LOW) AS lowest, arg_min(DAY, LOW) AS lowest_on FROM HISTORY WHERE SYMBOL IN ('TCS', 'INFY')STOCKS
+  AND DAY BETWEEN '2026-12-01' AND '2026-12-31' GROUP BY SYMBOL
+- Totals of a period are made from the daily prices too:
+  SELECT SYMBOL, TOTAL FROM PRICES WHERE DAY BETWEEN '2026-12-01' AND '2026-12-31'STOCKS
+  GROUP BY SYMBOL ORDER BY 2 DESC LIMIT 5
+- "Today", "latest" and "last day" mean the newest day in the table, and "yesterday" the trading day before it. Never use
+  current_date. "The last 5 days" are the 5 newest dates in the table.
+- "not_possible_yet" lists measures that need more history than there is. If a question needs one of them, choose
+  cannot_answer, say from when to when the prices go, and name one of the columns of SIGNALS that comes close. Never use a shorter period under the same name.
+- With the daily prices, calculate windows such as lag() first and choose the days in an outer query, or earlier days are missing.
+- Shares are stored under their exchange symbol, such as INFY for Infosys or SBIN for State Bank of India. The values that are
+  listed for a large table are examples. Query for the symbol instead of saying that it is not there.
+- Prices are in rupees. Show large amounts in crore and say so in the column name, such as turnover_crore. 1 crore is 100 lakh or
+  10,000,000 rupees, so divide lakh ("lacs") by 100 and rupees by 10000000.
+- Return the symbol, the day and the values that were compared, such as close next to high_20. Round percentages, ratios,
+  averages and amounts in crore to 2 decimals. If you show a change over more than one day, also return possible_split.
+- Sectors, indexes such as Nifty 50, company results and market value are only known if a table has them.
+- Past prices do not say what to buy or what will rise. For such a question choose cannot_answer and name two measures of
+  SIGNALS that can be looked up instead."""
+
+ANSWER = """The rows come from daily share prices of an Indian stock exchange. More rules:
+- Prices are in rupees: write "1,250.50 rupees", without a sentence about it. Name the trading day or the period of the figures once.
+- These rows come from a table, not from a document, so never write a number in square brackets such as [1].
+- Never recommend to buy, sell or hold, and never say what a price will do."""
+SPLIT = """
+- The price of a share in these rows once fell so much that a split or bonus issue can be the reason, and these prices may not be
+  adjusted for it. Name that share and say so in one sentence."""
+SERIES = """
+- These rows are one share over time, and the reader sees them as a table and a chart. Do not list them. Write two or three sentences:
+  from when to when they go, the highest and the lowest close with their days, and the last close."""
+CHANGE = re.compile(r"pct|percent|change|gain|return|growth|fall|drop|loss", re.I)
+
+
+def answer_rules(result):
+    """What to keep in mind when writing about rows with share prices."""
+    changes = [i for i, name in enumerate(result["columns"]) if CHANGE.search(name)]
+    halved = any(isinstance(row[i], (int, float)) and -100 <= row[i] <= -50 for row in result["rows"] for i in changes)
+    jumped = [i for i, name in enumerate(result["columns"]) if name.casefold() == "possible_split"]
+    days = {row[i] for row in result["rows"] for i, value in enumerate(row) if isinstance(value, str) and re.match(r"\d{4}-\d\d", value)}
+    names = {value for row in result["rows"] for value in row if isinstance(value, str) and not re.match(r"[-\d]", value)}
+    series = len(result["rows"]) > 10 and len(days) >= len(result["rows"]) and len(names) < 2
+    return ANSWER + (SERIES if series else "") + (SPLIT if halved or any(row[i] is not None for row in result["rows"] for i in jumped) else "")
+
+
+def places(headers):
+    """Where the known columns are."""
+    found = {}
+    for i, header in enumerate(headers):
+        plain = re.sub(r"[^a-z]", "", header.casefold())
+        for part, names in COLUMNS.items():
+            if plain in names:
+                found.setdefault(part, i)
+    return found
+
+
+def day_column(headers, types):
+    return next((h for h, kind in zip(headers, types) if kind in ("DATE", "TIMESTAMP")), None)
+
+
+NUMBERS = ("BIGINT", "DECIMAL", "DOUBLE")
+
+
+def has_prices(headers, types):
+    known = places(headers)
+    return day_column(headers, types) is not None and "name" in known and all(part in known and types[known[part]].startswith(NUMBERS) for part in ("high", "low", "close"))
+
+
+def plan_rules(signals):
+    """The rules with the names of the table they are about, so that the examples can be used as they are."""
+    if not signals:
+        return ""
+    headers, known = signals.source.headers, places(signals.source.headers)
+    name, close, high, low = (_quoted(headers[known[part]]) for part in ("name", "close", "high", "low"))
+    day, prices = _quoted(day_column(headers, signals.source.types)), _quoted(signals.source.name)
+    if "previous" in known:
+        before, history = _quoted(headers[known["previous"]]), prices
+    else:
+        before, history = "before", f"(SELECT *, coalesce(lag({close}) OVER (PARTITION BY {name} ORDER BY {day}), {close}) AS before FROM {prices})"
+    stocks = f" AND {_quoted(headers[known['series']])} IN {STOCKS}" if "series" in known else ""
+    total = "count(*) AS days"
+    if "value" in known:
+        value = headers[known["value"]]
+        total = f"round(sum({_quoted(value)}) / {100 if re.search('lac|lakh', value, re.I) else 10000000}, 2) AS turnover_crore"
+    elif "volume" in known:
+        total = f"sum({_quoted(headers[known['volume']])}) AS volume"
+    real = {"TOTAL": total, "SIGNALS": signals.name, "SYMBOL": name, "DAY": day, "CLOSE": close, "HIGH": high, "LOW": low, "PRICES": prices, "BEFORE": before, "HISTORY": history}
+    return re.sub(rf"\b({'|'.join(real)})\b", lambda found: real[found[0]], PLAN.replace("STOCKS", stocks))
+
+
+def overlooked(sql, signals):
+    """A reminder for a query about the daily prices that would count bonds and funds as stocks. None if it is fine."""
+    known = places(signals.source.headers) if signals else {}
+    if "series" not in known or signals.source.name not in tables_in(sql):
+        return None
+    series = signals.source.headers[known["series"]]
+    if re.search(rf"(?<!\w){re.escape(series)}(?!\w)", sql, re.I):
+        return None
+    return f"{signals.source.name} also has bonds and the like. Add {_quoted(series)} IN {STOCKS} to keep only stocks."
+
+
+def _quoted(name):
+    return name if re.fullmatch(r"[a-z_][a-z0-9_]*", name) else '"' + name.replace('"', '""') + '"'
+
+
+def price_tables(tables):
+    """Names of the tables with share prices, out of those of an engine."""
+    return {t.name for t in tables if has_prices(t.headers, t.types)}
+
+
+DAYS_SHOWN = 50  # As many rows as the model gets to see of a result.
+
+
+def hunts(table, example=None, days=0):
+    """Questions for the daily stock hunt, in groups. Only those that the prices of `table` can answer. `days` is the number of trading days."""
+    signals = signals_of([table], set())
+    able = {name for name, *_ in signals.columns} if signals else set()
+    groups = [("Last trading day", [
+        ("change_pct", "Which 10 stocks gained the most in percent on the last day?"),
+        ("change_pct", "Which 10 stocks fell the most in percent on the last day?"),
+        ("turnover_crore", "Which 10 stocks had the highest turnover on the last day?"),
+        ("volume" if "turnover_crore" not in able else None, "Which 10 stocks had the highest volume on the last day?"),
+        ("moved", "How many stocks rose and how many fell on the last day?"),
+    ]), ("Find signals", [
+        ("high_20", "Which stocks closed above their highest price of the previous 20 days on the last day?"),
+        ("volume_ratio", "Which 10 stocks had the biggest jump in volume on the last day against their average of the previous 20 days?"),
+        ("change_5d_pct", "Which stocks closed higher on each of the last 5 days?"),
+        ("delivery_pct", "Which 10 stocks had the highest delivery percentage on the last day?"),
+        ("rsi_14", "Which 10 stocks have the lowest 14-day RSI on the last day?"),
+    ]), ("Over time", [
+        ("change_since_first_day_pct" if "change_1y_pct" not in able else None, "Which 10 stocks gained the most in percent from the first to the last day?"),
+        ("days_above_avg_50", "Which stocks crossed above their 50-day average on the last day?"),
+        ("days_avg_50_above_200", "For which stocks did the 50-day average cross above the 200-day average in the last 5 days and is still above it?"),
+        ("below_high_52w_pct", "Which 10 stocks closed nearest to their 52-week high on the last day?"),
+        ("change_1y_pct", "Which 10 stocks gained the most in percent over the last year?"),
+        ("growth_3y_pct", "Which 10 stocks grew the most per year over the last 3 years?"),
+    ]), ("One stock", [
+        ("close" if example and 1 < days <= DAYS_SHOWN else None, f"Show the closing price of {example} day by day"),
+        ("close" if example and days > DAYS_SHOWN else None, f"Show the last closing price of {example} in each month"),
+        ("close" if example and days > 1 else None, f"What were the 5 biggest one-day falls of {example} in percent?"),
+    ])]
+    groups = [{"title": title, "questions": [text for needed, text in asked if needed in able]} for title, asked in groups]
+    return [group for group in groups if group["questions"]]
+
+
+# ---- The usual measures for every share, calculated by tested code instead of by the model ----
+
+NAME = "stock_signals"
+RECENT = 400  # Calendar days. Enough for 200 trading days and a year.
+# Name, type in DuckDB and in Postgres, the calendar days of prices it needs with some room for holidays, and what it means.
+SIGNALS = [
+    ("symbol", "VARCHAR", 0, "exchange symbol"),
+    ("day", "DATE", 0, "the newest day in the table, the same for all rows"),
+    ("close", "DECIMAL(38,2)", 0, "closing price in rupees"),
+    ("previous_close", "DECIMAL(38,2)", 1, "closing price of the day before"),
+    ("change_pct", "DECIMAL(38,2)", 1, "change of the day in percent, rounded, so a very small change shows as 0"),
+    ("moved", "VARCHAR", 1, "rose, fell or unchanged, compared with previous_close"),
+    ("volume", "BIGINT", 0, "shares traded that day"),
+    ("turnover_crore", "DECIMAL(38,2)", 0, "traded value of that day in crore rupees"),
+    ("delivery_pct", "DECIMAL(38,2)", 0, "part of the volume that was delivered, in percent"),
+    ("days_rising", "BIGINT", 1, "days in a row with a higher close, up to this day. 0 if it did not rise"),
+    ("days_falling", "BIGINT", 1, "days in a row with a lower close, up to this day"),
+    ("high_20", "DECIMAL(38,2)", 30, "highest price of the 20 trading days before this one"),
+    ("low_20", "DECIMAL(38,2)", 30, "lowest price of the 20 trading days before this one"),
+    ("average_volume_20", "BIGINT", 30, "average volume of the 20 trading days before this one"),
+    ("volume_ratio", "DECIMAL(38,2)", 30, "volume divided by average_volume_20, so 3 means three times as much as usual"),
+    ("rsi_14", "DECIMAL(38,2)", 21, "relative strength index over 14 days with simple averages, 0 to 100"),
+    ("avg_20", "DECIMAL(38,2)", 28, "average close of the last 20 trading days"),
+    ("avg_50", "DECIMAL(38,2)", 74, "average close of the last 50 trading days"),
+    ("avg_200", "DECIMAL(38,2)", 296, "average close of the last 200 trading days"),
+    ("days_above_avg_50", "BIGINT", 76, "days in a row with the close above avg_50, counted for about 220 days at most. 1 means it crossed above on this day, 0 that it is not above"),
+    ("days_avg_50_above_200", "BIGINT", 298, "days in a row with avg_50 above avg_200, counted for about 80 days at most. 1 means it crossed above on this day, 0 that it is not above"),
+    ("high_52w", "DECIMAL(38,2)", 360, "highest price of the last 365 days"),
+    ("low_52w", "DECIMAL(38,2)", 360, "lowest price of the last 365 days"),
+    ("below_high_52w_pct", "DECIMAL(38,2)", 360, "how far the close is below high_52w, in percent of it. 0 is at the high"),
+    ("change_5d_pct", "DECIMAL(38,2)", 7, "change over the last 5 trading days in percent"),
+    ("change_1m_pct", "DECIMAL(38,2)", 31, "change over the last month in percent"),
+    ("change_3m_pct", "DECIMAL(38,2)", 92, "change over the last 3 months in percent"),
+    ("change_6m_pct", "DECIMAL(38,2)", 184, "change over the last 6 months in percent"),
+    ("change_1y_pct", "DECIMAL(38,2)", 365, "change over the last year in percent"),
+    ("growth_3y_pct", "DECIMAL(38,2)", 1096, "average growth per year over the last 3 years in percent"),
+    ("growth_5y_pct", "DECIMAL(38,2)", 1827, "average growth per year over the last 5 years in percent"),
+    ("first_day", "DATE", 1, "the first day in the table, if the share was traded then"),
+    ("first_close", "DECIMAL(38,2)", 1, "closing price on first_day"),
+    ("change_since_first_day_pct", "DECIMAL(38,2)", 1, "change from first_day to the newest day in percent"),
+    ("possible_split", "DATE", 1, "last day within 13 months on which the close fell by more than 40 percent, which can be a split or a bonus issue"),
+]
+STORED = {"VARCHAR": "text", "DATE": "date", "BIGINT": "int8"}
+
+
+@dataclass(frozen=True)
+class Signals:
+    """The measures of one table with share prices, as a table of their own."""
+    name: str
+    source: object  # The Table with the daily prices.
+    columns: list  # Those that the history and the columns of the table allow.
+    missing: list
+
+    def described(self):
+        found = {"table": self.name, "rows": "one for each share", "note": f"Calculated from {self.source.name}. One row for each share traded on the newest day.",
+                 "columns": [{"name": name, "type": kind, "meaning": meaning} for name, kind, _, meaning in self.columns]}
+        return found | ({"not_possible_yet": self.missing} if self.missing else {})
+
+    def stored(self):
+        """Names and types of the columns in Postgres."""
+        return [(name, STORED.get(kind, "numeric")) for name, kind, *_ in self.columns]
+
+
+def signals_of(tables, taken):
+    """The measures that can be calculated, from the largest table with share prices. None if there is none."""
+    fitting = [t for t in tables if has_prices(t.headers, t.types)]
+    if not fitting:
+        return None
+    name = next(n for n in (NAME, *(f"{NAME}_{i}" for i in range(2, 99))) if n not in taken)
+    source = max(fitting, key=lambda t: t.remote["rows"] if t.remote else len(t.rows))
+    known, day = places(source.headers), day_column(source.headers, source.types)
+    numbers = {part for part, i in known.items() if source.types[i].startswith(NUMBERS)}
+    if source.remote:
+        ends = source.remote["ranges"].get(day)
+    else:
+        days = [row[source.headers.index(day)] for row in source.rows if row[source.headers.index(day)]]
+        ends = days and [min(days), max(days)]
+    span = (date.fromisoformat(ends[1][:10]) - date.fromisoformat(ends[0][:10])).days if ends else 10_000
+    needs = {"volume": "volume", "turnover_crore": "value", "delivery_pct": "delivery", "average_volume_20": "volume", "volume_ratio": "volume"}
+    possible = [c for c in SIGNALS if needs.get(c[0]) is None or needs[c[0]] in numbers and (c[0] != "turnover_crore" or "volume" in numbers)]
+    return Signals(name, source, [c for c in possible if c[2] <= span], [c[0] for c in possible if c[2] > span])
+
+
+def signals_sql(signals, source, cells):
+    """One query for DuckDB and Postgres alike. `source` is the quoted table, `cells` has the typed expression of each of its columns."""
+    headers, known = signals.source.headers, places(signals.source.headers)
+    numbers = [i for i, kind in enumerate(signals.source.types) if kind.startswith(NUMBERS)]
+    day = f"CAST({cells[headers.index(day_column(headers, signals.source.types))]} AS DATE)"
+
+    def number(part):
+        return f"CAST({cells[known[part]]} AS FLOAT8)" if known.get(part) in numbers else "CAST(NULL AS FLOAT8)"
+    # Bonds and the like have the same symbols in other series. An exchange with other names for its series keeps all of them.
+    stocks = ""
+    if "series" in known:
+        series = f"CAST({cells[known['series']]} AS VARCHAR)"
+        stocks = f" AND ({series} IN {STOCKS} OR NOT EXISTS (SELECT 1 FROM {source} WHERE {series} = 'EQ'))"
+    window = "OVER (PARTITION BY symbol ORDER BY day DESC"
+
+    def back(months):
+        """The last close up to so many months ago, if it is not much older."""
+        at = f"(newest - INTERVAL '{months} months')"
+        return f"(array_agg(close ORDER BY day DESC) FILTER (WHERE day <= {at} AND day > {at} - INTERVAL '10 days'))[1]"
+
+    def change(old):
+        return f"(close / nullif({old}, 0) - 1) * 100"
+
+    def growth(old, years):
+        return f"(power(close / nullif({old}, 0), 1.0 / {years}) - 1) * 100"
+    older = " OR ".join(f"(day <= newest - INTERVAL '{months} months' AND day > newest - INTERVAL '{months} months' - INTERVAL '10 days')" for months in (36, 60))
+    values = {
+        "symbol": "symbol", "day": "newest", "close": "close", "previous_close": "previous", "change_pct": change("previous"),
+        "moved": "CASE WHEN close > previous THEN 'rose' WHEN close < previous THEN 'fell' WHEN close = previous THEN 'unchanged' END", "volume": "volume",
+        # Some sources give rupees, others lakh or crore. Price times volume tells which, because it is never far from the turnover.
+        "turnover_crore": "CASE WHEN value / nullif(close * volume, 0) BETWEEN 0.3 AND 3 THEN value / 10000000 WHEN value / nullif(close * volume, 0) BETWEEN 0.000003 AND 0.00003 "
+                          "THEN value / 100 WHEN value / nullif(close * volume, 0) BETWEEN 0.00000003 AND 0.0000003 THEN value END",
+        "delivery_pct": "delivery", "days_rising": "days_rising", "days_falling": "days_falling", "high_20": "high_20", "low_20": "low_20", "average_volume_20": "volume_20",
+        "volume_ratio": "volume / nullif(volume_20, 0)", "rsi_14": "CASE WHEN fall = 0 THEN 100 ELSE 100 - 100 / (1 + rise / fall) END",
+        "avg_20": "a20", "avg_50": "a50", "avg_200": "a200", "days_above_avg_50": "days_50", "days_avg_50_above_200": "days_200", "high_52w": "high_year", "low_52w": "low_year",
+        "below_high_52w_pct": "(1 - close / nullif(high_year, 0)) * 100", "change_5d_pct": change("close_5"), "change_1m_pct": change("close_1m"), "change_3m_pct": change("close_3m"),
+        "change_6m_pct": change("close_6m"), "change_1y_pct": change("close_1y"), "growth_3y_pct": growth("close_3y", 3), "growth_5y_pct": growth("close_5y", 5),
+        "first_day": "CASE WHEN close_first IS NOT NULL THEN oldest END", "first_close": "close_first", "change_since_first_day_pct": change("close_first"), "possible_split": "possible_split",
+    }
+
+    def shown(name, kind):
+        value = values[name]
+        if kind.startswith("DECIMAL"):
+            return f"CAST(round(CAST({value} AS NUMERIC(30,8)), 2) AS NUMERIC(38,2)) AS {name}"
+        return f"CAST({f'round(CAST({value} AS NUMERIC(30,8)))' if kind == 'BIGINT' else value} AS {kind}) AS {name}"
+
+    def full(rows, first, value):
+        """Only if the share has all the days that the measure is about."""
+        return f"CASE WHEN count(*) FILTER (WHERE r BETWEEN {first} AND {first + rows - 1} AND fresh) = {rows} THEN {value} FILTER (WHERE r BETWEEN {first} AND {first + rows - 1}) END"
+    return f"""WITH bounds AS (SELECT min({day}) AS oldest, max({day}) AS newest FROM {source}),
+typed AS (SELECT CAST({cells[known["name"]]} AS VARCHAR) AS symbol, {day} AS day, {number("high")} AS high, {number("low")} AS low, {number("close")} AS close,
+  {number("previous")} AS previous, {number("volume")} AS volume, {number("value")} AS value, {number("delivery")} AS delivery FROM {source} WHERE {day} IS NOT NULL{stocks}),
+prices AS (SELECT DISTINCT ON (symbol, day) typed.*, oldest, newest FROM typed CROSS JOIN bounds
+  WHERE symbol IS NOT NULL AND close > 0 AND (day > newest - INTERVAL '{RECENT} days' OR day = oldest OR {older}) ORDER BY symbol, day, volume DESC NULLS LAST),
+ranked AS (SELECT prices.*, day > newest - INTERVAL '{RECENT} days' AS fresh, row_number() {window}) AS r,
+  CASE WHEN lead(day) {window}) > newest - INTERVAL '{RECENT} days' THEN lead(close) {window}) END AS before,
+  CASE WHEN lead(day, 49) {window}) > newest - INTERVAL '{RECENT} days' THEN avg(CAST(close AS NUMERIC(20,6))) {window} ROWS BETWEEN CURRENT ROW AND 49 FOLLOWING) END AS a50,
+  CASE WHEN lead(day, 199) {window}) > newest - INTERVAL '{RECENT} days' THEN avg(CAST(close AS NUMERIC(20,6))) {window} ROWS BETWEEN CURRENT ROW AND 199 FOLLOWING) END AS a200 FROM prices),
+measured AS (SELECT symbol, max(newest) AS newest, max(oldest) AS oldest, max(close) FILTER (WHERE r = 1) AS close, coalesce(max(previous) FILTER (WHERE r = 1), max(before) FILTER (WHERE r = 1)) AS previous,
+  max(volume) FILTER (WHERE r = 1) AS volume, max(value) FILTER (WHERE r = 1) AS value, max(delivery) FILTER (WHERE r = 1) AS delivery,
+  min(r) FILTER (WHERE before IS NULL OR close <= before) - 1 AS days_rising, min(r) FILTER (WHERE before IS NULL OR close >= before) - 1 AS days_falling,
+  {full(20, 2, "max(high)")} AS high_20, {full(20, 2, "min(low)")} AS low_20, {full(20, 2, "avg(volume)")} AS volume_20, {full(20, 1, "avg(close)")} AS a20,
+  CASE WHEN count(before) FILTER (WHERE r <= 14) = 14 THEN avg(greatest(close - before, 0)) FILTER (WHERE r <= 14) END AS rise,
+  CASE WHEN count(before) FILTER (WHERE r <= 14) = 14 THEN avg(greatest(before - close, 0)) FILTER (WHERE r <= 14) END AS fall,
+  max(a50) FILTER (WHERE r = 1) AS a50, max(a200) FILTER (WHERE r = 1) AS a200,
+  CASE WHEN count(a50) FILTER (WHERE r = 1) = 1 THEN coalesce(min(r) FILTER (WHERE close <= a50) - 1, count(a50)) END AS days_50,
+  CASE WHEN count(a200) FILTER (WHERE r = 1) = 1 THEN coalesce(min(r) FILTER (WHERE a50 <= a200) - 1, count(a200)) END AS days_200,
+  max(high) FILTER (WHERE day > newest - INTERVAL '365 days') AS high_year, min(low) FILTER (WHERE day > newest - INTERVAL '365 days') AS low_year,
+  max(close) FILTER (WHERE r = 6 AND fresh) AS close_5, {back(1)} AS close_1m, {back(3)} AS close_3m, {back(6)} AS close_6m, {back(12)} AS close_1y, {back(36)} AS close_3y, {back(60)} AS close_5y,
+  max(close) FILTER (WHERE day = oldest) AS close_first, max(day) FILTER (WHERE close < before * 0.6) AS possible_split
+  FROM ranked GROUP BY symbol HAVING max(day) = max(newest))
+SELECT {", ".join(shown(name, kind) for name, kind, *_ in signals.columns)} FROM measured"""

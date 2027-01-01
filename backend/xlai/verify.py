@@ -31,6 +31,12 @@ SEVERAL = re.compile(rf"\b(?:which|what|top|the|show|list|name)\s+(?:me\s+)?(?:t
 A_DATE = re.compile(r"\d{4}-\d\d(-\d\d.*)?")
 
 
+MONTHS = {name: i for i, name in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
+MONTH = r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
+DAY_FIRST = re.compile(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?[ -](?:of )?{MONTH}[ ,-]+(\d{{4}})\b", re.I)
+MONTH_FIRST = re.compile(rf"\b{MONTH} (\d{{1,2}})(?:st|nd|rd|th)?,? (\d{{4}})\b", re.I)
+
+
 def _mentions(question, name):
     return not name.isdigit() and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", question, re.I)
 
@@ -61,6 +67,39 @@ def crossed(sql):
             if mixed := sorted(values & wrong):
                 return f"Next to {end}({mixed[0]}), details of the same row come from {right}(…, {mixed[0]})."
     return None
+
+
+def first_of_all(sql):
+    """Where a SELECT takes the first value of everything before a day, although "before" means the last one. None if nowhere."""
+    for select in sqlglot.parse_one(sql, read="duckdb").find_all(exp.Select):
+        if not select.args.get("where"):
+            continue
+        for found in (f for shown in select.expressions for f in shown.find_all(exp.ArgMin) if f.find_ancestor(exp.Select) is select):
+            day = found.expression
+            sides = {side for condition in select.args["where"].find_all(exp.LT, exp.LTE, exp.GT, exp.GTE, exp.Between, exp.EQ, exp.In) for side in _sides(condition, day)}
+            if isinstance(day, exp.Column) and sides == {"to"}:
+                return f"{found.sql(dialect='duckdb')} is the very first value, because only the end of the days is limited. The last value before a day is {exp.ArgMax(this=found.this, expression=day).sql(dialect='duckdb')}."
+    return None
+
+
+def _sides(condition, day):
+    """Whether a condition limits the days at their start, their end, or both."""
+    left, right = (isinstance(part, exp.Column) and part.name.casefold() == day.name.casefold() for part in (condition.this, condition.args.get("expression")))
+    if left and isinstance(condition, (exp.LT, exp.LTE)) or right and isinstance(condition, (exp.GT, exp.GTE)):
+        return ["to"]
+    return ["from", "to"] if left and isinstance(condition, (exp.Between, exp.EQ, exp.In)) else ["from"] if left or right else []
+
+
+def days(text):
+    """Complete dates in free text, as year, month and day."""
+    return {(int(y), int(m), int(d)) for y, m, d in DATE.findall(text)} | {(int(y), MONTHS[m[:3].lower()], int(d)) for d, m, y in DAY_FIRST.findall(text)} \
+        | {(int(y), MONTHS[m[:3].lower()], int(d)) for m, d, y in MONTH_FIRST.findall(text)}
+
+
+def _wrong_days(answer, sources, result):
+    """Dates that are in no row. Their parts may well be: with 28 April 2023 and 1 May 2024 there, 28 April 2024 is still wrong."""
+    known = {day for cell in _cells(result) for day in days(cell[:10])}
+    return sorted(days(answer) - known - {day for source in sources for day in days(source)}) if known else []
 
 
 def numbers(text):
@@ -119,7 +158,7 @@ def check_answer(answer, question, result, passages, sql="", behind=()):
     for cell in _cells(result):
         found = numbers(cell)
         evidence.update(found)
-        if not found and len(cell) > 2:
+        if not found and len(cell) > 2 and re.search(r"\d", cell):
             text = text.replace(cell, " ")  # Identifiers such as INV-0053 or "Line 7B" are labels, not figures.
     if result:
         evidence.add(Decimal(len(result["rows"])))
@@ -128,6 +167,8 @@ def check_answer(answer, question, result, passages, sql="", behind=()):
     missing = [n for n in dict.fromkeys(numbers(text)) if not is_supported(n, evidence)]
     if missing:
         problems.append(f"Not found in the rows or pages: {', '.join(format(n, 'f') for n in missing)}.")
+    if not passages and (wrong := _wrong_days(answer, sources, result)):  # Documents write dates in too many ways.
+        problems.append(f"No row has the date {', '.join('{}-{:02}-{:02}'.format(*day) for day in wrong)}.")
     return problems
 
 

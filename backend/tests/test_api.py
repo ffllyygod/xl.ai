@@ -34,8 +34,8 @@ class Scripted:
             raise step
         return step
 
-    async def answer(self, question, evidence, sent=None):
-        self.answered_with = evidence
+    async def answer(self, question, evidence, rules="", sent=None):
+        self.answered_with, self.answer_rules = evidence, rules
         for word in self.drafts.pop(0) if self.drafts else self.words:
             yield word
         if self.fail_answer:
@@ -164,6 +164,24 @@ class GraphTests(unittest.TestCase):
         self.assertEqual(len(model.answered_with["rows"]), 50)
         self.assertEqual(model.answered_with["row_count"], 120)
         self.assertTrue(model.answered_with["truncated"])
+
+    def test_a_result_that_was_cut_has_no_exact_count(self):
+        table = read_table("n.csv", "n\n" + "\n".join(map(str, range(300))))
+        model = Scripted(query("SELECT n FROM n"), words=("More than 200 rows.",))
+        self.assertEqual(run("All", [table], model)[-2]["problems"], [])
+        self.assertEqual(model.answered_with["row_count"], "more than 200")
+
+    def test_share_prices_bring_their_rules(self):
+        prices = read_table("prices.csv", "symbol,series,day,high,low,close\n" + "\n".join(f"TCS,EQ,2026-01-{d:02},{d + 11}.50,{d + 9}.50,{d + 10}.50" for d in range(1, 6)))
+        model = Scripted(query("SELECT max(close) AS m FROM prices"), query("SELECT symbol, close, moved FROM stock_signals"))
+        events = run("What did TCS do?", [prices], model)
+        self.assertEqual(next(e for e in events if e["type"] == "rows")["rows"], [["TCS", "15.50", "rose"]])
+        self.assertIn("bonds", model.calls[1]["failures"][0]["error"])
+        self.assertIn("stock_signals", model.calls[0]["rules"])
+        self.assertIn("Never recommend", model.answer_rules)
+        other = Scripted(query('SELECT "Station" FROM stations'))
+        run("Which?", [UNRELATED], other)
+        self.assertEqual((other.calls[0]["rules"], other.answer_rules), ("", ""))
 
     def test_document_value_joins_the_table(self):
         sql = ("WITH l(s, top) AS (VALUES ('North', CAST({} AS DECIMAL(18,2)))) SELECT \"Station\", \"Temperature\", top "
