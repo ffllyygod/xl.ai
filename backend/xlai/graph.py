@@ -121,7 +121,7 @@ async def plan(state: State, runtime: Runtime[Context]):
             passages=_numbered(state["passages"]), earlier=state.get("earlier", []), searched=state["searched"],
             can_search=bool(context.search) and state["rounds"] < MAX_SEARCHES and not state["drafts"],
             can_clarify=can_clarify, definitions=context.definitions,
-            rules=market.plan_rules(signals), hint=market.reading(state["question"], signals), sent=_sent(runtime, "plan"))
+            rules=market.plan_rules(signals), hint=market.reading(state["question"], signals, [h for t in context.engine.tables for h in t.headers]), sent=_sent(runtime, "plan"))
     with _timed(runtime):
         decision = await planned(can_ask and not market.settled(state["question"], signals))
         if decision.action == "clarify" and can_ask and market.settled(decision.message, signals):  # Such as a question with a typing error.

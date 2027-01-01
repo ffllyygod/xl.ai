@@ -370,6 +370,11 @@ class RuleTests(unittest.TestCase):
             with self.subTest(question):
                 self.assertIn("never cannot_answer", market.reading(question, signals))
                 self.assertEqual("rank by change_1y_pct" in market.reading(question, signals), year)
+        for question in ("steady price and rising delivery buying", "Which stocks had a sudden jump in buying?", "price fell but buyers are stepping in", "highest delivery percentage", "signs of accumulation"):
+            self.assertIn("No table has figures about delivery", market.reading(question, signals, SIMPLE[:5]), question)
+            self.assertNotIn("No table has figures", market.reading(question, signals, [*SIMPLE, "DELIV_PER"]), question)
+        for question in ("best stocks for buying", "which stocks are worth buying", "recommend good shares"):
+            self.assertNotIn("delivery", market.reading(question, signals), question)
         for question, named in (("strong stock with high volume", True), ("good stocks near 52 week high", True), ("best momentum", True), ("best stocks", False)):
             self.assertEqual("names what counts" in market.reading(question, signals), named, question)
         for question in ("should I buy TCS?", "best time to buy RELIANCE", "which stock will be the best tomorrow?", "Is TCS a good stock?", "Show the closing price of TCS"):

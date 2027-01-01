@@ -143,8 +143,18 @@ ROLLING = re.compile(r"\b(over|in|during|within|for|since)\s+(the\s+)?(last|past
 ADVICE = re.compile(r"\b(recommend\w*|suggest\w*|buy|invest\w*|pick)\b", re.I)
 
 
-def reading(question, signals):
-    """How to take a request such as "recommend good shares", which names no measure or period. Models refuse it or take the change of one day."""
+DELIVERED = re.compile(r"\bdeliver(y|ies|ed|able)\b|\b(rising|strong\w*|steady|quiet\w*|sudden|increas\w*|weak\w*|more|jump in)\s+(\w+\s+)?buying\b|\bbuying\s+(is\s+)?(rising|support|interest|increas\w*|jump\w*)|\bbuyers\b|\baccumulat\w+", re.I)
+
+
+def reading(question, signals, headers=()):
+    """How to take a request such as "recommend good shares", which names no measure or period. Models refuse it or take the change of one day.
+
+    `headers` are the columns of all tables.
+    """
+    if signals and DELIVERED.search(question) and not any("deliv" in header.casefold() for header in headers):  # Models take the volume for it, which says something else.
+        return ("The question is about delivery, the part of the traded shares that buyers really took home, also if it only says buying. No table has figures about delivery. Choose cannot_answer. "
+                "Say in message that delivery figures are not loaded, and which part of the question can be answered without them, such as the change in price or the volume against its average. "
+                "Never use the volume as if it were delivery.")
     if not signals or not WISH.search(question) or AHEAD.search(question) or _named_shares(question, signals):
         return ""
     able = {name for name, *_ in signals.columns}
