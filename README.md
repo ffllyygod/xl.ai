@@ -110,7 +110,7 @@ Sign in at `/workspace` and add CSV, TSV, XLSX, PDF, TXT or MD files: 4 MB each,
 
 - **Which table:** it is recognised by its columns: symbol, date, high, low and close. With several, the one with the newest prices is used. Hourly prices, futures and options are left out.
 - **Measures in code, not by the model:** `stock_signals` has one row for each share with up to 35 measures, such as the change of the day, RSI, averages of 20, 50 and 200 days, breakouts, volume against the usual, 52-week high and growth per year. `backend/xlai/market.py` calculates them in DuckDB, or inside your Postgres for a large table. Tests compare them with a calculation by hand.
-- **Rules of the market:** the model gets them only when such a table is there: bonds and funds (ETFs, recognised by their ISIN or the list of the NSE) are not stocks, a 52-week high needs a year of prices, turnover is shown in crore, "today" is the newest trading day, and a split is named as a possible reason for a large fall.
+- **Rules of the market:** the model gets them only when such a table is there: bonds and funds (ETFs, recognised by their ISIN or the list of the NSE) are not stocks, a 52-week high needs a year of prices, days are compared with the adjusted close if the table has one (such as `adj_close`), turnover is shown in crore, "today" is the newest trading day, and a split is named as a possible reason for a large fall.
 - **Grows with the history:** the suggested questions are those that the prices can answer. A month allows breakouts and RSI, a year the 52-week high, three years the growth per year. What needs more history is refused, not guessed.
 - **No advice:** it does not say what to buy or what will rise.
 

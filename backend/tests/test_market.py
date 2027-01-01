@@ -158,6 +158,19 @@ class MeasureTests(unittest.TestCase):
         self.assertNotIn("split or bonus", market.answer_rules({"columns": ["symbol", "possible_split"], "rows": [["TCS", None]]}))
 
 
+    def test_adjusted_prices_are_used_where_the_table_has_them(self):
+        clean = [*walk("TCS", 300), *walk("INFY", 300)]
+        days = sorted({r[2] for r in clean})
+        for split in (days[200], days[-1]):  # Once long ago, and once on the newest day, when the previous close of the exchange is not adjusted.
+            rows = [[*r[:3], *(f"{float(v) * 2:.2f}" for v in r[3:6]), f"{float(r[6]) * 2:.2f}", str(int(r[7]) / 2), *r[8:], r[5]] if r[0] == "TCS" and r[2] < split
+                    else [*r[:6], f"{float(r[6]) * (2 if r[0] == 'TCS' and r[2] == split else 1):.2f}", *r[7:], r[5]] for r in clean]
+            for name in ("adj_close", "ADJ CLOSE", "close_adjusted"):
+                with self.subTest(split=split, name=name):
+                    self.assertEqual(measures(rows, headers=[*SIMPLE, name], kinds=[*KINDS[:7], "DOUBLE", *KINDS[8:], "DECIMAL(38,2)"]), measures(clean, kinds=[*KINDS[:7], "DOUBLE", *KINDS[8:]]))
+        self.assertIsNotNone(measures([r[:10] for r in rows])[1]["possible_split"])
+        self.assertNotIn("adjusted", market.places(["prev_close_adj", "adj_factor", "adjustment", "close"]))
+
+
     def test_a_split_is_named_also_when_percentages_arrive_as_text(self):
         self.assertIn("split or bonus", market.answer_rules({"columns": ["symbol", "change_1y_pct"], "rows": [["TCS", "-79.70"]]}))
         self.assertNotIn("split or bonus", market.answer_rules({"columns": ["symbol", "change_1y_pct"], "rows": [["TCS", "-12.00"], ["INFY", None]]}))
@@ -279,6 +292,20 @@ class RuleTests(unittest.TestCase):
         _, _, period, total = self.examples(["Ticker", "Trade Date", "High", "Low", "Close", "Volume"], [KINDS[i] for i in order], rows)
         self.assertEqual(dict((r[0], r[1]) for r in period)["TCS"], rows[0][4])
         self.assertEqual(len(total), 2)
+
+    def test_the_example_queries_use_adjusted_prices(self):
+        rows = [[*r[:3], *(f"{float(v) * 2:.2f}" for v in r[3:7]), *r[7:], r[5]] if r[2] < "2022-12-15" else [*r, r[5]] for r in [*walk("TCS", 60), *walk("BOND", 60, "GS")]]
+        days, months, period, _ = self.examples([*SIMPLE, "ADJ CLOSE"], [*KINDS, "DECIMAL(38,2)"], rows)
+        clean = [r for r in walk("TCS", 60) if r[2] < "2023-01-01"]
+        [[symbol, before, last, change, highest, *_]] = period
+        self.assertEqual((symbol, before, last), ("TCS", clean[0][5], clean[-1][5]))
+        self.assertAlmostEqual(float(highest), max(float(r[3]) for r in clean), places=2)
+        self.assertAlmostEqual(float(months[0][2]), max(float(r[3]) for r in clean), places=2)
+        with Engine([table(rows, [*SIMPLE, "ADJ CLOSE"], [*KINDS, "DECIMAL(38,2)"])]) as engine:
+            self.assertIn('lag("ADJ CLOSE")', market.plan_rules(engine.signals))
+            self.assertEqual(market.adjusted_by(engine.signals.source), "ADJ CLOSE")
+        with Engine([table(walk("TCS", 60))]) as engine:
+            self.assertNotIn("ADJUST", market.plan_rules(engine.signals))
 
     def test_the_example_queries_leave_out_the_bond_of_the_same_company(self):
         order = [SIMPLE.index(h) for h in ("symbol", "series", "day", "high", "low", "close")]
