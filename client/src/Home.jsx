@@ -19,7 +19,7 @@ const Player = lazy(async () => {
 })
 
 const faq = [
-  ['Can I use my own files?', 'Yes, in your own workspace after signing in. This is a trial, so add only invented or public files: parts of them are sent to a language model hosted by NVIDIA, which may use them to improve its products. Removing a file deletes everything that was read from it.'],
+  ['Can I use my own files?', 'Yes, in your own workspace after signing in. This is a trial, so add only invented or public files: parts of them are sent to a language model through Vercel, using only providers that agree not to keep the text or train on it. Removing a file deletes everything that was read from it.'],
   ['Who does the arithmetic?', 'The database. A language model writes a read-only query, the database runs it over every row, and the model describes the result.'],
   ['What does the language model receive?', 'Column names, short category lists, up to 50 result rows and the pages that were found. Every answer has a tab that shows the exact text.'],
   ['What data is in the demo?', 'Invented supplier invoices for 2026, six invented contracts and a purchasing policy. No real company, person or price appears in them.'],

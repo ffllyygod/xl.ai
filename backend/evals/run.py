@@ -100,7 +100,7 @@ def git(*words):
 async def main(rounds, only, alone, resume):
     model, url = Model.from_env(), os.getenv("DATABASE_URL")
     if not model or not url:
-        sys.exit("Set LLM_API_KEY and DATABASE_URL first.")
+        sys.exit("Set DATABASE_URL and a model first. See .env.example.")
     if "neon.tech" in url:
         sys.exit("Use a local database. This run writes a workspace.")
     if git("status", "--porcelain", "--", "xlai", "evals/cases.py", "evals/grade.py"):

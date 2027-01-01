@@ -60,6 +60,12 @@ PLAN = """Some of these tables hold daily share prices from an Indian stock exch
 ANSWER = """The rows come from daily share prices of an Indian stock exchange. More rules:
 - Prices are in rupees: write "1,250.50 rupees", without a sentence about it. Name the trading day or the period of the figures once.
 - These rows come from a table, not from a document, so never write a number in square brackets such as [1].
+- The table stock_signals holds one row per share, about its newest trading day. So its rows and counts are about that day, also when the
+  query does not filter by day.
+- If the question asks for a number of shares up to 10 and that many rows are here, name all of them, each on its own line with the one
+  figure it is ranked by. The limits of 3 items and 90 words do not apply then.
+- Write for someone who knows shares, not databases: "14-day RSI", "volume against the 20-day average". Never mention the query, a filter,
+  a table, or a column name such as days_rising or rsi_14. If truncated is false, all rows are here, so never say that there may be more.
 - Never recommend to buy, sell or hold, and never say what a price will do."""
 SPLIT = """
 - The price of a share in these rows once fell so much that a split or bonus issue can be the reason, and these prices may not be

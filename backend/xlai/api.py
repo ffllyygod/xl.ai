@@ -31,7 +31,7 @@ from .documents import read_pages
 from .graph import Context, ask, build, is_new, remember
 from .files import read_file
 from .limits import MemoryCounter, anonymous, connection_rules, lookup_rules, question_rules, refusal, upload_rules, view_rules
-from .llm import Model, ModelUnavailable
+from .llm import Model, ModelUnavailable, VercelToken
 from .store import MAX_CONNECTIONS, MAX_FILES, MAX_WORKSPACE_BYTES, SharedCounter, Store, WorkspaceFull, pool
 from .tables import MAX_BYTES, Engine, QueryFailed, Table, read_table
 from .suggest import has_share_prices, questions
@@ -215,6 +215,7 @@ def create_app(model=None, counter=None, database=None, login=None):
             await services.pool.close()
 
     app = FastAPI(title="xl.ai", lifespan=running, docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(VercelToken)
     model = model or Model.from_env()
     database = database or os.getenv("DATABASE_URL")
     login = login or _login()

@@ -327,7 +327,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(events[-1]["type"], "error")
 
     def test_without_a_model_every_suggestion_still_works(self):
-        with patch.dict(os.environ, {"LLM_API_KEY": ""}):
+        with patch.dict(os.environ, {name: "" for name in ("LLM_BASE_URL", "AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN", "VERCEL")}):
             client = TestClient(create_app())
         for question in client.get("/api/demo").json()["questions"]:
             self.assertIn('"mode":"exact"', client.post("/api/ask", json={"question": question}).text.replace(" ", ""))
@@ -361,3 +361,13 @@ class LimitTests(unittest.TestCase):
             demo = [await refusal(counter, question_rules(visitor=f"v{i}")) for i in range(40)]
             return demo.count(None), await refusal(counter, question_rules(member=Member("user_a", "org_a", False)))
         self.assertEqual(asyncio.run(crowd()), (8, None))
+
+    def test_a_busy_demo_day_leaves_questions_for_members(self):
+        async def day():
+            now = [0.0]
+            counter, allowed = MemoryCounter(clock=lambda: now[0]), 0
+            for i in range(300):
+                now[0] += 60
+                allowed += await refusal(counter, question_rules(visitor=f"v{i}")) is None
+            return allowed, await refusal(counter, question_rules(member=Member("user_a", "org_a", False)))
+        self.assertEqual(asyncio.run(day()), (200, None))

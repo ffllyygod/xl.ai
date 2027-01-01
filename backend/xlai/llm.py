@@ -1,4 +1,4 @@
-"""Model access. Any OpenAI-compatible provider works; configuration comes from the environment."""
+"""Model access through Vercel AI Gateway, or any other OpenAI-compatible provider. Configuration comes from the environment."""
 import asyncio
 import json
 import logging
@@ -19,6 +19,27 @@ log = logging.getLogger("xlai")
 
 
 CALLS = ContextVar("calls", default=None)
+
+GATEWAY = "https://ai-gateway.vercel.sh/v1"
+# Only providers that neither keep the text nor train on it. Caching makes the long, unchanging rules cheaper.
+GATEWAY_OPTIONS = {"providerOptions": {"gateway": {"zeroDataRetention": True, "disallowPromptTraining": True, "caching": "auto"}}}
+VERCEL_TOKEN = ContextVar("vercel_token", default=None)
+
+
+class VercelToken:
+    """Keeps the token that Vercel adds to each request. It expires within hours, so it is never kept for longer than that request."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            VERCEL_TOKEN.set(next((value.decode("latin-1") for name, value in scope["headers"] if name == b"x-vercel-oidc-token"), None))
+        await self.app(scope, receive, send)
+
+
+async def gateway_key():
+    return os.getenv("AI_GATEWAY_API_KEY") or VERCEL_TOKEN.get() or os.getenv("VERCEL_OIDC_TOKEN") or "missing"
 
 
 @contextmanager
@@ -165,17 +186,23 @@ class Model:
 
     @classmethod
     def from_env(cls):
-        key = os.getenv("LLM_API_KEY")
-        if not key:
-            return None
-        name = os.getenv("LLM_MODEL") or "nvidia/nemotron-3.5-super-vl-120b-a12b"
-        # A stall belongs to one request, so by default the second attempt goes to the same model.
-        names = [name, os.getenv("LLM_FALLBACK_MODEL") or name]
+        name, second = os.getenv("LLM_MODEL"), os.getenv("LLM_FALLBACK_MODEL")
+        if url := os.getenv("LLM_BASE_URL"):
+            key, extra = os.getenv("LLM_API_KEY"), json.loads(os.getenv("LLM_EXTRA_BODY") or "null")
+            if not key or not name:
+                return None
+            # A stall belongs to one request, so by default the second attempt goes to the same model.
+            names = [name, second or name]
+        else:
+            if not any(map(os.getenv, ("AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN", "VERCEL"))):
+                return None
+            url, key, extra = GATEWAY, gateway_key, GATEWAY_OPTIONS
+            names = [name or "anthropic/claude-haiku-5.5", second or "anthropic/claude-sonnet-5.6"]
         return cls(*(ChatOpenAI(
             api_key=key,
-            base_url=os.getenv("LLM_BASE_URL", "https://integrate.api.nvidia.com/v1"),
+            base_url=url,
             model=name,
-            extra_body=json.loads(os.getenv("LLM_EXTRA_BODY") or "null"),
+            extra_body=extra,
             temperature=0, timeout=30, max_retries=0, use_responses_api=False,
             stream_usage=True, callbacks=[Tokens()],
         ) for name in names))

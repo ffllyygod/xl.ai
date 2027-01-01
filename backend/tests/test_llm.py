@@ -1,12 +1,14 @@
 import asyncio
+import os
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from langgraph.checkpoint.memory import InMemorySaver
 
 from test_api import UNRELATED, query, turn
 from xlai.graph import build
-from xlai.llm import Model, ModelUnavailable, Plan
+from xlai.llm import GATEWAY, Model, ModelUnavailable, Plan, VercelToken, gateway_key
 
 
 class Chat:
@@ -31,6 +33,44 @@ class Chat:
         if self.reply is None:
             await asyncio.sleep(60)
         return self.reply
+
+
+class SettingsTests(unittest.TestCase):
+    def made(self, **settings):
+        with patch.dict(os.environ, settings, clear=True):
+            return Model.from_env()
+
+    def test_vercel_needs_no_key_and_asks_for_no_training_and_no_retention(self):
+        model = self.made(VERCEL="1", LLM_API_KEY="of another provider", LLM_EXTRA_BODY='{"theirs": 1}')
+        self.assertEqual([chat.openai_api_base for chat in model.chats], [GATEWAY] * 2)
+        self.assertEqual(len({chat.model_name for chat in model.chats}), 2)
+        for chat in model.chats:
+            self.assertEqual(set(chat.extra_body), {"providerOptions"})
+            asked = chat.extra_body["providerOptions"]["gateway"]
+            self.assertTrue(asked["zeroDataRetention"] and asked["disallowPromptTraining"])
+
+    def test_another_provider_gets_its_own_key_and_nothing_of_the_gateway(self):
+        model = self.made(VERCEL="1", LLM_BASE_URL="https://models.example/v1", LLM_API_KEY="k", LLM_MODEL="m", LLM_EXTRA_BODY='{"theirs": 1}')
+        self.assertEqual([(c.openai_api_base, c.model_name, c.extra_body) for c in model.chats], [("https://models.example/v1", "m", {"theirs": 1})] * 2)
+        self.assertIsNone(self.made(LLM_BASE_URL="https://models.example/v1", LLM_MODEL="m"))
+
+    def test_without_settings_there_is_no_model(self):
+        self.assertIsNone(self.made())
+
+    def test_each_request_uses_its_own_token(self):
+        async def asks(token):
+            seen = []
+            async def app(*_):
+                await asyncio.sleep(0)
+                seen.append(await asyncio.create_task(gateway_key()))
+            headers = [(b"x-vercel-oidc-token", token)] if token else []
+            await VercelToken(app)({"type": "http", "headers": headers}, None, None)
+            return seen[0]
+
+        async def together():
+            return await asyncio.gather(asks(b"one"), asks(b"two"), asks(None))
+        with patch.dict(os.environ, {"VERCEL_OIDC_TOKEN": "local"}, clear=True):
+            self.assertEqual(asyncio.run(together()), ["one", "two", "local"])
 
 
 class Quick(Model):
