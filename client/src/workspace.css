@@ -248,6 +248,11 @@ height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);background:var(
 .files .notice [role=status]{margin-top:16px;font-weight:550}
 .databases{display:grid;gap:16px}
 .databases .offer,.databases .row{display:flex;align-items:center;gap:18px;color:var(--quiet);font-size:14px}
+.databases .sync{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--grid);border-radius:9px;padding:7px 13px;background:#fff;font-size:14px;font-weight:550}
+.databases .sync svg{color:inherit}
+.databases .sync:hover:not(:disabled){border-color:var(--find-ink);color:var(--find-ink)}
+.databases .found{font-size:15px;font-weight:550}
+.databases .found li{border:0;padding:3px 0}
 .databases h2{font-size:19px;font-weight:550;letter-spacing:-.02em}
 .databases form{border:1px solid var(--grid);border-radius:10px;padding:18px;background:#fff}
 .databases .parts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;width:100%}

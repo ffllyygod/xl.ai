@@ -6,7 +6,7 @@ import { chartOf, compact, ticks } from '../src/lib/chart.js'
 import { summary } from '../src/lib/sent.js'
 import { ask, createEventParser } from '../src/lib/events.js'
 import { setup } from '../src/lib/connect.js'
-import { about, addressOf, carry, chosen, groups, summary as sourcesUsed, without } from '../src/lib/sources.js'
+import { about, addressOf, carry, chosen, groups, summary as sourcesUsed, synced, without } from '../src/lib/sources.js'
 import { described, seconds, timeline } from '../src/lib/trace.js'
 import { apply, begin } from '../src/lib/turn.js'
 import { asked, drawing, firstMeasure, groupings, open as openGroup, position, sortBy, start, untouched } from '../src/lib/view.js'
@@ -219,6 +219,15 @@ test('a source that was replaced stays left out, and a removal never brings one 
   assert.deepEqual([...carry(new Set(['b1']), [a, b], [a, { ...b, id: 'b2' }, c])], ['b2'])
   assert.deepEqual([...carry(new Set(['b1']), [a, b], [b])], ['b1'])
   assert.deepEqual([...carry(new Set(['b1']), [a, b], [a])], [])
+})
+
+test('a sync says what it found in each table', () => {
+  assert.deepEqual(synced({ gone: [], tables: [
+    { name: 'prices', rows: 61234, added: 2310, newest: '2027-01-01' }, { name: 'rates', rows: 1, added: -2, newest: null },
+    { name: 'orders', rows: 20, added: 0, newest: '2026-02-10' }, { name: 'equity_daily', about: 749105, newest: '2027-01-01' }] }), [
+    'prices: 61,234 rows, 2,310 more than before, newest day 1 January 2027', 'rates: 1 row, 2 fewer than before',
+    'orders: 20 rows, newest day 10 February 2026', 'equity_daily: about 749,105 rows, newest day 1 January 2027'])
+  assert.match(synced({ tables: [], gone: ['old'] })[0], /^Not found anymore: old\./)
 })
 
 test('a database address survives any password', () => {
