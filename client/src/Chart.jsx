@@ -44,7 +44,7 @@ function Line({ points, values, onCell, name }) {
   const x = i => SPACE.left + (points[i].at - begin) / (finish - begin || 1) * (width - SPACE.left - SPACE.right)
   const y = value => SPACE.top + (top - value) / (top - bottom || 1) * (height - SPACE.top - SPACE.bottom)
   const peak = values.indexOf(high)
-  const every = Math.ceil(points.length / Math.max(2, Math.floor((width - SPACE.left - SPACE.right) / 92)))
+  const every = Math.ceil(points.length / Math.max(2, Math.floor((width - SPACE.left - SPACE.right) / (points[0].text.length > 9 ? 124 : 92))))
   const largest = Math.max(Math.abs(bottom), Math.abs(top))
 
   const follow = event => {
@@ -54,7 +54,7 @@ function Line({ points, values, onCell, name }) {
   const press = event => {
     const move = { ArrowLeft: -1, ArrowRight: 1 }[event.key]
     if (move) setAt(i => Math.min(points.length - 1, Math.max(0, i === null ? (move > 0 ? 0 : points.length - 1) : i + move)))
-    else if (event.key === 'Enter' && at !== null) onCell(points[at].row)
+    else if (event.key === 'Enter' && at !== null) onCell?.(points[at].row)
     else return
     event.preventDefault()
   }
@@ -63,7 +63,7 @@ function Line({ points, values, onCell, name }) {
   const side = i => x(i) > width - 90 ? 'end' : x(i) < SPACE.left + 40 ? 'start' : 'middle'
 
   return <div ref={box} className="line" tabIndex={0} role="group" aria-label={`${name}, ${points.length} points. Use the left and right arrow keys to read them.`}
-    onPointerMove={follow} onPointerDown={follow} onPointerLeave={() => setAt(null)} onBlur={() => setAt(null)} onKeyDown={press} onClick={() => at !== null && onCell(points[at].row)}>
+    onPointerMove={follow} onPointerDown={follow} onPointerLeave={() => setAt(null)} onBlur={() => setAt(null)} onKeyDown={press} onClick={() => at !== null && onCell?.(points[at].row)}>
     <svg width={width} height={height} aria-hidden="true">
       {marks.map(mark => <g key={mark}><line className="rule" x1={SPACE.left} x2={width - SPACE.right} y1={y(mark)} y2={y(mark)}/>
         <text x={SPACE.left - 10} y={y(mark) + 4} textAnchor="end">{compact(mark, largest)}</text></g>)}

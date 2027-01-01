@@ -1,7 +1,9 @@
 """Reads tables from a customer's own Postgres database, live for every question.
 
-The database only ever receives the fixed queries in this file, inside a read-only transaction. SQL written by the model
-runs in DuckDB on the rows that were read, as it does for uploaded files.
+The database only ever receives queries that this program puts together itself, inside a read-only transaction. SQL written
+by the model runs in DuckDB on the rows that were read, as it does for uploaded files.
+
+A table with more rows than can be read for every question is only sampled here. large.py then reads what a query needs.
 
 Anybody can give the address of a server that answers whatever it likes. So connections are made in a process of its own
 with a hard memory limit, and all reading shares one budget of memory.
@@ -16,8 +18,8 @@ import re
 import socket
 import sys
 from collections import deque
-from contextlib import asynccontextmanager
-from dataclasses import asdict, dataclass, field
+from contextlib import aclosing, asynccontextmanager
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, timedelta
 from decimal import ROUND_HALF_EVEN, Context, Decimal
 
@@ -38,6 +40,8 @@ PIECE = 2000  # Rows handed over at a time. Taking a large answer apart in one g
 ALL_SIZE = 300_000_000  # The same for all questions of this server together.
 MEMORY = 512 * 1024 * 1024  # Hard limit of the reading process, on top of its libraries.
 WAIT = 20
+SAMPLE = 2000  # Rows of a large table that are looked at to describe it.
+COUNT_SECONDS = 6
 MAX_CELL = 1000
 MAX_LISTED = 500
 CONNECT_SECONDS, STATEMENT_SECONDS, SECONDS = 8, 15, 25
@@ -166,7 +170,7 @@ class Memory:
 
 # ---- Connecting ----
 
-def _local_allowed():
+def local_allowed():
     """For development only. On a hosted server this would open its private network to everybody."""
     return os.getenv("ALLOW_LOCAL_DATABASES") == "1" and not os.getenv("VERCEL")
 
@@ -198,7 +202,8 @@ def _why(error):
     return "The database could not be reached. Check the address, and that it accepts connections from the internet."
 
 
-async def _connect(target, verified, local):
+async def settings_for(target, verified, local):
+    """Everything the driver needs to connect, after checking where the address leads."""
     # Settings that are left out would come from this server's environment, such as PGPASSWORD or PGOPTIONS.
     settings = {"host": target.host, "port": target.port, "user": target.user, "password": target.password, "dbname": target.database,
                 "connect_timeout": CONNECT_SECONDS, "options": "", "client_encoding": "utf8", "application_name": "xl.ai", "gssencmode": "disable", "target_session_attrs": "any"}
@@ -207,18 +212,32 @@ async def _connect(target, verified, local):
     else:
         settings |= {"hostaddr": await _public_address(target.host), "sslmode": "verify-full" if verified else "require",
                      "sslrootcert": certifi.where() if verified else "", "sslcert": "", "sslkey": "", "require_auth": "scram-sha-256"}
+    return settings | {"prepare_threshold": None}
+
+
+def refused(error, verified):
+    """The failure of a connection attempt, in words for the user."""
+    if verified and "certificate" in str(error).lower():
+        return Unproven("This server could not prove its name with a public certificate.")
+    return ConnectionFailed(_why(error))
+
+
+async def _connect(target, verified, local):
+    settings = await settings_for(target, verified, local)
     try:
-        db = await psycopg.AsyncConnection.connect(**settings, prepare_threshold=None)
+        db = await psycopg.AsyncConnection.connect(**settings)
     except (psycopg.Error, OSError, UnicodeError) as error:
-        if verified and "certificate" in str(error).lower():
-            raise Unproven("This server could not prove its name with a public certificate.") from None
-        raise ConnectionFailed(_why(error)) from None
+        raise refused(error, verified) from None
     await db.set_isolation_level(psycopg.IsolationLevel.REPEATABLE_READ)  # All tables as of the same moment.
     await db.set_read_only(True)
     return db
 
 
-class _Reading:
+def session(seconds):
+    return f"SET LOCAL statement_timeout = '{seconds}s'", "SET LOCAL lock_timeout = '3s'", "SET LOCAL datestyle = 'ISO, YMD'"
+
+
+class Reading:
     """One read-only transaction. Turns every failure into a message for the user."""
 
     def __init__(self, target, verified, local=False):
@@ -227,9 +246,8 @@ class _Reading:
     async def __aenter__(self):
         self.db = await _connect(*self.given)
         try:
-            await self.db.execute(f"SET LOCAL statement_timeout = '{STATEMENT_SECONDS}s'")
-            await self.db.execute("SET LOCAL lock_timeout = '3s'")
-            await self.db.execute("SET LOCAL datestyle = 'ISO, YMD'")
+            for setting in session(STATEMENT_SECONDS):
+                await self.db.execute(setting)
         except BaseException:
             await self.db.close()
             raise
@@ -239,7 +257,7 @@ class _Reading:
         await self.db.close()  # Without a commit. There is nothing to keep.
 
 
-def _told(error):
+def told(error):
     """What the user may know about a failure."""
     if isinstance(error, ConnectionFailed):
         return str(error)
@@ -247,6 +265,8 @@ def _told(error):
         return "This database user may no longer read one of the tables."
     if isinstance(error, (TimeoutError, psycopg.errors.QueryCanceled)):
         return SLOW
+    if isinstance(error, psycopg.DataError):  # Such as 31-Feb-2026 in a text column.
+        return "Some dates or numbers of this table cannot be read."
     if isinstance(error, MemoryError):
         return LARGE
     if isinstance(error, UnicodeError):
@@ -281,14 +301,15 @@ NUMBERS, FLOATS = {"int2", "int4", "int8", "numeric", "money"}, {"float4", "floa
 
 async def _look(target, verified, local=False):
     """List the readable tables. Raises Unproven for a server without a public certificate. Only a person may then decide to go on."""
-    async with _Reading(target, verified, local) as db:
+    async with Reading(target, verified, local) as db:
         rows = await (await db.execute(LISTED, (MAX_LISTED,))).fetchall()
     tables = [{"schema": s, "name": n, "view": view, "rows": rows if rows >= 0 else None} for s, n, view, rows, _ in rows[:MAX_LISTED]
               if max(len(s), len(n)) <= 63]
     return {"tables": tables, "can_write": any(row[-1] for row in rows), "verified": verified}
 
 
-def _cell(name, kind):
+def cell(name, kind):
+    """The query part that reads one column as text."""
     column = sql.Identifier(name)
     if kind == "money":
         return sql.SQL("{}::numeric::text").format(column)
@@ -370,10 +391,85 @@ def short_name(schema, name):
     return table_name(name.replace(".", "_") if schema == "public" else f"{schema}_{name}".replace(".", "_"))
 
 
+class _TooLarge(Exception):
+    """The table does not fit, so it is sampled instead."""
+
+
+PLACE = """
+    SELECT c.relkind IN ('r', 'p', 'm') AND c.reltuples > 0, greatest(c.reltuples, 0)::bigint
+    FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = %s AND c.relname = %s
+"""
+
+
+async def _rows(db, query, room, most=MAX_ROWS):
+    """The rows of a query as text. Takes their size from the room."""
+    rows = []
+    async with db.cursor() as cursor, aclosing(cursor.stream(query)) as stream:
+        async for row in stream:
+            cells = ["" if value is None else value for value in row]
+            room[0] -= sum(sys.getsizeof(cell) for cell in cells if cell) + SLOT * len(cells)  # All blank cells are one object.
+            rows.append(cells)
+            if len(rows) > most or room[0] < 0:
+                raise _TooLarge
+    return rows
+
+
+async def _sample(db, item, columns, connection, label, room):
+    """Describe a large table: some of its rows, how many there are, and from when to when its dates go."""
+    place = sql.Identifier(item["schema"], item["table"])
+    shown = sql.SQL(", ").join(cell(*column) for column in columns)
+    countable, about = await (await db.execute(PLACE, (item["schema"], item["table"]))).fetchone()
+    rows = []
+    if countable and about > 2 * SAMPLE:  # From pages all over the table. The first rows may all be about one day.
+        query = sql.SQL("SELECT {} FROM {} TABLESAMPLE SYSTEM ({}) LIMIT {}").format(shown, place, sql.Literal(round(min(100, 150 * SAMPLE / about), 6)), sql.Literal(SAMPLE))
+        rows = await _rows(db, query, room)
+    if not rows:
+        rows = await _rows(db, sql.SQL("SELECT {} FROM {} LIMIT {}").format(shown, place, sql.Literal(SAMPLE)), room)
+    table = _table(item["name"], connection, label, [c[0].strip() for c in columns], [c[1] for c in columns], rows)
+    days = [(i, name, kind) for i, (name, kind) in enumerate(columns) if kind in ("date", "timestamp", "timestamptz") and table.types[i] != "VARCHAR"]
+    total, ranges = max(about, item.get("rows") or 0, MAX_ROWS + 1), {}
+    try:
+        async with db.transaction():
+            await db.execute(f"SET LOCAL statement_timeout = '{COUNT_SECONDS}s'")
+            ends = [sql.SQL("({}({}){})::text").format(sql.SQL(end), sql.Identifier(name), sql.SQL(" AT TIME ZONE 'UTC'" if kind == "timestamptz" else ""))
+                    for _, name, kind in days for end in ("min", "max")]
+            total, *found = await (await db.execute(sql.SQL("SELECT {} FROM {}").format(sql.SQL(", ").join([sql.SQL("count(*)"), *ends]), place))).fetchone()
+        for (i, name, kind), low, high in zip(days, found[::2], found[1::2]):
+            kept, values = _typed(kind, [low or "", high or ""])
+            if low and kept == table.types[i]:
+                ranges[name.strip()] = values
+    except psycopg.errors.QueryCanceled:
+        pass  # The estimate has to do.
+    await db.execute(f"SET LOCAL statement_timeout = '{STATEMENT_SECONDS}s'")
+    return replace(table, remote={"schema": item["schema"], "table": item["table"], "rows": total, "ranges": ranges, "columns": columns})
+
+
+async def _either(db, item, columns, connection, label, room):
+    """All rows of a table, or a sample if there are too many."""
+    left = room[0]
+    try:
+        if (item.get("rows") or 0) > MAX_ROWS:  # It was large before, so it is not read up to the limit first.
+            sample = await _sample(db, item, columns, connection, label, room)
+            if sample.remote["rows"] > MAX_ROWS:
+                return sample
+        query = sql.SQL("SELECT {} FROM {} LIMIT {}").format(
+            sql.SQL(", ").join(cell(*column) for column in columns), sql.Identifier(item["schema"], item["table"]), sql.Literal(MAX_ROWS + 1))
+        try:
+            async with db.transaction():  # Giving up cancels the query, which would end the whole transaction.
+                rows = await _rows(db, query, room)
+            return _table(item["name"], connection, label, [c[0].strip() for c in columns], [c[1] for c in columns], rows)
+        except _TooLarge:
+            room[0] = left
+            return await _sample(db, item, columns, connection, label, room)
+    except _TooLarge:
+        raise ConnectionFailed(f"These tables hold too much to read at once. It ran out at {label}. Choose fewer tables.") from None
+
+
 async def _read(target, verified, connection, wanted, room, local=False):
-    """Read tables completely. `wanted` holds dicts with schema, table and the name to use in queries. `room` is a list with the size that is left."""
+    """Read tables, completely if they are small enough. `wanted` holds dicts with schema, table, the name to use in queries, and
+    the number of rows if it is known. `room` is a list with the size that is left."""
     found = []
-    async with _Reading(target, verified, local) as db:
+    async with Reading(target, verified, local) as db:
         for item in wanted:
             label = full_name(item["schema"], item["table"])
             columns, seen = [], set()
@@ -385,19 +481,7 @@ async def _read(target, verified, connection, wanted, room, local=False):
                 raise ConnectionFailed(f"The table {label} is no longer there. Choose the tables of this database again.")
             if len(columns) > 200:
                 raise ConnectionFailed(f"{label} has more than 200 columns. Make a view with the ones you need and choose that.")
-            query = sql.SQL("SELECT {} FROM {} LIMIT {}").format(
-                sql.SQL(", ").join(_cell(*column) for column in columns), sql.Identifier(item["schema"], item["table"]), sql.Literal(MAX_ROWS + 1))
-            rows = []
-            async with db.cursor() as cursor:
-                async for row in cursor.stream(query):
-                    cells = ["" if value is None else value for value in row]
-                    room[0] -= sum(sys.getsizeof(cell) for cell in cells if cell) + SLOT * len(cells)  # All blank cells are one object.
-                    rows.append(cells)
-                    if len(rows) > MAX_ROWS:
-                        raise ConnectionFailed(f"{label} has more than {MAX_ROWS:,} rows. Make a view with the rows you need, such as the last year, and choose that.")
-                    if room[0] < 0:
-                        raise ConnectionFailed(f"These tables hold too much to read at once. It ran out at {label}. Choose fewer tables.")
-            found.append(_table(item["name"], connection, label, [c[0].strip() for c in columns], [c[1] for c in columns], rows))
+            found.append(await _either(db, item, columns, connection, label, room))
     return found
 
 
@@ -405,7 +489,7 @@ async def _read(target, verified, connection, wanted, room, local=False):
 
 async def _order(order):
     """Have the reading process do something. Its answer is taken apart in a thread, because it can be large."""
-    order["local"] = _local_allowed()
+    order["local"] = local_allowed()
     try:
         said = await apart.process(__name__, json.dumps(order).encode(), SECONDS + 5)
     except TimeoutError:
@@ -450,7 +534,7 @@ async def _obey(order):
     for one in work:
         error = one.exception() if one.done() else TimeoutError()
         if error:
-            parts.append({"failed": _told(error), "unproven": isinstance(error, Unproven)})
+            parts.append({"failed": told(error), "unproven": isinstance(error, Unproven)})
         else:
             parts.append(one.result())
     if "look" in order:

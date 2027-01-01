@@ -1,0 +1,364 @@
+"""Answers a query about tables that are too large to read for every question.
+
+Only the columns that the query names are read, and only the days and names it asks for where that is easy to tell. They
+go into a file, from there into DuckDB, and the query runs on them as it does on everything else. All of this happens in a
+process of its own with hard limits, one at a time.
+
+The column types of a large table come from a sample. So every value that was read is checked against its type, and a
+column with other values is reported instead of being calculated with.
+"""
+import asyncio
+import json
+import os
+import sys
+from dataclasses import asdict, replace
+from datetime import date, datetime, timedelta
+
+import duckdb
+import psycopg
+import sqlglot
+from psycopg import sql as pg
+from sqlglot import exp
+
+from . import apart
+from .databases import MAX_CELL, SLOW, WRITTEN, ConnectionFailed, Target, cell, local_allowed, refused, session, settings_for, told
+from .guard import SqlRejected, check
+from .tables import Engine, QueryFailed, Table, quote, text
+
+MAX_READ_ROWS = 5_000_000
+MAX_READ_BYTES = 200_000_000  # The server's disk for temporary files holds 512 MB.
+MEMORY = 1100 * 1024 * 1024
+READ_SECONDS, QUERY_SECONDS, SECONDS = 40, 15, 75
+TURN_SECONDS = 35  # How long a question waits while another one reads.
+SPACE = " \t\n\r\v\f"
+TOO_MUCH = ("This question needs more rows of {} than can be read at once, which is {:,}. Ask about a shorter period, such as the last year, or about fewer names.")
+TOO_BIG = "This question needs more data from {} than can be read at once. Ask about fewer columns or a shorter period."
+turn = asyncio.Semaphore(1)
+
+
+class Retyped(QueryFailed):
+    """The query was written for types that turned out to be wrong."""
+
+
+# ---- What a query needs ----
+
+def columns_of(tree, headers):
+    """The columns to read. Every name in the query counts, whatever it refers to, so none can be missed."""
+    everything = any(not isinstance(star.parent, exp.Count) for star in tree.find_all(exp.Star)) \
+        or any((join.args.get("method") or "").upper() == "NATURAL" for join in tree.find_all(exp.Join)) \
+        or any(alias.args.get("columns") and isinstance(alias.parent, exp.Table) for alias in tree.find_all(exp.TableAlias))
+    names = {identifier.name.casefold() for identifier in tree.find_all(exp.Identifier)}
+    return [h for h in headers if everything or h.casefold() in names] or headers[:1]
+
+
+def _all_of(condition):
+    condition = condition.unnest()
+    return [*_all_of(condition.left), *_all_of(condition.right)] if isinstance(condition, exp.And) else [condition]
+
+
+def _moment(node):
+    """The date and time that an expression without columns stands for, or None."""
+    if node.find(exp.Column, exp.Query, exp.Placeholder, exp.Parameter):
+        return None
+    with duckdb.connect(":memory:", config={"enable_external_access": "false", "memory_limit": "64MB", "threads": 1}) as db:
+        try:
+            return db.execute(f"SELECT CAST(({node.sql(dialect='duckdb')}) AS TIMESTAMP)").fetchone()[0]
+        except duckdb.Error:
+            return None
+
+
+def _end(query, table):
+    """For SELECT max(day) FROM the table and nothing more: "from" and the last day, as it was a moment ago. For min, "to" and the first."""
+    query = query.unnest()
+    if not isinstance(query, exp.Select) or len(query.expressions) != 1 or any(query.args.get(part) for part in ("where", "group", "having", "joins", "laterals", "qualify", "limit", "offset", "with", "with_")):
+        return None
+    shown, source = query.expressions[0].unalias(), query.find(exp.Table)
+    if type(shown) not in (exp.Max, exp.Min) or shown.expressions or not isinstance(shown.this, exp.Column) or not source or source.name.casefold() != table.name.casefold():
+        return None
+    ends = {h.casefold(): days for h, days in table.remote["ranges"].items()}.get(shown.this.name.casefold())
+    return ends and (("from", datetime.fromisoformat(ends[1])) if type(shown) is exp.Max else ("to", datetime.fromisoformat(ends[0])))
+
+
+FLIPPED = {exp.GT: exp.LT, exp.GTE: exp.LTE, exp.LT: exp.GT, exp.LTE: exp.GTE, exp.EQ: exp.EQ}
+
+
+def _named_ends(select, table):
+    """First and last days under a name of their own, as in WITH latest AS (SELECT max(day) AS d FROM prices). By the alias used here."""
+    parts = {cte.alias.casefold(): cte.this for cte in select.root().find_all(exp.CTE)}
+    found = {}
+    for source in [select.args.get("from_") or select.args.get("from"), *(select.args.get("joins") or [])]:
+        query = source and (parts.get(source.this.name.casefold()) if isinstance(source.this, exp.Table) else source.this if isinstance(source.this, exp.Subquery) else None)
+        if query is not None and (end := _end(query, table)):
+            found[source.this.alias_or_name.casefold(), query.unnest().expressions[0].alias_or_name.casefold()] = end
+    return found
+
+
+def _limits(condition):
+    """A condition as (column, "from" or "to" or "in", value), as far as it is a plain comparison."""
+    kind, this = type(condition), condition.this
+    if kind is exp.Between:
+        return [(this, "from", condition.args["low"]), (this, "to", condition.args["high"])]
+    if kind is exp.In:
+        return [(this, "in", condition.expressions)] if condition.expressions else []
+    if kind not in FLIPPED:
+        return []
+    other = condition.expression
+    return [limit for column, kind, value in ((this, kind, other), (other, FLIPPED[kind], this)) for limit in (
+            *([(column, "from", value)] if kind in (exp.GT, exp.GTE, exp.EQ) else []), *([(column, "to", value)] if kind in (exp.LT, exp.LTE, exp.EQ) else []),
+            *([(column, "in", [value])] if kind is exp.EQ else []))]
+
+
+def _edge(kind, name, stored, side, moment):
+    """Keep the rows from or up to a moment."""
+    if kind not in ("DATE", "TIMESTAMP") or stored not in ("date", "timestamp", "timestamptz") or not date(1000, 1, 1) < moment.date() < date(9000, 1, 1):
+        return []
+    # Two days of room, so that no time zone matters. The query itself still applies the exact limit.
+    day = moment.date() + timedelta(days=-2 if side == "from" else 2)
+    edge = day.isoformat() if stored == "date" else f"{day.isoformat()} 00:00:00+00"
+    return [pg.SQL("{} {} {}").format(pg.Identifier(name), pg.SQL(">=" if side == "from" else "<="), pg.Literal(edge))]
+
+
+def _filters_of(place, table, kinds):
+    """What one use of the table in the query certainly leaves out, as SQL for Postgres."""
+    select = place.find_ancestor(exp.Select)
+    if not isinstance(place.parent, (exp.From, exp.Join)) or place.parent.parent is not select:
+        return []
+    types = {h.casefold(): (kind, *kinds[h]) for h, kind in zip(table.headers, table.types)}
+    if end := _end(select, table):
+        return _edge(*types[select.expressions[0].unalias().this.name.casefold()], *end)
+    joins = select.args.get("joins") or []
+    conditions = _all_of(select.args["where"].this) if select.args.get("where") else []
+    if all(not join.args.get("side") for join in joins):  # An inner join leaves out rows just as WHERE does.
+        conditions += [condition for join in joins if join.args.get("on") for condition in _all_of(join.args["on"])]
+    ends = _named_ends(select, table)
+    alone = len(ends) == len(joins)  # Then a column without a table name can only be one of this table.
+    # ASOF and POSITIONAL joins pick rows by their neighbours, so no row may be missing there.
+    if select.args.get("laterals") or any((join.args.get("method") or "") or (join.args.get("kind") or "").upper() not in ("", "INNER", "CROSS", "OUTER") for join in joins):
+        return []
+    found = []
+    for condition in conditions:
+        for column, side, value in _limits(condition):
+            if not isinstance(column, exp.Column) or column.name.casefold() not in types:
+                continue
+            if column.table.casefold() != place.alias_or_name.casefold() and (column.table or not alone or column.name.casefold() in {name for _, name in ends}):
+                continue
+            kind, name, stored = types[column.name.casefold()]
+            if side != "in":
+                end = ends.get((value.table.casefold(), value.name.casefold())) if isinstance(value, exp.Column) else _end(value, table)
+                moment = end[1] if end and end[0] == side else _moment(value)
+                found += _edge(kind, name, stored, side, moment) if moment else []
+            elif side == "in" and kind == "VARCHAR" and stored in WRITTEN and all(isinstance(v, exp.Literal) and v.is_string and "\0" not in v.this for v in value):
+                found.append(pg.SQL("btrim(left({}::text, {}), {}) IN ({})").format(pg.Identifier(name), pg.Literal(MAX_CELL), pg.Literal(SPACE),
+                                                                                     pg.SQL(", ").join(pg.Literal(v.this) for v in value)))
+    return found
+
+
+def rows_of(tree, table):
+    """A Postgres condition that keeps every row the query can use, or None to read all rows."""
+    name, kinds = table.name.casefold(), {n.strip(): (n, kind) for n, kind in table.remote["columns"]}
+    if any(cte.alias.casefold() == name for cte in tree.find_all(exp.CTE)):
+        return None
+    uses = [_filters_of(place, table, kinds) for place in tree.find_all(exp.Table) if place.name.casefold() == name]
+    if not uses or not all(uses):
+        return None
+    return pg.SQL(" OR ").join(pg.SQL("({})").format(pg.SQL(" AND ").join(filters)) for filters in uses)
+
+
+# ---- Reading it into a file ----
+
+def _copy(db, table, headers, condition, path):
+    names = {n.strip(): (n, kind) for n, kind in table.remote["columns"]}
+    shown = [cell(*names[h]) for h in headers] + [pg.SQL("1")]  # The last one keeps a row with only blank cells from being an empty line.
+    query = pg.SQL("COPY (SELECT {} FROM {}{} LIMIT {}) TO STDOUT (FORMAT csv)").format(
+        pg.SQL(", ").join(shown), pg.Identifier(table.remote["schema"], table.remote["table"]),
+        pg.SQL(" WHERE {}").format(condition) if condition else pg.SQL(""), pg.Literal(MAX_READ_ROWS + 1))
+    size = 0
+    with open(path, "wb") as file, db.cursor() as cursor, cursor.copy(query) as rows:
+        for piece in rows:
+            size += len(piece)
+            if size > MAX_READ_BYTES:
+                raise ConnectionFailed(TOO_BIG.format(table.source))
+            file.write(piece)
+    return size
+
+
+# ---- Checking the types and loading ----
+
+NUMBER = r"-?(0|[1-9][0-9]{0,19})(\.[0-9]+)?"
+SHORT_NUMBER = r"-?(0|[1-9][0-9]{0,19})(\.[0-9]{1,12})?"
+ISO, NAMED = r"\d{4}-\d\d-\d\d", r"\d{1,2}[- ][A-Za-z]{3}[- ]\d{4}"
+MOMENT = r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d{1,6})?"
+STRANGE = "('NaN', 'Infinity', '-Infinity')"
+
+
+def _whole(value, pattern):
+    return f"regexp_full_match({value}, {text(pattern)})"
+
+
+def _value(raw, stored, kind):
+    """For one column: the cell without what counts as blank, and the cell as its type. The second is NULL where it does not fit."""
+    plain = f"nullif(trim({raw}, {text(SPACE)}), '')" if stored in WRITTEN else raw
+    if kind == "BIGINT" or kind.startswith("DECIMAL"):
+        plain = f"nullif({plain}, '-')" if stored in WRITTEN else f"CASE WHEN {plain} NOT IN {STRANGE} THEN {plain} END"
+        return plain, f"CASE WHEN {_whole(plain, SHORT_NUMBER if stored in WRITTEN else NUMBER)} THEN {plain} END"
+    if kind == "DOUBLE":
+        plain = f"CASE WHEN {plain} NOT IN {STRANGE} THEN {plain} END"
+        return plain, f"TRY_CAST({plain} AS DOUBLE)"
+    if kind == "DATE" and stored == "timestamptz":  # Midnight in India, see databases.py.
+        return plain, f"CASE WHEN ends_with({plain}, ' 18:30:00') THEN TRY_CAST(left({plain}, 10) AS DATE) + 1 END"
+    if kind == "DATE":
+        named = f"CASE WHEN {_whole(plain, NAMED)} THEN CAST(try_strptime(replace({plain}, ' ', '-'), '%d-%b-%Y') AS DATE) END"
+        iso = f"CASE WHEN {_whole(plain, ISO)} THEN TRY_CAST({plain} AS DATE) END"
+        return plain, f"coalesce({iso}, {named})" if stored in WRITTEN else iso
+    if kind == "TIMESTAMP":
+        return plain, f"CASE WHEN {_whole(plain, MOMENT)} THEN TRY_CAST({plain} AS TIMESTAMP) END"
+    return plain, plain
+
+
+def _file(path, count):
+    columns = ", ".join(f"'c{i}': 'VARCHAR'" for i in range(count + 1))
+    return (f"read_csv({text(path)}, header=false, auto_detect=false, columns={{{columns}}}, delim=',', quote='\"', escape='\"', new_line='\\n', "
+            "nullstr='', allow_quoted_nulls=true)")
+
+
+def measured(table, path):
+    """The table with the types that all its values fit, and the columns whose type in the sample was wrong."""
+    stored = {n.strip(): kind for n, kind in table.remote["columns"]}
+    asked = ["count(*)"]
+    for i, (header, kind) in enumerate(zip(table.headers, table.types)):
+        plain, value = _value(f"c{i}", stored[header], kind)
+        number = kind == "BIGINT" or kind.startswith("DECIMAL")
+        asked += [f"count({plain}) - count({value})",
+                  f"max(length(split_part({value}, '.', 2)))" if number else "0", f"max(length(ltrim(split_part({value}, '.', 1), '-')))" if number else "0"]
+    with duckdb.connect(":memory:", config={"memory_limit": "256MB", "threads": 1}) as db:
+        count, *found = db.execute(f"SELECT {', '.join(asked)} FROM {_file(path, len(table.headers))}").fetchone()
+    types, wrong = [], []
+    for i, (header, kind) in enumerate(zip(table.headers, table.types)):
+        misfits, decimals, digits = found[3 * i:3 * i + 3]
+        if misfits:
+            wrong.append((table.name, header, "TIMESTAMP" if kind == "DATE" and stored[header] == "timestamptz" else "VARCHAR"))
+        if kind == "BIGINT" or kind.startswith("DECIMAL"):
+            decimals = min(decimals or 0, 12)
+            kind = f"DECIMAL(38,{decimals})" if decimals or (digits or 0) > 18 else "BIGINT"
+        types.append(kind)
+    return replace(table, types=types), wrong, count
+
+
+def _load(table, path):
+    stored = {n.strip(): kind for n, kind in table.remote["columns"]}
+
+    def query(types):
+        cells = ", ".join(f"CAST({_value(f'c{i}', stored[h], kind)[1]} AS {kind}) AS {quote(h)}" for i, (h, kind) in enumerate(zip(table.headers, types)))
+        return f"SELECT {cells} FROM {_file(path, len(table.headers))}"
+    return query
+
+
+# ---- The process ----
+
+def _obey(order):
+    tables = [Table(**t) for t in order["tables"]]
+    query = check(order["sql"], {t.name for t in tables} | set(order["names"]))
+    tree = sqlglot.parse_one(query, read="duckdb")
+    used = {t.name.casefold() for t in tree.find_all(exp.Table)}
+    tables = [t for t in tables if not t.remote or t.name in used]
+    large, loads, wrong, read = [], {}, [], 0
+    for name in dict.fromkeys(t.file for t in tables if t.remote):
+        target, verified = Target(**order["targets"][name]["target"]), order["targets"][name]["verified"]
+        settings = asyncio.run(settings_for(target, verified, order["local"]))
+        try:
+            db = psycopg.connect(**settings)
+        except (psycopg.Error, OSError, UnicodeError) as error:
+            raise refused(error, verified) from None
+        with db:
+            db.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+            db.read_only = True
+            for setting in session(READ_SECONDS):
+                db.execute(setting)
+            for table in (t for t in tables if t.remote and t.file == name):
+                headers = columns_of(tree, table.headers)
+                table = replace(table, headers=headers, types=[table.types[table.headers.index(h)] for h in headers], rows=[])
+                path = os.path.abspath(f"{len(large)}.csv")
+                read += _copy(db, table, headers, rows_of(tree, table), path)
+                if read > MAX_READ_BYTES:
+                    raise ConnectionFailed(TOO_BIG.format(table.source))
+                table, misfits, count = measured(table, path)
+                if count > MAX_READ_ROWS:
+                    raise ConnectionFailed(TOO_MUCH.format(table.source, MAX_READ_ROWS))
+                wrong += misfits
+                large.append(table)
+                loads[table.name] = _load(table, path)
+    if wrong:
+        return {"retype": wrong}
+    with Engine([*(t for t in tables if not t.remote), *large], loads, memory="700MB") as engine:
+        shown = engine.show(query, limit=order["rows"], seconds=QUERY_SECONDS)
+    found = {"sql": query, **shown, "read": read}
+    if order["characters"] and len(json.dumps(found, ensure_ascii=False)) > order["characters"]:
+        raise QueryFailed("The result is too long. Ask for fewer rows or columns.")
+    return found
+
+
+def main():
+    order = json.loads(sys.stdin.buffer.read())
+    check("SELECT 1", set())  # Loads the rest of the parser before memory is limited.
+    duckdb.connect(":memory:").close()  # The first start reserves 2 GB of addresses without using them. The limit should not count those.
+    apart.limit(MEMORY, SECONDS)
+    try:
+        found = _obey(order)
+    except (SqlRejected, QueryFailed) as error:
+        found = {"refused": str(error)}
+    except (MemoryError, RecursionError, duckdb.OutOfMemoryException):
+        found = {"refused": apart.TOO_LARGE}
+    except psycopg.errors.QueryCanceled:
+        found = {"failed": "Your database took too long to send the rows for this question. Ask about a shorter period or fewer columns."}
+    except (ConnectionFailed, psycopg.Error, TimeoutError, OSError, UnicodeError) as error:
+        found = {"failed": told(error)}
+    print(json.dumps(found))
+    sys.stdout.flush()
+    os._exit(0)  # Without waiting for a server that does not answer.
+
+
+async def look_up(engine, sql, targets, rows, characters):
+    """For an assistant, which starts from the sample again with every call. So corrected types are used at once and told."""
+    try:
+        return await run(engine, sql, targets, rows, characters)
+    except Retyped as error:
+        return {**await run(engine, sql, targets, rows, characters), "note": str(error)}
+
+
+async def run(engine, sql, targets, rows=200, characters=None):
+    """Answer one query. `targets` holds the address of each connected database by its name."""
+    folded = sql.casefold()
+    parts = {t.name for c in engine.combined if c.name in folded for t in c.parts}
+    used = [t for t in engine.tables if t.name in folded or t.name in parts]
+    needed = {t.file for t in used if t.remote}
+    order = {"sql": sql, "rows": rows, "characters": characters, "local": local_allowed(), "names": sorted(engine.names),
+             "tables": [asdict(replace(t, rows=[]) if t.remote else t) for t in used],
+             "targets": {name: {"target": asdict(targets[name]["target"]), "verified": targets[name]["verified"]} for name in needed}}
+    order = await asyncio.to_thread(lambda: json.dumps(order).encode())
+    try:
+        async with asyncio.timeout(TURN_SECONDS):
+            await turn.acquire()
+    except TimeoutError:
+        raise ConnectionFailed("Another large table is being read right now. Please try again in a moment.") from None
+    try:
+        said = await apart.process(__name__, order, SECONDS)
+    except TimeoutError:
+        raise ConnectionFailed(SLOW) from None
+    finally:
+        turn.release()
+    if said is None:
+        raise QueryFailed(apart.TOO_LARGE)
+    found = json.loads(said)
+    if "failed" in found:
+        raise ConnectionFailed(found["failed"])
+    if "refused" in found:
+        raise QueryFailed(found["refused"])
+    if "retype" in found:
+        engine.retype(found["retype"])
+        raise Retyped("The types of these columns have been corrected, because some of their values are different from the sample: "
+                      + ", ".join(f"{table}.{column} is {kind}" for table, column, kind in found["retype"]) + ". Write the query for these types.")
+    return found
+
+
+if __name__ == "__main__":
+    main()

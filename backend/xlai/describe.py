@@ -16,6 +16,23 @@ def column(name, kind, values, rows):
     return described
 
 
+def sampled(table):
+    """A table that is too large to look at completely. Says what is certain and what only comes from a sample."""
+    columns = []
+    for i, (name, kind) in enumerate(zip(table.headers, table.types)):
+        values = {row[i] for row in table.rows if row[i]}
+        described = {"name": name, "type": kind}
+        if name in table.remote["ranges"]:
+            described["range"] = table.remote["ranges"][name]
+        elif kind in ("DATE", "TIMESTAMP") and values:
+            described["range_in_sample"] = [min(values), max(values)]
+        elif kind == "VARCHAR" and values and max(map(len, values)) <= 60:
+            described["some_values"] = sorted(values)[:12]
+        columns.append(described)
+    return {"table": table.name, "rows": table.remote["rows"], "note": "A large table. some_values and range_in_sample come from a sample, "
+            "so other values exist. Name only the columns you need, never *, and filter by date where the question allows it.", "columns": columns}
+
+
 def _words(text):
     # Compared by their beginning, so that "suppliers" finds "supplier".
     return {word[:5] for word in re.findall(r"[^\W_]{3,}", text.casefold())}

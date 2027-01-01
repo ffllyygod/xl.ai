@@ -37,6 +37,13 @@ def lookup_rules(visitor=None, member=None):
             Rule(f"lookups:{'members' if member else 'demo'}", 300 if member else 60, MINUTE, BUSY)]
 
 
+def view_rules(visitor=None, member=None):
+    """For looking through tables, where every click is a lookup."""
+    who = f"workspace:{member.workspace}" if member else f"visitor:{visitor}"
+    return [Rule(f"views:{who}", 60, MINUTE, "At most 60 views a minute. Please wait a moment."),
+            Rule(f"views:{'members' if member else 'demo'}", 300, MINUTE, BUSY)]
+
+
 def upload_rules(member):
     return [Rule(f"uploads:{member.workspace}", 40, HOUR, "You can add 40 files an hour. Please try again later."),
             Rule("uploads", 500, DAY, "Uploads are paused for today. Please try again tomorrow.")]

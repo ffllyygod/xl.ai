@@ -15,11 +15,31 @@ FALL = r"f[ae]ll(?:s|en|ing)?|drop(?:s|ped)?|declin(?:e|es|ed)|decreas(?:e|es|ed
 RISE = (r"ris(?:e|es|en|ing)|rose|gain\w*|increas\w*|grew|grow\w*|up|higher|above|more|not|no|rall(?:y|ied|ies)|climb\w*|jump\w*|surg\w*|soar\w*"
         r"|advanc\w*|recover\w*|rebound\w*|return\w*|add(?:s|ed)?")
 DIRECTION = re.compile(rf"\b(?:(?P<fall>{FALL})|{RISE})\b", re.I)
+DECIMAL_TEXT = re.compile(r"-?\d+\.\d+")
 SENTENCE = re.compile(r"[;\n]|[.!?]\s")
 # These words also compare, as in "below 900", so they count only right next to the figure.
 LOWER = "down|lower|below|less"
 LOWER_BEFORE = re.compile(rf"\b(?:{LOWER})\s(?:by\s)?(?:about\s|around\s)?$", re.I)
 FALL_AFTER = re.compile(rf"\s?(?:%|percent|per cent)?\s(?:{FALL}|{LOWER})\b", re.I)
+
+
+WORDS = dict(zip("two three four five six seven eight nine ten".split(), range(2, 11)))
+SEVERAL = re.compile(rf"\b(?:which|what|top|the|show|list|name)\s+(?:me\s+)?(?:the\s+)?(?:top\s+|best\s+|first\s+)?(\d{{1,2}}|{'|'.join(WORDS)})\s+(?:\w+\s+)?([a-z]+s)\b", re.I)
+TIMES = re.compile(r"(day|date|week|month|quarter|year|time|hour|row|record|entrie|price|value|close|amount)s", re.I)
+A_DATE = re.compile(r"\d{4}-\d\d(-\d\d.*)?")
+
+
+def repeated(question, result):
+    """Who appears several times although the question asks for that many different ones, or None.
+
+    "Which 3 stocks have the highest price?" over daily prices easily returns three days of the same stock.
+    """
+    asked = SEVERAL.search(question)
+    if not asked or TIMES.fullmatch(asked[2]) or not 1 < len(result["rows"]) <= int(WORDS.get(asked[1].lower(), asked[1])):
+        return None
+    # Whole numbers may be what tells the rows apart, such as an invoice number. Dates and amounts are not.
+    names = [tuple(str(v) for v in row if isinstance(v, int) or isinstance(v, str) and not A_DATE.fullmatch(v) and not DECIMAL_TEXT.fullmatch(v)) for row in result["rows"]]
+    return next((", ".join(name) for name in names if name and names.count(name) > 1), None)
 
 
 def numbers(text):

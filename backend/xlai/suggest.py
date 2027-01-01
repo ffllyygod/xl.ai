@@ -31,6 +31,10 @@ def _share_prices(table):
             "Which 5 stocks fell the most in percent on the last day?"]
 
 
+def has_share_prices(table):
+    return bool(_share_prices(table))
+
+
 def _said(name):
     return re.sub(r"[\s_]+", " ", name).strip()
 

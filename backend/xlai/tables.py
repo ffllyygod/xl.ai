@@ -13,7 +13,8 @@ from pathlib import Path
 
 import duckdb
 
-from .describe import column
+from .describe import column, sampled
+from .rounding import average_places, round_averages
 
 MAX_BYTES = 4 * 1024 * 1024
 MAX_ROWS = 100_000
@@ -34,6 +35,9 @@ class Table:
     rows: list[list[str]]
     file: str = ""
     sheet: str = ""
+    # Set for a table that is too large to read completely. Then `rows` is only a sample, and this says where the rest is:
+    # schema, table, number of rows, the range of each date column, and the columns with their Postgres types.
+    remote: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -181,11 +185,20 @@ def plain_rows(rows):
     return [[_plain(value) for value in row] for row in rows]
 
 
-class Engine:
-    """One throwaway database holding only the given tables. Locked after loading."""
+def _numeric(rows, index):
+    values = [row[index] for row in rows if row[index] is not None]
+    return bool(values) and all(isinstance(v, (int, float, Decimal)) and not isinstance(v, bool) for v in values)
 
-    def __init__(self, tables):
+
+class Engine:
+    """One throwaway database holding only the given tables. Locked after loading.
+
+    Large tables are described but not loaded, unless `loads` has the query that reads their rows from a file.
+    """
+
+    def __init__(self, tables, loads=None, memory="512MB"):
         tables = list(tables)
+        self.loads = loads or {}
         self.decimals = {}
         for table in tables:
             for header, kind in zip(table.headers, table.types):
@@ -195,7 +208,7 @@ class Engine:
         self.tables = _same_decimals(tables)
         if len({t.name for t in self.tables}) != len(self.tables):
             raise ValueError("Two tables share a name. Rename one of the files.")
-        self.db = duckdb.connect(":memory:", config={"memory_limit": "512MB", "threads": 1})
+        self.db = duckdb.connect(":memory:", config={"memory_limit": memory, "threads": 1})
         for table in self.tables:
             self._load(table)
         self.combined = combine(self.tables)
@@ -205,6 +218,10 @@ class Engine:
             self.db.execute(f"SET {setting}")
 
     def _load(self, table):
+        if table.remote:
+            if load := self.loads.get(table.name):
+                self.db.execute(f"CREATE TABLE {quote(table.name)} AS {load(table.types)}")
+            return
         columns = ", ".join(f"{quote(h)} {t}" for h, t in zip(table.headers, table.types))
         self.db.execute(f"CREATE TABLE {quote(table.name)} ({columns})")
         if not table.rows:
@@ -253,11 +270,31 @@ class Engine:
             timer.cancel()
         return Result(columns, [list(r) for r in rows[:limit]], len(rows) > limit)
 
+    def show(self, sql, **limits):
+        """Run a query and return its rows as they are shown to people and to the model."""
+        result = self.run(sql, **limits)
+        return {
+            "columns": result.columns,
+            "numeric": [_numeric(result.rows, i) for i in range(len(result.columns))],
+            "rows": plain_rows(round_averages(result.rows, average_places(sql, len(result.columns), self.decimals))),
+            "truncated": result.truncated,
+        }
+
+    def large(self, names):
+        """Those of the named tables that are too large to be loaded here."""
+        return [t for t in self.tables if t.remote and t.name in names]
+
+    def retype(self, changes):
+        """Correct types that a sample got wrong. `changes` holds (table, column, type)."""
+        new = {(table, header): kind for table, header, kind in changes}
+        self.tables = [replace(t, types=[new.get((t.name, h), kind) for h, kind in zip(t.headers, t.types)]) for t in self.tables]
+        self.__dict__.pop("schema", None)
+
     @cached_property
     def schema(self):
         """What the model gets to know. Combined sheets are described once, as the table that holds them all."""
         inside = {id(t) for c in self.combined for t in c.parts}
-        described = [{"table": t.name, "rows": len(t.rows), "columns": [
+        described = [sampled(t) if t.remote else {"table": t.name, "rows": len(t.rows), "columns": [
             column(h, kind, [row[i] for row in t.rows if row[i]], len(t.rows)) for i, (h, kind) in enumerate(zip(t.headers, t.types))]}
             for t in self.tables if id(t) not in inside]
         for c in self.combined:

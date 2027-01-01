@@ -263,3 +263,38 @@ height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);background:var(
 .databases .tables small{margin:0 0 0 auto;text-align:right}
 @media(max-width:900px){.databases .offer{align-items:flex-start;flex-direction:column;gap:10px}.choices{width:100%}}
 @media(max-width:600px){.desk .account>a{display:none}}
+.explore{display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:auto;grid-template-areas:"tools" "chips" "trouble" "rows" "turn";grid-template-rows:auto auto auto minmax(0,1fr) auto;min-height:0}
+.explore .tools{grid-area:tools;display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:12px 16px;border-bottom:1px solid var(--grid);font-size:14px}
+.explore .tools label{display:flex;align-items:center;gap:8px;color:var(--quiet)}
+.explore input,.explore select{height:36px;border:1px solid #8d8598;border-radius:8px;padding:0 10px;background:#fff;color:var(--ink);font-size:14px;max-width:190px}
+.explore [type=search]{flex:1 1 130px;min-width:110px}
+.explore .days,.explore .step{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.explore .step{flex-wrap:nowrap;gap:5px;color:var(--quiet)}
+.explore .step button{display:grid;place-items:center;width:36px;height:36px;border:1px solid #8d8598;border-radius:8px;background:#fff;color:var(--ink)}
+.explore button:disabled{color:#a49cae;border-color:var(--grid);cursor:default}
+.explore .modes{display:flex;padding:3px;border-radius:9px;background:#e3deea}
+.explore .modes button{min-height:30px;padding:0 11px;border-radius:7px;color:#4f495a}
+.explore .modes button[aria-pressed=true]{background:#fff;color:var(--ink);font-weight:600}
+.explore .draw{height:36px;padding:0 13px;border-radius:8px;background:var(--ink);color:#fff;font-weight:550}
+.explore .chips{grid-area:chips;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 16px;border-bottom:1px solid var(--grid);font-size:14px}
+.explore .chips button{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:0 10px;border-radius:8px;background:var(--find-paper);color:var(--ink);max-width:100%;overflow-wrap:anywhere}
+.explore .chips b{font-weight:600}
+.explore .chips .reset{background:none;padding:0 2px;color:var(--find-ink);text-decoration:underline;text-underline-offset:3px}
+.explore .trouble{grid-area:trouble;padding:10px 16px;background:var(--find-paper);font-size:15px}
+.explore .trouble button{text-decoration:underline;text-underline-offset:3px;font-weight:550}
+.explore>.grid,.explore>.chart,.explore>.empty{grid-area:rows;min-height:0}
+.explore .empty{padding:24px 16px;color:var(--quiet);white-space:normal}
+.explore .rows table{transition:opacity .15s}
+.explore .busy table{opacity:.5}
+.explore .rows thead tr>*{top:0;position:sticky;z-index:2;background:var(--band)}
+.explore .rows thead tr>:first-child{z-index:3}
+.explore .rows thead th{padding:0}
+.explore .rows thead button{display:flex;align-items:center;gap:5px;width:100%;padding:9px 14px;font-weight:600}
+.explore .rows thead .number button{justify-content:flex-end}
+.explore .rows thead button:hover,.explore .rows thead [aria-sort] button{color:var(--find-ink)}
+.explore .rows td button{color:var(--find-ink);font-weight:550;text-decoration:underline;text-decoration-color:transparent;text-underline-offset:3px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.explore .rows td button:hover{text-decoration-color:currentColor}
+.explore .turn{grid-area:turn;display:flex;align-items:center;gap:8px;min-height:48px;padding:6px 16px;border-top:1px solid var(--grid);font-size:14px;font-variant-numeric:tabular-nums}
+.explore .turn span{margin-right:auto;color:var(--quiet)}
+.explore .turn button{min-height:34px;padding:0 13px;border:1px solid #8d8598;border-radius:8px;background:#fff}
+@media(max-width:600px){.explore .tools{padding:10px 12px;gap:8px}.explore .days{width:100%}.explore .modes{flex:1}.explore .modes button{flex:1}.explore .step{width:100%}.explore .step input{flex:1;max-width:none;min-width:0}.explore .tools label{flex:1 1 40%;min-width:0}.explore select{flex:1;min-width:0;max-width:none}.explore [type=search]{flex-basis:100%;max-width:none}}

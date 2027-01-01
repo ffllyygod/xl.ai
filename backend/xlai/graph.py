@@ -13,7 +13,6 @@ import asyncio
 import re
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from decimal import Decimal
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -23,9 +22,8 @@ from langgraph.types import Command, interrupt
 from .describe import fit
 from .guard import SqlRejected, check, tables_in
 from .llm import recorded
-from .rounding import average_places, round_averages
-from .tables import Engine, QueryFailed, plain_rows
-from .verify import check_answer, check_copied_values, pages_behind
+from .tables import Engine, QueryFailed
+from .verify import check_answer, check_copied_values, pages_behind, repeated
 
 MAX_REPAIRS = 2
 MAX_SEARCHES = 2
@@ -33,6 +31,7 @@ MAX_CLARIFY = 1
 ROWS_FOR_MODEL = 50
 PASSAGES_FOR_MODEL = 14
 KEEP_TURNS = 4
+SAME = "The question asks for different ones, but several rows are about the same"
 
 
 @dataclass
@@ -42,6 +41,7 @@ class Context:
     search: Any = None
     documents: list[dict] = field(default_factory=list)
     definitions: list[dict] = field(default_factory=list)
+    large: Any = None  # Answers a query about tables that are too large to be in the engine.
 
 
 class State(TypedDict, total=False):
@@ -100,11 +100,6 @@ def _timed(runtime):
                 runtime.stream_writer({"type": "call", **call})
 
 
-def _numeric(rows, index):
-    values = [row[index] for row in rows if row[index] is not None]
-    return bool(values) and all(isinstance(v, (int, float, Decimal)) and not isinstance(v, bool) for v in values)
-
-
 def _numbered(passages):
     return [{"number": i, "document": p["name"], "page": p["page"], "text": p["text"]}
             for i, p in enumerate(passages, 1)]
@@ -152,16 +147,17 @@ async def run_sql(state: State, runtime: Runtime[Context]):
         wrong = check_copied_values(sql, state["passages"], _asked(state))
         if wrong:
             raise SqlRejected(f"These values are in no passage: {', '.join(map(str, wrong))}. Copy them exactly.")
-        result = await asyncio.to_thread(engine.run, sql)
+        if engine.large(tables_in(sql)):
+            runtime.stream_writer({"type": "step", "id": "query", "label": "Reading what it needs from your database"})
+            shown = await runtime.context.large(engine, sql)
+        else:
+            shown = await asyncio.to_thread(engine.show, sql)
+        twice = repeated(state["question"], shown)
+        if twice and not any(SAME in failure["error"] for failure in state["failures"]):  # Said once. After that the model knows better.
+            raise SqlRejected(f"{SAME}: {twice}. First bring the rows down to one for each, then choose the first ones.")
     except (SqlRejected, QueryFailed) as error:
         failure = {"sql": state["sql"], "error": str(error)}
         return {"failures": [*state["failures"], failure], "result": None}
-    shown = {
-        "columns": result.columns,
-        "numeric": [_numeric(result.rows, i) for i in range(len(result.columns))],
-        "rows": plain_rows(round_averages(result.rows, average_places(sql, len(result.columns), engine.decimals))),
-        "truncated": result.truncated,
-    }
     runtime.stream_writer({"type": "sql", "sql": sql})
     runtime.stream_writer({"type": "rows", **shown})
     return {"sql": sql, "result": shown, "problems": [],

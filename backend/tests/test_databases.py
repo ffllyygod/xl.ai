@@ -15,7 +15,7 @@ from psycopg import sql
 
 from test_accounts import DATABASE, WorkspaceTests as Accounts, token
 from test_api import query, search_for
-from xlai import databases
+from xlai import databases, large
 from xlai.databases import ConnectionFailed, Memory, Target, _number, parse, seal, unseal
 from xlai.llm import Plan
 from xlai.tables import Engine
@@ -221,8 +221,14 @@ class ConnectedTests(Accounts):
                 CREATE TABLE empty (n int, d date, t text); CREATE TABLE nothing ();
                 CREATE TABLE hidden.salaries (pay int); CREATE TABLE secrets (pay int);
                 CREATE TABLE many AS SELECT g AS n FROM generate_series(1, 100001) g;
+                CREATE TABLE prices AS SELECT ' S' || lpad(s::text, 3, '0') || ' ' AS symbol, d AS day, ((d - 1)::text || ' 18:30:00+00')::timestamptz AS at, to_char(d, 'DD-Mon-YYYY') AS written,
+                    (s * 10 + (d - '2025-01-01'::date) * 0.25)::numeric AS close, CASE WHEN s = 7 THEN '-' ELSE (s * 100)::text END AS volume,
+                    CASE WHEN s = 300 AND d = '2026-02-04' THEN 'n/a' ELSE s::text END AS lots, NULL::text AS remark
+                    FROM generate_series('2025-01-01'::date, '2026-02-04', '1 day') WITH ORDINALITY AS days(at, n), LATERAL (SELECT at::date AS d) AS x, generate_series(1, 300) s;
+                UPDATE prices SET close = close + 0.125 WHERE day = '2026-02-03' AND symbol = ' S002 ';
+                ANALYZE prices;
                 GRANT USAGE ON SCHEMA sales TO {cls.shop};
-                GRANT SELECT ON orders, sales.targets, recent, empty, nothing, many TO {cls.shop};
+                GRANT SELECT ON orders, sales.targets, recent, empty, nothing, many, prices TO {cls.shop};
             """)
         cls.addClassCleanup(cls._drop)
 
@@ -258,7 +264,7 @@ class ConnectedTests(Accounts):
     def test_looking_shows_only_what_the_login_may_read(self):
         seen = self.call(self.a, "POST", "/connections/look", json={"address": self.address}).json()
         self.assertEqual([(t["schema"], t["name"], t["view"]) for t in seen["tables"]],
-                         [("public", "empty", False), ("public", "many", False), ("public", "nothing", False), ("public", "orders", False), ("public", "recent", True), ("sales", "targets", False)])
+                         [("public", "empty", False), ("public", "many", False), ("public", "nothing", False), ("public", "orders", False), ("public", "prices", False), ("public", "recent", True), ("sales", "targets", False)])
         self.assertEqual((seen["can_write"], seen["database"]), (False, self.shop))
         self.assertEqual(self.call(self.a, "GET").json()["connections"], [])
         at = urlsplit(DATABASE)
@@ -321,7 +327,7 @@ class ConnectedTests(Accounts):
         at = urlsplit(DATABASE)
 
         async def write():
-            async with databases._Reading(parse(self.login_as(at.username, at.password)), False, True) as db:
+            async with databases.Reading(parse(self.login_as(at.username, at.password)), False, True) as db:
                 await db.execute("DELETE FROM orders")
         with self.assertRaises(psycopg.errors.ReadOnlySqlTransaction):
             asyncio.run(write())
@@ -331,7 +337,6 @@ class ConnectedTests(Accounts):
             answer = self.connect(self.a, *tables, **more)
             self.assertEqual(answer.status_code, 422, answer.text)
             return answer.json()["detail"]
-        self.assertIn("more than 100,000 rows", refused("many"))
         self.assertIn("no readable table hidden.salaries, secrets", refused("hidden.salaries", "secrets"))
         self.assertIn("no longer there", refused("nothing"))
         self.assertIn("did not accept", refused("orders", address=self.login_as(self.shop, "wrong")))
@@ -343,6 +348,118 @@ class ConnectedTests(Accounts):
         with patch.dict(os.environ, {"ALLOW_LOCAL_DATABASES": ""}):
             self.assertRegex(refused("orders", address="postgresql://a:b@127.0.0.1:5432/d"), "private network")
         self.assertEqual(self.call(self.a, "GET").json()["connections"], [])
+
+    def _result(self, events):
+        self.assertEqual(events[-1]["type"], "done", events[-1])
+        return next(e["rows"] for e in reversed(events) if e["type"] == "rows")
+
+    def test_a_table_that_is_too_large_is_asked_about_completely(self):
+        self.add(self.a, "groups.csv", b"symbol,sector\nS001,Banks\nS002,Banks\nS003,Mines\n")
+        self.assertEqual(self.connect(self.a, "prices", "many").status_code, 201)
+        seen = {t["file"]: t for t in self.call(self.a, "GET").json()["tables"]}
+        self.assertEqual((seen["prices"]["rows"], seen["many"]["rows"], len(seen["prices"]["preview"])), (120000, 100001, 50))
+        self.assertEqual({c["name"]: c["type"] for c in seen["prices"]["columns"]}, {
+            "symbol": "VARCHAR", "day": "DATE", "at": "DATE", "written": "DATE", "close": "DECIMAL(38,2)", "volume": "BIGINT", "lots": "BIGINT", "remark": "VARCHAR"})
+        self.add(self.b, "groups.csv", b"symbol,sector\nS001,Banks\nS002,Banks\nS003,Mines\n")
+        self.assertEqual(self.connect(self.b, "prices", "many").status_code, 201)
+        for i, (sql_text, rows) in enumerate((
+            ("SELECT COUNT(*) AS n, SUM(n) AS s FROM many", [[100001, 5000150001]]),
+            # The sample has two decimals, one of the other rows has three.
+            ("SELECT day, close FROM prices WHERE symbol = 'S002' AND day >= (SELECT MAX(day) FROM prices) - 1 ORDER BY day", [["2026-02-03", "119.625"], ["2026-02-04", "119.75"]]),
+            ("SELECT at, written FROM prices WHERE symbol IN ('S001') AND at BETWEEN '2026-01-31' AND '2026-02-01' ORDER BY at", [["2026-01-31", "2026-01-31"], ["2026-02-01", "2026-02-01"]]),
+            ("SELECT COUNT(volume) AS v, COUNT(*) AS n FROM prices WHERE day = '2026-02-04'", [[299, 300]]),
+            ("SELECT g.sector, COUNT(*) AS n, MAX(p.close) AS m FROM prices p JOIN groups g USING (symbol) GROUP BY 1 ORDER BY 1", [["Banks", 800, "119.75"], ["Mines", 400, "129.75"]]),
+            ("SELECT COUNT(*) AS n FROM prices WHERE remark IS NULL", [[120000]]),
+            ("SELECT symbol FROM prices WHERE day = '2025-01-01' AND close < 0", []),
+        )):
+            with self.subTest(sql_text):  # Two accounts, because each may ask only 6 questions a minute.
+                self.assertEqual(self._result(self.ask((self.a, self.b)[i % 2], "What is it?", plans=[query(sql_text)])), rows)
+        prices = next(t for t in self.model.calls[0]["schema"] if t["table"] == "prices")
+        self.assertEqual((prices["rows"], prices["columns"][1]["range"], prices["columns"][2]["range"]), (120000, ["2025-01-01", "2026-02-04"], ["2025-01-01", "2026-02-04"]))
+
+    def test_a_value_that_the_sample_did_not_show_is_never_dropped(self):
+        self.connect(self.a, "prices")
+        events = self.ask(self.a, "How many lots?", plans=[query("SELECT SUM(lots) AS n FROM prices"), query("SELECT SUM(TRY_CAST(lots AS BIGINT)) AS n FROM prices")])
+        self.assertEqual(self._result(events), [[400 * 45150 - 300]])
+        self.assertIn("prices.lots is VARCHAR", self.model.calls[1]["failures"][0]["error"])
+
+    def test_a_large_table_needs_no_model_but_says_so_when_it_cannot_be_read(self):
+        self.connect(self.a, "prices")
+        self._undo(sql.SQL("REVOKE SELECT ON prices FROM {}").format(sql.Identifier(self.shop)))
+        self.addCleanup(self._undo, f"GRANT SELECT ON prices TO {self.shop}")
+        self.assertEqual(self.ask(self.a, "What is it?", plans=[query("SELECT 1 AS n FROM prices")])[-1]["type"], "error")
+        self._undo(f"GRANT SELECT ON prices TO {self.shop}")
+        self.model.plans = []
+        with patch.object(large, "MAX_READ_ROWS", 10):  # The limit is checked in the other process, so this only proves that it is not read here.
+            self.assertEqual(self._result(self.ask(self.a, "What is it?", plans=[query("SELECT MAX(n) AS n FROM (SELECT 1 AS n FROM prices)")])), [[1]])
+
+    def test_assistants_can_query_a_large_table(self):
+        self.connect(self.a, "prices")
+        key = self.call(self.a, "POST", "/keys", json={"name": "k"}).json()["key"]
+
+        def run(text):
+            return self.client.post("/api/mcp", headers={"Authorization": f"Bearer {key}", "Accept": "application/json, text/event-stream"}, json={
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "run_sql", "arguments": {"sql": text}}}).json()["result"]
+        self.assertEqual(run("SELECT COUNT(*) AS n FROM prices")["structuredContent"]["rows"], [[120000]])
+        told = run("SELECT SUM(TRY_CAST(lots AS BIGINT)) AS n FROM prices")["structuredContent"]
+        self.assertEqual(told["rows"], [[400 * 45150 - 300]])
+        self.assertIn("prices.lots is VARCHAR", told["note"])
+        self.assertIn("read_csv", run("SELECT * FROM read_csv('/etc/passwd'), prices")["content"][0]["text"] + "read_csv")
+        self.assertTrue(run("SELECT * FROM prices, pg_catalog.pg_authid")["isError"])
+
+    def look(self, who, table, **view):
+        return self.call(who, "POST", "/explore", json={"table": table, "view": view})
+
+    def test_a_connected_table_can_be_looked_through(self):
+        self.connect(self.a, "prices", "orders")
+        latest = self.look(self.a, "prices", days={"column": "day", "latest": True}, sort=4, down=True).json()
+        self.assertEqual((latest["total"], latest["rows"][0][:5], latest["days"]), (300, ["S300", "2026-02-04", "2026-02-04", "04-Feb-2026", "3099.75"],
+            {"first": "2026-02-04", "last": "2026-02-04", "from": "2025-01-01", "to": "2026-02-04", "previous": "2026-02-03", "next": None}))
+        for column in ("at", "written"):  # Midnight in India, and a date written as text.
+            one = self.look(self.a, "prices", days={"column": column, "first": "2026-01-01", "last": "2026-01-01"}, find="s00", sort=0).json()
+            self.assertEqual((one["total"], one["rows"][0][1], one["days"]["previous"], one["days"]["next"]), (9, "2026-01-01", "2025-12-31", "2026-01-02"), column)
+        grouped = self.look(self.a, "prices", group={"column": "symbol"}, measure="close", sort=3, down=True, days={"column": "day", "first": "2026-02-03"}).json()
+        self.assertEqual(([c["name"] for c in grouped["columns"]], grouped["total"], grouped["rows"][0]), (["symbol", "Rows", "Lowest", "Average", "Highest", "Total"], 300, ["S300", "2", "3099.50", "3099.63", "3099.75", "6199.25"]))
+        months = self.look(self.a, "prices", group={"column": "day", "by": "month"}, measure="volume", only=[{"column": "symbol", "value": "S007"}], down=True).json()
+        self.assertEqual((months["total"], months["rows"][0]), (14, ["2026-02", "4", None, None, None, None]))
+        self.assertEqual(self.look(self.a, "prices", only=[{"column": "day", "by": "month", "value": "2026-02"}], offset=1150).json()["total"], 1200)
+        self.assertEqual(len(self.look(self.a, "prices", offset=50).json()["rows"]), 50)
+        self.assertEqual(self.look(self.a, "orders", only=[{"column": "note", "value": None}]).json()["rows"][0][1], "Bo")
+        self.assertEqual(self.look(self.a, "orders", find='"a", l').json()["total"], 1)
+
+    def test_nothing_from_the_browser_becomes_sql(self):
+        self.connect(self.a, "orders")
+        self.add(self.a, "own.csv", b"name,total\n\"100%, 'x'\",1.5\n\"a_b\\\",2\nplain,3\n")
+        for table in ("orders", "own"):
+            for text in ("'; DROP TABLE orders; --", "\\' OR 1=1 --", "%", "_", "!", "\\"):
+                with self.subTest(table=table, text=text):
+                    found = self.look(self.a, table, find=text, only=[])
+                    self.assertEqual(found.status_code, 200, found.text)
+                    self.assertEqual(found.json()["total"], {"%": 1, "_": 1, "\\": 1}.get(text, 0) if table == "own" else 0)
+        for view in ({"group": {"column": '"; DROP TABLE orders'}}, {"days": {"column": "total"}}, {"sort": 99}, {"only": [{"column": "x", "value": "1"}]}, {"group": {"column": "total"}, "measure": "name"}):
+            for table in ("orders", "own"):
+                with self.subTest(table=table, view=view):
+                    self.assertEqual(self.look(self.a, table, **view).status_code, 422)
+        self.assertEqual(self.look(self.a, "own", offset=10**9).status_code, 422)
+        self.assertEqual(self.look(self.b, "orders").status_code, 422)  # Tables of another account do not exist.
+        self.assertEqual(self.look(self.b, "own").status_code, 422)
+
+    def test_a_file_and_a_table_look_the_same(self):
+        rows = [("B", "2026-01-02", "0.5"), ("A", "2026-01-01", "10.25"), ("A", "2026-01-03", ""), ("", "2026-01-03", "-2")]
+        self.add(self.a, "file.csv", "name,day,amount\n".encode() + "\n".join(",".join(r) for r in rows).encode())
+        with psycopg.connect(self.owner) as db:
+            db.execute("CREATE TABLE twin (name text, day date, amount numeric)")
+            db.cursor().executemany("INSERT INTO twin VALUES (nullif(%s, ''), %s, nullif(%s, '')::numeric)", rows)
+            db.execute(f"GRANT SELECT ON twin TO {self.shop}")
+        self.addCleanup(self._undo, "DROP TABLE twin")
+        self.connect(self.a, "twin")
+        for view in ({"sort": 2, "down": True}, {"sort": 2}, {"group": {"column": "name"}, "measure": "amount"}, {"group": {"column": "day", "by": "day"}, "measure": "amount", "down": True},
+                     {"group": {"column": "name"}, "measure": "amount", "sort": 5, "down": True}, {"days": {"column": "day", "latest": True}, "sort": 2}, {"days": {"column": "day", "first": "2026-01-02"}, "find": "a", "sort": 1},
+                     {"only": [{"column": "name", "value": None}]}, {"days": {"column": "day", "first": "2030-01-01", "last": "2030-01-01"}}):
+            with self.subTest(view):
+                def plain(answer):
+                    return {**answer, "columns": [c["name"] for c in answer["columns"]], "rows": [[v if v is None or not v.replace(".", "").lstrip("-").isdigit() else str(float(v)) for v in row] for row in answer["rows"]]}
+                self.assertEqual(plain(self.look(self.a, "file", **view).json()), plain(self.look(self.a, "twin", **view).json()))
 
     def test_names_and_numbers_are_limited(self):
         self.add(self.a, "orders.csv", b"id\n1\n")

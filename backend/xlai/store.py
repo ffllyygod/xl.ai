@@ -223,11 +223,24 @@ class Store:
             return await (await db.execute("SELECT id::text, name, secret, verified FROM connections WHERE workspace_id = %s AND id = %s",
                                            (workspace, id))).fetchone()
 
+    async def table_source(self, workspace, name):
+        """The file that a table came from, or None."""
+        async with self.pool.connection() as db:
+            found = await (await db.execute("SELECT source_id::text AS id FROM tables WHERE workspace_id = %s AND name = %s", (workspace, name))).fetchone()
+        return found and found["id"]
+
+    async def connected_table(self, workspace, name):
+        """Where a connected table is, with the encrypted address of its database."""
+        async with self.pool.connection() as db:
+            return await (await db.execute(
+                "SELECT c.secret, c.verified, t.schema_name AS schema, t.table_name AS table, t.headers, t.types FROM connected_tables t "
+                "JOIN connections c ON c.id = t.connection_id WHERE t.workspace_id = %s AND t.name = %s", (workspace, name))).fetchone()
+
     async def to_read(self, workspace):
         """What is needed to read every connected table: per database its encrypted address and its tables."""
         async with self.pool.connection() as db:
             return await (await db.execute(
-                "SELECT c.name, c.secret, c.verified, jsonb_agg(jsonb_build_object('id', t.id, 'schema', t.schema_name, 'table', t.table_name, 'name', t.name) "
+                "SELECT c.name, c.secret, c.verified, jsonb_agg(jsonb_build_object('id', t.id, 'schema', t.schema_name, 'table', t.table_name, 'name', t.name, 'rows', t.row_count) "
                 "ORDER BY t.name) AS tables FROM connections c JOIN connected_tables t ON t.connection_id = c.id WHERE c.workspace_id = %s "
                 "GROUP BY c.id ORDER BY lower(c.name)", (workspace,))).fetchall()
 
@@ -266,7 +279,7 @@ class Store:
             await cursor.executemany(
                 "INSERT INTO connected_tables (connection_id, workspace_id, name, schema_name, table_name, headers, types, row_count, preview) "
                 "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                [(id, workspace, t.name, *place, t.headers, t.types, len(t.rows), Jsonb(t.rows[:PREVIEW])) for (place, _), t in zip(tables, named)])
+                [(id, workspace, t.name, *place, t.headers, t.types, min(t.remote["rows"], 2_000_000_000) if t.remote else len(t.rows), Jsonb(t.rows[:PREVIEW])) for (place, _), t in zip(tables, named)])
 
     async def remove_connection(self, workspace, id):
         """Forget a database: its address, the previews, and the conversations and reports that may quote it."""

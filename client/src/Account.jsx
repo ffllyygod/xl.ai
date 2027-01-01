@@ -47,7 +47,8 @@ function Mine() {
     removeReport: id => mine.remove(getToken, '/reports', id),
   }), [agreed, agreement, getToken])
   const pdf = useCallback((document, page) => mine.openPdf(getToken, document.id, page), [getToken])
-  return <Workspace load={load} path="/api/workspace/ask" token={getToken} pdf={pdf} files={files} heading="Ask about your data"
+  const explore = useCallback((table, view, signal) => mine.explore(getToken, table, view, signal), [getToken])
+  return <Workspace load={load} path="/api/workspace/ask" token={getToken} pdf={pdf} explore={explore} files={files} heading="Ask about your data"
     account={<div className="account"><Link to="/demo">See the demo</Link><Teams/><UserButton/></div>}/>
 }
 

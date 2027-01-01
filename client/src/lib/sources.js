@@ -35,17 +35,8 @@ export function addressOf({ host, port, database, user, password }) {
 
 export const placeKey = table => JSON.stringify([table.schema, table.name])
 export const fullName = table => table.schema === 'public' ? table.name : `${table.schema}.${table.name}`
-export const about = ({ rows, view }, most = 100000) => rows === null || view && !rows ? view ? 'view' : '' :
-  rows > most ? `${rows.toLocaleString('en-US')} rows, too many` : `about ${rows.toLocaleString('en-US')} ${rows === 1 ? 'row' : 'rows'}`
+export const about = ({ rows, view }) => rows === null || view && !rows ? view ? 'view' : '' : `about ${rows.toLocaleString('en-US')} ${rows === 1 ? 'row' : 'rows'}`
 
 export const READER = `CREATE ROLE xlai_reader LOGIN PASSWORD 'choose-a-long-password';
 GRANT USAGE ON SCHEMA public TO xlai_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO xlai_reader;`
-
-// A view with the last 30 days of a large table. Names are quoted, so capitals and spaces stay as they are.
-export function recentRows({ schema, name }) {
-  const quoted = text => `"${text.replaceAll('"', '""')}"`
-  return `CREATE VIEW ${quoted(schema)}.${quoted(`${name}_recent`)} AS
-SELECT * FROM ${quoted(schema)}.${quoted(name)}
-WHERE day >= current_date - 30;`
-}
