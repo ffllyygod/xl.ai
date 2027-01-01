@@ -159,6 +159,37 @@ def _edge(kind, name, stored, side, moment):
     return [pg.SQL("{} {} {}").format(pg.Identifier(name), pg.SQL(">=" if side == "from" else "<="), pg.Literal(edge))]
 
 
+def _named_outside(select):
+    """Names that the query around this one asks for, as in SELECT * FROM (SELECT symbol, lag(close) OVER (PARTITION BY symbol ...) FROM prices) WHERE symbol = 'TCS'.
+
+    Leaving out other names is safe only if no row of this query depends on them, so every window has to be one of a single name.
+    """
+    holder = select.parent
+    if isinstance(holder, exp.CTE):
+        uses = [t for t in select.root().find_all(exp.Table) if t.name.casefold() == holder.alias.casefold()]
+        same = [cte for cte in select.root().find_all(exp.CTE) if cte.alias.casefold() == holder.alias.casefold()]
+        if len(uses) != 1 or len(same) != 1 or holder.args["alias"].columns:
+            return []
+        holder = uses[0]
+    elif not isinstance(holder, exp.Subquery):
+        return []
+    outer, renamed = holder.find_ancestor(exp.Select), holder.args.get("alias")
+    if not isinstance(holder.parent, exp.From) or holder.parent.parent is not outer or outer.args.get("joins") or outer.args.get("laterals") or not outer.args.get("where"):
+        return []
+    if any(holder.args.get(part) for part in ("pivots", "sample", "joins", "laterals")) or (renamed and renamed.args.get("columns")):
+        return []
+    if {part for part, value in select.args.items() if value} - {"expressions", "from", "from_", "where", "order"} or len(list(select.find_all(exp.Query))) != 1:
+        return []
+    found, windows = [], list(select.find_all(exp.Window))
+    for column, side, value in (limit for condition in _all_of(outer.args["where"].this) for limit in _limits(condition)):
+        if side != "in" or not isinstance(column, exp.Column) or column.table.casefold() not in ("", holder.alias_or_name.casefold()):
+            continue
+        shown = [e for e in select.expressions if e.alias_or_name.casefold() == column.name.casefold()]
+        if len(shown) == 1 and not select.is_star and isinstance(inner := shown[0].unalias(), exp.Column) and all(inner in (w.args.get("partition_by") or []) for w in windows):
+            found.append((inner, side, value))
+    return found
+
+
 def _filters_of(place, table, kinds):
     """What one use of the table in the query certainly leaves out, as SQL for Postgres."""
     select = place.find_ancestor(exp.Select)
@@ -177,20 +208,19 @@ def _filters_of(place, table, kinds):
     if select.args.get("laterals") or any((join.args.get("method") or "") or (join.args.get("kind") or "").upper() not in ("", "INNER", "CROSS", "OUTER") for join in joins):
         return []
     found = []
-    for condition in conditions:
-        for column, side, value in _limits(condition):
-            if not isinstance(column, exp.Column) or column.name.casefold() not in types:
-                continue
-            if column.table.casefold() != place.alias_or_name.casefold() and (column.table or not alone or column.name.casefold() in {name for _, name in ends}):
-                continue
-            kind, name, stored = types[column.name.casefold()]
-            if side != "in":
-                end = ends.get((value.table.casefold(), value.name.casefold())) if isinstance(value, exp.Column) else _end(value, table)
-                moment = end[1] if end and end[0] == side else _moment(value)
-                found += _edge(kind, name, stored, side, moment) if moment else []
-            elif side == "in" and kind == "VARCHAR" and stored in WRITTEN and all(isinstance(v, exp.Literal) and v.is_string and "\0" not in v.this for v in value):
-                found.append(pg.SQL("btrim(left({}::text, {}), {}) IN ({})").format(pg.Identifier(name), pg.Literal(MAX_CELL), pg.Literal(SPACE),
-                                                                                     pg.SQL(", ").join(pg.Literal(v.this) for v in value)))
+    for column, side, value in [*(limit for condition in conditions for limit in _limits(condition)), *_named_outside(select)]:
+        if not isinstance(column, exp.Column) or column.name.casefold() not in types:
+            continue
+        if column.table.casefold() != place.alias_or_name.casefold() and (column.table or not alone or column.name.casefold() in {name for _, name in ends}):
+            continue
+        kind, name, stored = types[column.name.casefold()]
+        if side != "in":
+            end = ends.get((value.table.casefold(), value.name.casefold())) if isinstance(value, exp.Column) else _end(value, table)
+            moment = end[1] if end and end[0] == side else _moment(value)
+            found += _edge(kind, name, stored, side, moment) if moment else []
+        elif kind == "VARCHAR" and stored in WRITTEN and all(isinstance(v, exp.Literal) and v.is_string and "\0" not in v.this for v in value):
+            found.append(pg.SQL("btrim(left({}::text, {}), {}) IN ({})").format(pg.Identifier(name), pg.Literal(MAX_CELL), pg.Literal(SPACE),
+                                                                                 pg.SQL(", ").join(pg.Literal(v.this) for v in value)))
     return found
 
 

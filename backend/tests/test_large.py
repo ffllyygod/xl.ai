@@ -43,6 +43,21 @@ class NeededTests(unittest.TestCase):
         self.assertIn("IN ('A', 'it''s')", rows("SELECT close FROM prices WHERE symbol IN ('A', 'it''s')"))
         self.assertEqual(rows("SELECT 1 FROM prices a JOIN prices b USING (symbol) WHERE a.day = '2026-12-10' AND b.day = '2026-11-10'").count(" OR "), 1)
 
+    def test_a_name_asked_for_outside_is_used_inside(self):
+        before = "lag(close) OVER (PARTITION BY p.symbol ORDER BY day)"
+        for text in (f"SELECT max(close) FROM (SELECT p.symbol, close, {before} AS b FROM prices AS p) WHERE symbol = 'A' AND close > 1",
+                     f"SELECT x.close FROM (SELECT p.symbol, close, {before} AS b FROM prices AS p WHERE close > 0) AS x WHERE x.symbol IN ('A')",
+                     f"WITH d AS (SELECT p.symbol AS name, close, {before} AS b FROM prices AS p) SELECT * FROM d WHERE name = 'A'"):
+            self.assertRegex(rows(text) or "", r"(?s)^\(btrim\(.*\) IN \('A'\)\)$", text)
+        for text in ("SELECT * FROM (SELECT symbol, lag(close) OVER (ORDER BY day) AS b FROM prices) WHERE symbol = 'A'", "SELECT * FROM (SELECT symbol, rank() OVER (PARTITION BY day ORDER BY close) AS r FROM prices) WHERE symbol = 'A'",
+                     f"SELECT * FROM (SELECT p.symbol, {before} AS b, count(*) OVER () AS n FROM prices AS p) WHERE symbol = 'A'", "SELECT * FROM (SELECT symbol, close FROM prices ORDER BY close LIMIT 5) WHERE symbol = 'A'",
+                     "SELECT * FROM (SELECT symbol, close FROM prices) WHERE symbol = 'A' OR close > 1", "SELECT * FROM (SELECT upper(symbol) AS symbol FROM prices) WHERE symbol = 'A'",
+                     "SELECT * FROM (SELECT symbol, close FROM prices) AS x(close, symbol) WHERE symbol = 'A'", "SELECT * FROM (SELECT symbol, close FROM prices) AS x LEFT JOIN other AS o ON true WHERE x.symbol = 'A'",
+                     "WITH d AS (SELECT symbol, close FROM prices) SELECT * FROM d WHERE symbol = 'A' AND close > (SELECT avg(close) FROM d)", "SELECT * FROM (SELECT symbol, close FROM prices QUALIFY row_number() OVER (ORDER BY close) < 5) WHERE symbol = 'A'",
+                     "SELECT * FROM (SELECT symbol, count(*) AS n FROM prices GROUP BY ALL) WHERE symbol = 'A'", "SELECT * FROM (SELECT symbol, lag(close) OVER w AS b FROM prices WINDOW w AS (ORDER BY day)) WHERE symbol = 'A'",
+                     "SELECT * FROM (SELECT symbol, close / (SELECT max(close) FROM prices) AS part FROM prices) WHERE symbol = 'A'", "SELECT * FROM (SELECT symbol FROM prices) WHERE day = '2026-12-10'"):
+            self.assertIsNone(rows(text), text)
+
     def test_every_row_is_read_when_in_doubt(self):
         for text in ("SELECT close FROM prices", "SELECT close FROM prices WHERE day = '2026-12-10' OR close > 1", "SELECT close FROM prices WHERE NOT day = '2026-12-10'",
                      "SELECT close FROM prices WHERE day < (SELECT max(day) FROM prices)", "SELECT close FROM prices WHERE day = (SELECT max(day) FROM prices WHERE close > 1)",
