@@ -51,6 +51,15 @@ PLAN = """Some of these tables hold daily share prices from an Indian stock exch
   round((arg_max(CLOSE, DAY) / arg_min(BEFORE, DAY) - 1) * 100, 2) AS change_pct, max(HIGH) AS highest, arg_max(DAY, HIGH) AS highest_on,
   min(LOW) AS lowest, arg_min(DAY, LOW) AS lowest_on FROM HISTORY WHERE SYMBOL IN ('TCS', 'INFY')STOCKS
   AND DAY BETWEEN '2026-12-01' AND '2026-12-31' GROUP BY SYMBOL
+- "Best return", "best performers" and "top gainers" name a measure: the highest change in percent. Answer them, never clarify. "Last year"
+  and "last whole year" are the calendar year before that of the newest day, from 1 January to 31 December. "Over the last year" and "in the last 12
+  months" are change_1y_pct. Say in the answer which days were compared.
+- All shares in a month or a calendar year. The last line leaves out shares that were listed later, which have no change for the whole period.
+  If all prices start later than the period, choose cannot_answer and say from when they go:
+  SELECT SYMBOL, arg_min(BEFORE, DAY) AS close_before, arg_max(CLOSE, DAY) AS last_close,
+  round((arg_max(CLOSE, DAY) / arg_min(BEFORE, DAY) - 1) * 100, 2) AS change_pct FROM HISTORY
+  WHERE DAY BETWEEN '2026-01-01' AND '2026-12-31'STOCKSFIRMS
+  GROUP BY SYMBOL HAVING min(DAY) <= '2026-01-10' ORDER BY change_pct DESC LIMIT 10
 ADJUSTING- Totals of a period are made from the daily prices too:
   SELECT SYMBOL, TOTAL FROM PRICES WHERE DAY BETWEEN '2026-12-01' AND '2026-12-31'STOCKSFIRMS
   GROUP BY SYMBOL ORDER BY 2 DESC LIMIT 5
@@ -81,8 +90,9 @@ ANSWER = """The rows come from daily share prices of an Indian stock exchange. M
   query does not filter by day.
 - If the question asks for a number of shares up to 10 and that many rows are here, name all of them, each on its own line with the one
   figure it is ranked by. The limits of 3 items and 90 words do not apply then.
-- A query that only takes symbols from stock_signals leaves out funds (ETFs) and shares that were not traded on the newest day. Say that in
-  these words if it matters, and never speak of a list or of signals.
+- A query that only takes symbols from stock_signals leaves out funds (ETFs) and shares that were not traded on the newest day, and one
+  with a condition on min(day) those that were listed later. Say so in one short last sentence, such as "Without funds (ETFs) and shares
+  listed during 2026." Never speak of a list or of signals.
 - A share that is 0 percent below its 52-week high closed at that high. Say "closed at its 52-week high" instead of "0.00% below".
 - Write for someone who knows shares, not databases: "14-day RSI", "volume against the 20-day average". Never mention the query, a filter,
   a table, or a column name such as days_rising or rsi_14. If truncated is false, all rows are here, so never say that there may be more.

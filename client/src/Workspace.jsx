@@ -71,7 +71,7 @@ export default function Workspace({ load, path, token, pdf, explore, files, head
 
   // `report` runs a saved report: its address, shown under its title.
   const send = useCallback(async (text, report) => {
-    if (running.current || text.trim().length < 2) return
+    if (running.current || !text.trim()) return
     const scope = report ? null : latest.current
     if (scope?.length === 0) return
     if (!report && fresh.current) thread.current = crypto.randomUUID()
@@ -227,7 +227,7 @@ export default function Workspace({ load, path, token, pdf, explore, files, head
         <form onSubmit={e => { e.preventDefault(); send(question) }}>
           <input ref={input} aria-label={waiting ? 'Your reply' : 'Question'} placeholder={waiting ? 'Type your reply' : turns.length && !changedScope ? 'Ask a follow-up' : 'Ask a question'} value={question} disabled={closed} maxLength={500} onChange={e => setQuestion(e.target.value)}/>
           {busy ? <button type="button" aria-label="Stop" onClick={() => running.current?.abort()}><Square size={15} fill="currentColor"/></button> :
-            <button aria-label="Ask" disabled={question.trim().length < 2 || !closed && sources.length > 0 && !used.length}><ArrowUp size={20}/></button>}
+            <button aria-label="Ask" disabled={question.trim().length < (waiting ? 1 : 2) || !closed && sources.length > 0 && !used.length}><ArrowUp size={20}/></button>}
         </form>
       </section>
       {data && <Sheet tables={data.tables} documents={data.documents ?? []} definitions={definitions} manage={manage} reports={reports} connect={connect} onCell={mark} pdf={pdf} explore={explore} turn={shown} tab={view.tab} marked={view.marked} page={view.page}
