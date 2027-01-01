@@ -495,7 +495,7 @@ class ConnectedTests(Accounts):
         thread = str(uuid.uuid4())
         self.ask(self.a, "How many?", thread, [query("SELECT COUNT(*) AS n FROM orders")], ("2 orders.",))
         self.call(self.a, "POST", "/reports", json={"title": "Orders", "question": "How many?", "sql": "SELECT 1", "searches": [], "definitions": [], "files": ["Shop"]})
-        self.assertEqual(len(self.call(self.a, "GET", f"/connections/{id}/tables").json()["tables"]), 6)
+        self.assertEqual(len(self.call(self.a, "GET", f"/connections/{id}/tables").json()["tables"]), 7)
         self.assertEqual(self.call(self.a, "PUT", f"/connections/{id}/tables", json={"tables": [{"schema": "public", "name": "recent"}]}).status_code, 204)
         page = self.call(self.a, "GET").json()
         self.assertEqual(([t["file"] for t in page["tables"]], len(page["reports"])), (["recent"], 1))
@@ -563,14 +563,14 @@ class ConnectedTests(Accounts):
     def test_an_imported_csv_file_can_be_calculated_with(self):
         """Exchanges put a space before names and values. Half the columns are empty, which must not count as used memory."""
         empty = ", ".join(f"NULL::text AS e{i}" for i in range(60))
-        self._undo(sql.SQL("CREATE TABLE prices AS SELECT 'S' || g AS \"SYMBOL\", ' 0' || 1 + g % 9 || '-Dec-2026' AS \" DATE1\", ' ' || g || '.50' AS \" CLOSE\", " + empty
-                           + " FROM generate_series(1, 30000) g; GRANT SELECT ON prices TO {}").format(sql.Identifier(self.shop)))
-        self.addCleanup(self._undo, "DROP TABLE prices")
+        self._undo(sql.SQL("CREATE TABLE imported AS SELECT 'S' || g AS \"SYMBOL\", ' 0' || 1 + g % 9 || '-Dec-2026' AS \" DATE1\", ' ' || g || '.50' AS \" CLOSE\", " + empty
+                           + " FROM generate_series(1, 30000) g; GRANT SELECT ON imported TO {}").format(sql.Identifier(self.shop)))
+        self.addCleanup(self._undo, "DROP TABLE imported")
         with patch.object(databases, "MAX_SIZE", 40_000_000):
-            self.assertEqual(self.connect(self.a, "prices").status_code, 201)
+            self.assertEqual(self.connect(self.a, "imported").status_code, 201)
             [table] = self.call(self.a, "GET").json()["tables"]
             self.assertEqual([(c["name"], c["type"]) for c in table["columns"][:3]], [("SYMBOL", "VARCHAR"), ("DATE1", "DATE"), ("CLOSE", "DECIMAL(38,2)")])
-            events = self.ask_about(self.a, None, [query("SELECT MAX(CLOSE) AS top, MAX(DATE1) AS day FROM prices")], ("30000.50 on 2026-12-09.",))
+            events = self.ask_about(self.a, None, [query("SELECT MAX(CLOSE) AS top, MAX(DATE1) AS day FROM imported")], ("30000.50 on 2026-12-09.",))
         self.assertEqual(next(e for e in events if e["type"] == "rows")["rows"], [["30000.50", "2026-12-09"]])
 
     def test_a_file_cannot_take_the_name_of_a_database(self):
