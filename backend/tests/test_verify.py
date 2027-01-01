@@ -46,6 +46,10 @@ class AnswerTests(unittest.TestCase):
         self.assertEqual(pages_behind(rates, pages, ""), [1])
         self.assertEqual(pages_behind("SELECT id FROM t WHERE total > 20000", pages, "Who asks the director?"), [2])
         self.assertEqual(pages_behind("SELECT id FROM t WHERE total > 20000", pages, "Which are above 20,000?"), [])
+        for limit in ("price > rate * 1.05", "price / rate - 1 > 0.05", "over_pct > 5"):
+            self.assertEqual(pages_behind(f"SELECT id FROM t WHERE {limit}", pages, "Which must be disputed?"), [2], limit)
+            self.assertEqual(pages_behind(f"SELECT id FROM t WHERE {limit}", pages, "Which are more than 5% above?"), [], limit)
+        self.assertEqual(pages_behind("SELECT id FROM t WHERE price > rate * 1.07 LIMIT 5", pages, ""), [])
         self.assertIn("Cite only", check_answer("It is 382.40 [2].", "How much?", RESULT, pages, rates, [1])[0])
 
     def test_rates_copied_into_sql_must_be_in_a_page(self):

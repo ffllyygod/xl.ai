@@ -172,15 +172,18 @@ def check_answer(answer, question, result, passages, sql="", behind=()):
     return problems
 
 
+PERCENT = re.compile(r"(\d+(?:\.\d+)?)\s*(?:%|per ?cent\b)", re.I)
+
+
 def pages_behind(sql, passages, question):
     """Return the numbers of the passages whose values the query uses, so an answer can only cite those.
 
     Small whole numbers and 100 appear in any query (LIMIT 10, ROUND(x, 2), 100 * share), so they count only when the
-    query states them as data.
+    query states them as data. A limit in percent is often written as a factor, so 1.05 and 0.05 also stand for 5%.
     """
     tree = sqlglot.parse_one(sql, read="duckdb")
     stated = {id(literal) for literal in _constants(tree)}
-    asked, used = set(numbers(question)), set()
+    asked, used, shares = set(numbers(question)), set(), set()
     for literal in tree.find_all(exp.Literal):
         if literal.is_string or literal.find_ancestor(exp.DataType):
             continue
@@ -188,7 +191,13 @@ def pages_behind(sql, passages, question):
         common = value == value.to_integral_value() and (value <= 10 or value == 100)
         if value not in asked and value not in (0, 1) and (id(literal) in stated or not common):
             used.add(value)
-    return [i for i, p in enumerate(passages, 1) if used & set(numbers(p["text"]))]
+        if value != value.to_integral_value() and value < 2:
+            shares |= {abs(value - 1) * 100, value * 100}
+        elif isinstance(literal.parent, (exp.GT, exp.GTE, exp.LT, exp.LTE)):
+            shares.add(value)
+    shares -= asked
+    return [i for i, p in enumerate(passages, 1)
+            if used & set(numbers(p["text"])) or shares & {Decimal(n) for n in PERCENT.findall(p["text"])}]
 
 
 def _constants(tree):
