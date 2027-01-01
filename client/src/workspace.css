@@ -42,6 +42,7 @@ height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);background:var(
 .answer .save button{background:var(--go);color:var(--go-ink);border-radius:9px;padding:9px 16px;font-weight:550;line-height:1.4}
 .answer .save button:disabled{background:var(--off);color:var(--off-ink);cursor:default}
 .answer .save p{flex-basis:100%;margin:0;color:var(--find)}
+.answer .cell,.answer .cite{cursor:pointer}
 .answer .cell{display:inline;color:var(--find);font:inherit;text-align:left;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 40%,transparent);text-underline-offset:4px;font-variant-numeric:tabular-nums}
 .answer .cell:hover,.answer .cell:focus-visible{text-decoration-color:currentColor}
 .answer .cite{display:inline-grid;place-items:center;min-width:21px;height:21px;padding:0 5px;margin-left:4px;border-radius:6px;background:color-mix(in srgb,var(--find) 15%,transparent);color:var(--find);font-size:13px;line-height:1;vertical-align:.08em;font-variant-numeric:tabular-nums}

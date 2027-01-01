@@ -4,6 +4,10 @@ from dataclasses import dataclass
 from datetime import date
 from statistics import median
 
+import sqlglot
+from sqlglot import exp
+
+from .funds import FUNDS, NAMES, is_fund
 from .guard import tables_in
 
 # Columns as the exchanges and common data services name them. Compared without signs and capitals.
@@ -14,6 +18,7 @@ COLUMNS = {
     "close": {"close", "closeprice", "closingprice", "clspric"},
     "previous": {"prevclose", "previousclose", "prvsclsgpric", "prevcloseprice", "previouscloseprice"},
     "series": {"series", "sctysrs"},
+    "isin": {"isin", "isinno", "isinnumber", "isincode"},
     "volume": {"volume", "tottrdqty", "ttltradgvol", "ttltrdqnty", "totaltradedquantity", "tradedquantity"},
     "value": {"turnover", "turnoverlacs", "tottrdval", "ttltrfval", "tradedvalue", "totaltradedvalue"},
     "delivery": {"delivper", "deliveryper", "deliverypercent", "deliverypercentage", "deliverypct"},
@@ -46,8 +51,9 @@ PLAN = """Some of these tables hold daily share prices from an Indian stock exch
   min(LOW) AS lowest, arg_min(DAY, LOW) AS lowest_on FROM HISTORY WHERE SYMBOL IN ('TCS', 'INFY')STOCKS
   AND DAY BETWEEN '2026-12-01' AND '2026-12-31' GROUP BY SYMBOL
 - Totals of a period are made from the daily prices too:
-  SELECT SYMBOL, TOTAL FROM PRICES WHERE DAY BETWEEN '2026-12-01' AND '2026-12-31'STOCKS
+  SELECT SYMBOL, TOTAL FROM PRICES WHERE DAY BETWEEN '2026-12-01' AND '2026-12-31'STOCKSFIRMS
   GROUP BY SYMBOL ORDER BY 2 DESC LIMIT 5
+- Funds (ETFs) such as NIFTYBEES or LIQUIDBEES are not stocks. SIGNALS leaves them out. For a question about a fund use PRICES.
 - "Today", "latest" and "last day" mean the newest day in the table, and "yesterday" the trading day before it. Never use
   current_date. "The last 5 days" are the 5 newest dates in the table.
 - "not_possible_yet" lists measures that need more history than there is. If a question needs one of them, choose
@@ -70,6 +76,9 @@ ANSWER = """The rows come from daily share prices of an Indian stock exchange. M
   query does not filter by day.
 - If the question asks for a number of shares up to 10 and that many rows are here, name all of them, each on its own line with the one
   figure it is ranked by. The limits of 3 items and 90 words do not apply then.
+- A query that only takes symbols from stock_signals leaves out funds (ETFs) and shares that were not traded on the newest day. Say that in
+  these words if it matters, and never speak of a list or of signals.
+- A share that is 0 percent below its 52-week high closed at that high. Say "closed at its 52-week high" instead of "0.00% below".
 - Write for someone who knows shares, not databases: "14-day RSI", "volume against the 20-day average". Never mention the query, a filter,
   a table, or a column name such as days_rising or rsi_14. If truncated is false, all rows are here, so never say that there may be more.
 - Never recommend to buy, sell or hold, and never say what a price will do."""
@@ -162,7 +171,13 @@ def _with_series(source):
 def shares_in(source):
     """The symbols in the rows that are known, without bonds and funds."""
     at, name = _with_series(source), places(source.headers)["name"]
-    return [row[name].strip() for row in source.rows if row[name] and (at is None or f"'{(row[at] or '').strip()}'" in STOCKS)]
+    return [row[name].strip() for row in source.rows if row[name] and (at is None or f"'{(row[at] or '').strip()}'" in STOCKS) and not is_fund(row[name].strip())]
+
+
+def _has_funds(source):
+    """The known rows of a large table are a sample, in which the few funds can be missing."""
+    at = places(source.headers)["name"]
+    return bool(source.remote) or any(row[at] and is_fund(row[at].strip()) for row in source.rows)
 
 
 def _only_stocks(source):
@@ -205,17 +220,32 @@ def plan_rules(signals):
     elif "volume" in known:
         total = f"sum({_quoted(headers[known['volume']])}) AS volume"
     real = {"TOTAL": total, "SIGNALS": signals.name, "SYMBOL": name, "DAY": day, "CLOSE": close, "HIGH": high, "LOW": low, "PRICES": prices, "BEFORE": before, "HISTORY": history}
-    return re.sub(rf"\b({'|'.join(real)})\b", lambda found: real[found[0]], PLAN.replace("STOCKS", " AND " * bool(stocks) + stocks))
+    return re.sub(rf"\b({'|'.join(real)})\b", lambda found: real[found[0]], PLAN.replace("STOCKS", " AND " * bool(stocks) + stocks)
+                  .replace("FIRMS", f"\n  AND {name} IN (SELECT symbol FROM {signals.name})" if _has_funds(signals.source) else ""))
 
 
 def overlooked(sql, signals):
     """A reminder for a query about the daily prices that would count bonds and funds as stocks. None if it is fine."""
-    if not signals or not (stocks := _only_stocks(signals.source)) or signals.source.name not in tables_in(sql):
+    if not signals or signals.source.name not in (read := tables_in(sql)):
         return None
-    series = signals.source.headers[_with_series(signals.source)]
-    if re.search(rf"(?<!\w){re.escape(series)}(?!\w)", sql, re.I):
-        return None
-    return f"{signals.source.name} also has bonds and the like. Add {stocks} to keep only stocks."
+    headers, missing = signals.source.headers, []
+    if stocks := _only_stocks(signals.source):
+        series = headers[_with_series(signals.source)]
+        if not re.search(rf"(?<!\w){re.escape(series)}(?!\w)", sql, re.I):
+            missing.append(f"Add {stocks} to leave out bonds and the like.")
+    if signals.name not in read and _has_funds(signals.source) and _compares_shares(sql, name := headers[places(headers)["name"]]):
+        missing.append(f"Add {_quoted(name)} IN (SELECT symbol FROM {signals.name}) to leave out funds (ETFs), unless the question is about them.")
+    return f"{signals.source.name} does not only have stocks. {' '.join(missing)}" if missing else None
+
+
+def _compares_shares(sql, name):
+    """Whether a query is about many shares and not about those that it names."""
+    tree = sqlglot.parse_one(sql, read="duckdb")
+
+    def is_name(node):
+        return isinstance(node, exp.Column) and node.name.casefold() == name.casefold()
+    named = any(any(map(is_name, condition.find_all(exp.Column))) and condition.find(exp.Literal) for condition in tree.find_all(exp.EQ, exp.In, exp.Like, exp.ILike))
+    return not named
 
 
 def _quoted(name):
@@ -264,6 +294,7 @@ def hunts(signals, example=None, days=0):
 # ---- The usual measures for every share, calculated by tested code instead of by the model ----
 
 NAME = "stock_signals"
+YEAR_BEGAN, YEAR_TRADED = 335, 200  # A 52-week high needs a share that is that many days old, and a table with that many trading days of the last year.
 RECENT = 400  # Calendar days. Enough for 200 trading days and a year.
 # Name, type in DuckDB and in Postgres, the calendar days of prices it needs with some room for holidays, and what it means.
 SIGNALS = [
@@ -288,7 +319,7 @@ SIGNALS = [
     ("avg_200", "DECIMAL(38,2)", 296, "average close of the last 200 trading days"),
     ("days_above_avg_50", "BIGINT", 76, "days in a row with the close above avg_50, counted for about 220 days at most. 1 means it crossed above on this day, 0 that it is not above"),
     ("days_avg_50_above_200", "BIGINT", 298, "days in a row with avg_50 above avg_200, counted for about 80 days at most. 1 means it crossed above on this day, 0 that it is not above"),
-    ("high_52w", "DECIMAL(38,2)", 360, "highest price of the last 365 days"),
+    ("high_52w", "DECIMAL(38,2)", 360, "highest price of the last 365 days, blank for a share with less than about a year of prices, and for all if the table has gaps"),
     ("low_52w", "DECIMAL(38,2)", 360, "lowest price of the last 365 days"),
     ("below_high_52w_pct", "DECIMAL(38,2)", 360, "how far the close is below high_52w, in percent of it. 0 is at the high"),
     ("change_5d_pct", "DECIMAL(38,2)", 7, "change over the last 5 trading days in percent"),
@@ -316,7 +347,7 @@ class Signals:
     newer: str = ""  # Another table that goes on for a few more days.
 
     def described(self):
-        note = f"Calculated from {self.source.name}. One row for each share traded on the newest day{', without bonds, funds and the SME market' if _only_stocks(self.source) else ''}."
+        note = f"Calculated from {self.source.name}. One row for each share traded on the newest day, without funds (ETFs){', bonds and the SME market' if _only_stocks(self.source) else ''}."
         if self.newer:
             note += f" The newest day there is {ends_of(self.source)[1]}. {self.newer} has newer prices, but too few days for all measures."
         found = {"table": self.name, "rows": "one for each share", "note": note,
@@ -383,6 +414,9 @@ def signals_of(tables, taken):
     source, newer = _main(tables)
     numbers, ends = _numbers(source), ends_of(source)
     span = (ends[1] - ends[0]).days if ends else 10_000
+    if not source.remote:  # Days without prices are no history. 1.6 calendar days for each trading day leave room for holidays.
+        at = source.headers.index(day_column(source.headers, source.types))
+        span = min(span, int(1.6 * len({row[at][:10] for row in source.rows if row[at]})))
     given = {"previous_close", "change_pct", "moved"} if "previous" in numbers else set()  # Then one day is enough.
     needs = {"volume": "volume", "turnover_crore": "value", "delivery_pct": "delivery", "average_volume_20": "volume", "volume_ratio": "volume"}
     possible = [c for c in SIGNALS if needs.get(c[0]) is None or needs[c[0]] in numbers and (c[0] != "turnover_crore" or "volume" in numbers)]
@@ -424,8 +458,8 @@ def signals_sql(signals, source, cells):
                           "THEN value / 100 WHEN value / nullif(close * volume, 0) BETWEEN 0.00000003 AND 0.0000003 THEN value END",
         "delivery_pct": "delivery", "days_rising": "days_rising", "days_falling": "days_falling", "high_20": "high_20", "low_20": "low_20", "average_volume_20": "volume_20",
         "volume_ratio": "volume / nullif(volume_20, 0)", "rsi_14": "CASE WHEN rise + fall = 0 THEN NULL WHEN fall = 0 THEN 100 ELSE 100 - 100 / (1 + rise / fall) END",
-        "avg_20": "a20", "avg_50": "a50", "avg_200": "a200", "days_above_avg_50": "days_50", "days_avg_50_above_200": "days_200", "high_52w": "high_year", "low_52w": "low_year",
-        "below_high_52w_pct": "(1 - close / nullif(high_year, 0)) * 100", "change_5d_pct": change("close_5"), "change_1m_pct": change("close_1m"), "change_3m_pct": change("close_3m"),
+        "avg_20": "a20", "avg_50": "a50", "avg_200": "a200", "days_above_avg_50": "days_50", "days_avg_50_above_200": "days_200", "high_52w": "CASE WHEN whole_year THEN high_year END", "low_52w": "CASE WHEN whole_year THEN low_year END",
+        "below_high_52w_pct": "CASE WHEN whole_year THEN (1 - close / nullif(high_year, 0)) * 100 END", "change_5d_pct": change("close_5"), "change_1m_pct": change("close_1m"), "change_3m_pct": change("close_3m"),
         "change_6m_pct": change("close_6m"), "change_1y_pct": change("close_1y"), "growth_3y_pct": growth("close_3y", 3), "growth_5y_pct": growth("close_5y", 5),
         "first_day": "CASE WHEN close_first IS NOT NULL THEN oldest END", "first_close": "close_first", "change_since_first_day_pct": change("close_first"), "possible_split": "possible_split",
     }
@@ -441,14 +475,15 @@ def signals_sql(signals, source, cells):
         return f"CASE WHEN count(*) FILTER (WHERE r BETWEEN {first} AND {first + rows - 1} AND fresh) = {rows} THEN {value} FILTER (WHERE r BETWEEN {first} AND {first + rows - 1}) END"
     return f"""WITH xlai_bounds AS (SELECT min({day}) AS oldest, max({day}) AS newest FROM {source} WHERE {number("close")} > 0{stocks}),
 xlai_typed AS (SELECT CAST({cells[known["name"]]} AS VARCHAR) AS symbol, {day} AS day, {number("high")} AS high, {number("low")} AS low, {number("close")} AS close,
-  {number("previous")} AS previous, {number("volume")} AS volume, {number("value")} AS value, {number("delivery")} AS delivery FROM {source} WHERE {day} IS NOT NULL{stocks}),
+  {number("previous")} AS previous, {number("volume")} AS volume, {number("value")} AS value, {number("delivery")} AS delivery,
+  {f"CAST({cells[known['isin']]} AS VARCHAR)" if "isin" in known else "CAST(NULL AS VARCHAR)"} AS isin FROM {source} WHERE {day} IS NOT NULL{stocks}),
 xlai_prices AS (SELECT DISTINCT ON (symbol, day) xlai_typed.*, oldest, newest FROM xlai_typed CROSS JOIN xlai_bounds
   WHERE symbol IS NOT NULL AND close > 0 AND (day > newest - INTERVAL '{RECENT} days' OR day = oldest OR {older}) ORDER BY symbol, day, volume DESC NULLS LAST),
 xlai_ranked AS (SELECT xlai_prices.*, day > newest - INTERVAL '{RECENT} days' AS fresh, row_number() {window}) AS r,
   CASE WHEN lead(day) {window}) > newest - INTERVAL '{RECENT} days' THEN lead(close) {window}) END AS before,
   CASE WHEN lead(day, 49) {window}) > newest - INTERVAL '{RECENT} days' THEN avg(CAST(close AS NUMERIC(30,6))) {window} ROWS BETWEEN CURRENT ROW AND 49 FOLLOWING) END AS a50,
   CASE WHEN lead(day, 199) {window}) > newest - INTERVAL '{RECENT} days' THEN avg(CAST(close AS NUMERIC(30,6))) {window} ROWS BETWEEN CURRENT ROW AND 199 FOLLOWING) END AS a200 FROM xlai_prices),
-xlai_measured AS (SELECT symbol, max(newest) AS newest, max(oldest) AS oldest, max(close) FILTER (WHERE r = 1) AS close, coalesce(max(previous) FILTER (WHERE r = 1), max(before) FILTER (WHERE r = 1)) AS previous,
+xlai_measured AS (SELECT symbol, max(isin) AS isin, min(day) AS began, count(*) FILTER (WHERE day > newest - INTERVAL '365 days') AS traded, max(newest) AS newest, max(oldest) AS oldest, max(close) FILTER (WHERE r = 1) AS close, coalesce(max(previous) FILTER (WHERE r = 1), max(before) FILTER (WHERE r = 1)) AS previous,
   max(volume) FILTER (WHERE r = 1) AS volume, max(value) FILTER (WHERE r = 1) AS value, max(delivery) FILTER (WHERE r = 1) AS delivery,
   min(r) FILTER (WHERE before IS NULL OR close <= before) - 1 AS days_rising, min(r) FILTER (WHERE before IS NULL OR close >= before) - 1 AS days_falling,
   {full(20, 2, "max(high)")} AS high_20, {full(20, 2, "min(low)")} AS low_20, {full(20, 2, "avg(volume)")} AS volume_20, {full(20, 1, "avg(close)")} AS a20,
@@ -460,5 +495,7 @@ xlai_measured AS (SELECT symbol, max(newest) AS newest, max(oldest) AS oldest, m
   max(high) FILTER (WHERE day > newest - INTERVAL '365 days') AS high_year, min(low) FILTER (WHERE day > newest - INTERVAL '365 days') AS low_year,
   max(close) FILTER (WHERE r = 6 AND fresh) AS close_5, {back(1)} AS close_1m, {back(3)} AS close_3m, {back(6)} AS close_6m, {back(12)} AS close_1y, {back(36)} AS close_3y, {back(60)} AS close_5y,
   max(close) FILTER (WHERE day = oldest) AS close_first, max(day) FILTER (WHERE close < before * 0.6) AS possible_split
-  FROM xlai_ranked GROUP BY symbol HAVING max(day) = max(newest))
-SELECT {", ".join(shown(name, kind) for name, kind, *_ in signals.columns)} FROM xlai_measured"""
+  FROM xlai_ranked GROUP BY symbol HAVING max(day) = max(newest)),
+xlai_whole AS (SELECT xlai_measured.*, began <= newest - INTERVAL '{YEAR_BEGAN} days' AND max(traded) OVER () >= {YEAR_TRADED} AS whole_year FROM xlai_measured)
+SELECT {", ".join(shown(name, kind) for name, kind, *_ in signals.columns)} FROM xlai_whole
+WHERE trim(symbol) NOT IN ({", ".join(f"'{fund}'" for fund in sorted(FUNDS))}) AND NOT trim(symbol) ~ '{NAMES}' AND (isin IS NULL OR isin NOT LIKE 'INF%')"""

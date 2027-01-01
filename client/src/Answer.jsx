@@ -2,18 +2,25 @@ import { useState } from 'react'
 import { Check, TriangleAlert } from 'lucide-react'
 import { address, citedPages, grouped, linkCells, splitCitations } from './lib/cells'
 
+// A real button would be left out when someone selects the answer and copies it.
+function Press({ onPress, ...more }) {
+  return <span role="button" tabIndex={0} onClick={onPress} onKeyDown={event => {
+    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onPress() }
+  }} {...more}/>
+}
+
 function Line({ text, turn, onMark, onPage }) {
   return splitCitations(text, turn.pages).map((part, i) => part.page ?
-    <button key={i} className="cite" title={`${part.page.document}, page ${part.page.page}`}
-      aria-label={`Source: ${part.page.document}, page ${part.page.page}`} onClick={() => onPage(turn.id, part.page)}>{part.page.number}</button> :
+    <Press key={i} className="cite" title={`${part.page.document}, page ${part.page.page}`}
+      aria-label={`Source: ${part.page.document}, page ${part.page.page}`} onPress={() => onPage(turn.id, part.page)}>{part.page.number}</Press> :
     <Cells key={i} text={part} turn={turn} onMark={onMark}/>)
 }
 
 function Cells({ text, turn, onMark }) {
   return linkCells(text, turn.result).map((part, i) => typeof part === 'string' ? part :
-    <button key={i} className="cell" title={`Cell ${address(part.row, part.column)}`}
+    <Press key={i} className="cell" title={`Cell ${address(part.row, part.column)}`}
       aria-label={`${part.text}, cell ${address(part.row, part.column)}`}
-      onMouseEnter={() => onMark(turn.id, part)} onFocus={() => onMark(turn.id, part)} onClick={() => onMark(turn.id, part, true)}>{part.text}</button>)
+      onMouseEnter={() => onMark(turn.id, part)} onFocus={() => onMark(turn.id, part)} onPress={() => onMark(turn.id, part, true)}>{part.text}</Press>)
 }
 
 export function Checked({ problems }) {
