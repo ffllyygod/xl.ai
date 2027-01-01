@@ -136,6 +136,9 @@ def daily(table):
     """Whether there is one price for each share and day. Hourly prices, futures and options have several. Judged by the rows that are known."""
     headers, known = table.headers, places(table.headers)
     day, name, close = headers.index(day_column(headers, table.types)), known["name"], known["close"]
+    first, last = (table.remote["ranges"].get(headers[day]) or ("", "")) if table.remote else ("", "")
+    if first[11:16] != last[11:16]:  # The rows of a large table are a sample, which can have a single hour of each day.
+        return False
     terms = [i for i, header in enumerate(headers) if _letters(header) in TERMS]
     prices, times, several, contracts = {}, {}, 0, 0
     for row in table.rows:

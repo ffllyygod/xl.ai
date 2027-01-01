@@ -181,6 +181,10 @@ class ChosenTests(unittest.TestCase):
         self.assertIsNone(self.signals(table(hourly, kinds=kinds)))
         scattered = [[f"S{i}", *r[1:]] for i, r in enumerate(hourly)]  # A sample of a large table: no share is there twice.
         self.assertIsNone(self.signals(table(scattered, kinds=kinds)))
+        for end, found in (("10:00:00", False), ("04:00:00", True)):
+            sampled = [[*r[:2], f"{r[2]} 04:00:00", *r[3:]] for r in days]
+            large = Table("candles", "db", SIMPLE, kinds, sampled, remote={"rows": 111_020, "ranges": {"day": [f"{days[0][2]} 04:00:00", f"{days[-1][2]} {end}"]}})
+            self.assertEqual(self.signals(large) is not None, found)
         midnight = [[*r[:2], f"{r[2]} 18:30:00", *r[3:]] for r in [*days, *walk("INFY", 30)]]
         self.assertIsNotNone(self.signals(table(midnight, kinds=kinds)))
         self.assertIsNotNone(self.signals(table([*days, *days])))  # Loaded twice by accident.
