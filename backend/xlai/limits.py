@@ -19,14 +19,17 @@ def question_rules(visitor=None, member=None):
     """Rules for one question, checked in order. The first one that is used up stops the question.
 
     Every question costs the owner of this site money, so the days are limited as well as the minutes. The demo
-    may use only a part of what everyone shares, so demo visitors can never lock out signed-in members.
+    may use only a part of what everyone shares, so demo visitors can never lock out signed-in members. One person
+    cannot use up a day either, not with several workspaces and not in the demo.
     """
     everyone = [Rule("everyone", 12, MINUTE, BUSY), Rule("everyone:day", 600, DAY, "All questions for today are used up. Please try again tomorrow.")]
     if member:
         return [Rule(f"member:{member.user}", 6, MINUTE, "You can ask 6 questions a minute. Please wait a moment."),
+                Rule(f"member:{member.user}:day", 100, DAY, "You have used your 100 questions for today."),
                 Rule(f"questions:{member.workspace}", 100, DAY, "This workspace has used its 100 questions for today."),
                 *everyone]
     return [Rule(f"visitor:{visitor}", 6, MINUTE, "You can ask 6 questions a minute. Please wait a moment."),
+            Rule(f"visitor:{visitor}:day", 60, DAY, "You have used your 60 demo questions for today. Please try again tomorrow."),
             Rule("demo", 8, MINUTE, BUSY),
             Rule("demo:day", 200, DAY, "The demo has used its questions for today. Please try again tomorrow."),
             *everyone]

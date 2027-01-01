@@ -403,7 +403,7 @@ def _obey(order):
                     loads[table.name] = _load_measured(table, path)
     if wrong:
         return {"retype": wrong}
-    with Engine([*(t for t in tables if not t.remote), *large], loads, memory="700MB", spill=SPILL, measures=bool(order.get("measures")) and not source) as engine:
+    with Engine([*(t for t in tables if not t.remote), *large], loads, memory="700MB", spill=SPILL, measures=order["behind"] if order.get("measures") and not source else False) as engine:
         for i in range(len(large)):
             os.remove(f"{i}.csv")
         shown = engine.show(query, limit=order["rows"], seconds=QUERY_SECONDS)
@@ -452,7 +452,7 @@ async def run(engine, sql, targets, workspace, rows=200, characters=None):
     measured_there = behind if behind and behind.remote else None
     needed = {t.file for t in [*used, *([measured_there] if measured_there else [])] if t.remote}
     order = {"sql": sql, "rows": rows, "characters": characters, "local": local_allowed(), "names": sorted(engine.names),
-             "measures": signals and signals.name, "measured": asdict(replace(measured_there, rows=[])) if measured_there else None,
+             "measures": signals and signals.name, "behind": behind and behind.name, "measured": asdict(replace(measured_there, rows=[])) if measured_there else None,
              "tables": [asdict(replace(t, rows=[]) if t.remote else t) for t in used],
              "targets": {name: {"target": asdict(targets[name]["target"]), "verified": targets[name]["verified"]} for name in needed}}
     order = await asyncio.to_thread(lambda: json.dumps(order).encode())

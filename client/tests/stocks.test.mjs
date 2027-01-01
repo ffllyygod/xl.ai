@@ -17,7 +17,7 @@ test('without prices the stock page says what is missing', () => {
   const none = huntOf({ table: null, groups: [] })
   assert.match(none.about, /Connect a database/)
   assert.equal(none.first, undefined)
-  assert.match(huntOf({ table: null, unfit: true, groups: [] }).about, /Hourly prices/)
+  assert.match(huntOf({ table: null, unfit: true, groups: [] }).about, /hourly prices.*two exchanges/)
   assert.match(huntOf({ table: 'p', groups: [] }).about, /no prices yet/)
   assert.match(huntOf({ table: 'p', problem: 'The database took too long.', groups }).about, /could not be read\. The database took too long\./)
 })

@@ -58,6 +58,29 @@ class AnswerTests(unittest.TestCase):
         self.assertEqual(pages_behind("SELECT id FROM t WHERE price > rate * 1.07 LIMIT 5", pages, ""), [])
         self.assertIn("Cite only", check_answer("It is 382.40 [2].", "How much?", RESULT, pages, rates, [1])[0])
 
+    def test_ordinary_comparisons_are_not_percentages_of_a_page(self):
+        page = [{"name": "terms.pdf", "page": 1, "text": "Interest 1% a month. 3% discount. Cap 50%. Fee 0%."}]
+        for query in ("SELECT a FROM t GROUP BY a HAVING COUNT(*) > 1", "SELECT a FROM (SELECT a, ROW_NUMBER() OVER (ORDER BY b) AS rn FROM t) WHERE rn <= 3",
+                      "SELECT a FROM t WHERE balance > 0", "SELECT quantile_cont(total, 0.5) FROM t", "SELECT a FROM t WHERE total > (SELECT quantile_cont(total, 0.5) FROM t)",
+                      "SELECT a FROM t WHERE abs(a - b) > 0.01"):
+            self.assertEqual(pages_behind(query, page, ""), [], query)
+        for query in ("SELECT total * 0.97 FROM t", "SELECT total * (1 - 0.03) FROM t", "SELECT a FROM t WHERE 100 * paid / total > 50"):
+            self.assertEqual(pages_behind(query, page, ""), [1], query)
+
+    def test_dates_of_the_query_do_not_excuse_figures(self):
+        rows = {"rows": [["North", 7]]}
+        for end in ("day >= '2026-01-01'", "day < '2026-01-01'"):
+            self.assertIn("31, 12", check_answer("31 orders in 12 regions.", "How many?", rows, [], f"SELECT a FROM t WHERE {end}")[0])
+        self.assertTrue(check_answer("Until 31 December 2025.", "How many?", rows, [], "SELECT a FROM t WHERE day >= '2026-01-01'"))
+        self.assertEqual(check_answer("7 until 31 December 2025.", "How many?", rows, [], "SELECT a FROM t WHERE day < '2026-01-01'"), [])
+
+    def test_a_month_or_week_may_be_named_by_its_last_day(self):
+        for unit, day in (("month", "30 June 2024"), ("week", "2024-06-07"), ("quarter", "30 June 2024"), ("year", "31 December 2024")):
+            start = {"month": "2024-06-01", "week": "2024-06-01", "quarter": "2024-04-01", "year": "2024-01-01"}[unit]
+            sql = f"SELECT date_trunc('{unit}', day) AS p, sum(x) FROM t GROUP BY 1"
+            self.assertEqual(check_answer(f"Up to {day}, it was 7.", "When?", {"rows": [[start, 7]]}, [], sql), [], unit)
+            self.assertTrue(check_answer(f"Up to {day}, it was 7.", "When?", {"rows": [[start, 7]]}, [], "SELECT day, x FROM t"), unit)
+
     def test_rates_copied_into_sql_must_be_in_a_page(self):
         for sql in ("WITH r(item, rate) AS (VALUES ('Bearing set', CAST({} AS DECIMAL(18, 2)))) SELECT ROUND(rate, 2) FROM r",
                     "WITH r AS (SELECT 'Bearing set' AS item, {} AS rate UNION ALL SELECT 'x', 90) SELECT * FROM r",

@@ -245,7 +245,7 @@ class Model:
                 except (openai.OpenAIError, ValidationError, ValueError, TimeoutError) as error:
                     problem = error
                 call["error"] = type(problem).__name__
-            log.warning("plan failed on %s: %s", chat.model_name, type(problem).__name__)
+            log.warning("plan failed on %s: %s %s", chat.model_name, type(problem).__name__, getattr(problem, "status_code", ""))  # 402 means that the credit is used up.
         if silent:
             return silent
         raise ModelUnavailable(type(problem).__name__) from problem
@@ -275,7 +275,7 @@ class Model:
                 except (openai.OpenAIError, TimeoutError) as error:
                     problem = error
                 call["error"] = type(problem).__name__
-            log.warning("answer failed on %s: %s", chat.model_name, type(problem).__name__)
+            log.warning("answer failed on %s: %s %s", chat.model_name, type(problem).__name__, getattr(problem, "status_code", ""))  # 402 means that the credit is used up.
             if begun and attempt < len(self.chats):
                 yield None
         raise ModelUnavailable(type(problem).__name__) from problem

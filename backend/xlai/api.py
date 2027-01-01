@@ -6,6 +6,7 @@ import time
 import random
 from collections.abc import Callable
 from contextlib import AsyncExitStack, asynccontextmanager
+from datetime import date, timedelta
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -204,8 +205,7 @@ def _hunt(tables):
         if not signals:
             return None, None
         if signals.source.remote:
-            at = market.places(signals.source.headers)["name"]
-            symbols = [row[at].strip() for row in signals.source.rows if row[at]]
+            symbols = market.shares_in(signals.source)
         else:
             symbols = [symbol for symbol, in engine.run(f"SELECT symbol FROM {signals.name}", limit=MAX_ROWS).rows]
     return signals, market.WELL_KNOWN if market.WELL_KNOWN in symbols else next(iter(symbols), None)
@@ -504,9 +504,9 @@ def create_app(model=None, counter=None, database=None, login=None):
             return {"table": None, "groups": []}
         try:
             async with live_tables(member.workspace, wanted) as (found, failed, _):
-                if failed:
-                    raise ConnectionFailed(" ".join(failed))
                 tables = [*(await saved.tables(member.workspace, sources) if sources else []), *found]
+                if failed and not tables:
+                    raise ConnectionFailed(" ".join(failed))
                 signals, example = await asyncio.to_thread(_hunt, tables)  # The engine chooses the table, so that the answers are about the same one.
             if not signals:
                 return {"table": None, "groups": [], "unfit": True}
@@ -519,9 +519,10 @@ def create_app(model=None, counter=None, database=None, login=None):
                     pass  # Any other share is an example too.
             return {"table": source.name, "first": ends and ends[0], "last": ends and ends[1],
                     "groups": market.hunts(signals, example, market.trading_days(ends)) if example else []}
-        except ConnectionFailed as error:  # The questions are still worth showing.
+        except ConnectionFailed as error:  # Some questions are still worth showing: those that need a month of prices at most.
             table = next(iter(live.values()), None) or fitting(listed)[0]
-            unread = Table(table["name"], "", table["headers"], table["types"], [], remote={"rows": table["row_count"], "ranges": {}})
+            unread = Table(table["name"], "", table["headers"], table["types"], [], remote={
+                "rows": table["row_count"], "ranges": {market.day_column(table["headers"], table["types"]): [str(date.today() - timedelta(days=30)), str(date.today())]}})
             return {"table": table["name"], "groups": market.hunts(market.signals_of([unread], set())), "problem": str(error)}
 
     @private.post("/explore")

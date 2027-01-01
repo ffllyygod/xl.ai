@@ -97,20 +97,45 @@ def days(text):
         | {(int(y), MONTHS[m[:3].lower()], int(d)) for m, d, y in MONTH_FIRST.findall(text)}
 
 
-def _wrong_days(answer, sources, result):
+def _wrong_days(answer, sources, result, ends):
     """Dates that are in no row. Their parts may well be: with 28 April 2023 and 1 May 2024 there, 28 April 2024 is still wrong."""
     known = {day for cell in _cells(result) for day in days(cell)}
-    asked = {day for source in sources for day in days(source)}
-    return sorted(days(answer) - known - asked - set(map(_day_before, asked))) if known else []
+    return sorted(days(answer) - known - {day for source in sources for day in days(source)} - ends) if known else []
 
 
-def _day_before(day):
-    """A query for March often ends with "before 1 April"."""
+def _last_days(sql, result):
+    """Days that a query means without writing them: the one before "day < 1 April", and the last one of a month that the rows name by its first."""
+    if not sql:
+        return set()
+    tree, found = sqlglot.parse_one(sql, read="duckdb"), set()
+    for limit in tree.find_all(exp.LT, exp.GT):
+        end = limit.expression if isinstance(limit, exp.LT) else limit.this
+        if not end.find(exp.Column, exp.Select):
+            found |= {_later(day, -1) for literal in end.find_all(exp.Literal) for day in days(literal.this)}
+    units = {unit.lower() for unit in re.findall(r"date_?trunc\(\s*'(week|month|quarter|year)'", sql, re.I)}
+    for year, month, day in {day for cell in _cells(result) for day in days(cell)} if units else ():
+        if "week" in units:
+            found.add(_later((year, month, day), 6))
+        for unit, size in (("month", 1), ("quarter", 3), ("year", 12)):
+            if unit in units and day == 1 and (month - 1) % size == 0:
+                end = month + size
+                found.add(_later((year + (end > 12), (end - 1) % 12 + 1, 1), -1))
+    return found
+
+
+def _later(day, by):
     try:
-        before = date(*day) - timedelta(days=1)
+        moved = date(*day) + timedelta(days=by)
     except (ValueError, OverflowError):
         return day
-    return before.year, before.month, before.day
+    return moved.year, moved.month, moved.day
+
+
+def _without(text, known):
+    """The text without these dates, so that their parts do not count as figures, neither here nor elsewhere in the text."""
+    for pattern in (DATE, DAY_FIRST, MONTH_FIRST):
+        text = pattern.sub(lambda m: " " if days(m[0]) & known else m[0], text)
+    return text
 
 
 def numbers(text):
@@ -163,9 +188,10 @@ def check_answer(answer, question, result, passages, sql="", behind=()):
     if passages and not cited and (not result or behind):
         problems.append("The answer uses a document but cites none.")
 
-    text = ORDINAL.sub(" ", CITATION.sub(" ", answer))
+    ends = _last_days(sql, result)
+    text = ORDINAL.sub(" ", _without(CITATION.sub(" ", answer), ends))
     sources = [question, sql, *(p["text"] for p in passages)]
-    evidence = {n for source in sources for n in numbers(source)} | {Decimal(part) for day in days(sql) for part in _day_before(day)}
+    evidence = {n for source in sources for n in numbers(source)}
     for cell in _cells(result):
         found = numbers(cell)
         evidence.update(found)
@@ -178,7 +204,7 @@ def check_answer(answer, question, result, passages, sql="", behind=()):
     missing = [n for n in dict.fromkeys(numbers(text)) if not is_supported(n, evidence)]
     if missing:
         problems.append(f"Not found in the rows or pages: {', '.join(format(n, 'f') for n in missing)}.")
-    if not passages and (wrong := _wrong_days(answer, sources, result)):  # Documents write dates in too many ways.
+    if not passages and (wrong := _wrong_days(answer, sources, result, ends)):  # Documents write dates in too many ways.
         problems.append(f"No row has the date {', '.join('{}-{:02}-{:02}'.format(*day) for day in wrong)}.")
     return problems
 
@@ -190,7 +216,8 @@ def pages_behind(sql, passages, question):
     """Return the numbers of the passages whose values the query uses, so an answer can only cite those.
 
     Small whole numbers and 100 appear in any query (LIMIT 10, ROUND(x, 2), 100 * share), so they count only when the
-    query states them as data. A limit in percent is often written as a factor, so 1.05 and 0.05 also stand for 5%.
+    query states them as data. A limit in percent is often written as a factor, so 1.05 and 0.05 also stand for 5%, but only
+    where something is multiplied by them or a ratio is compared with them. COUNT(*) > 1 has nothing to do with "1% a month".
     """
     tree = sqlglot.parse_one(sql, read="duckdb")
     stated = {id(literal) for literal in _constants(tree)}
@@ -202,13 +229,31 @@ def pages_behind(sql, passages, question):
         common = value == value.to_integral_value() and (value <= 10 or value == 100)
         if value not in asked and value not in (0, 1) and (id(literal) in stated or not common):
             used.add(value)
-        if value != value.to_integral_value() and value < 2:
-            shares |= {abs(value - 1) * 100, value * 100}
-        elif isinstance(literal.parent, (exp.GT, exp.GTE, exp.LT, exp.LTE)):
-            shares.add(value)
-    shares -= asked
+        factor = value != value.to_integral_value() and value < 2
+        if factor and isinstance(_around(literal), (exp.Mul, exp.Div, exp.Add, exp.Sub)) or _next_to_a_ratio(literal):
+            shares |= {abs(value - 1) * 100, value * 100} if factor else {value}
+    shares -= {*asked, 0, 1}
     return [i for i, p in enumerate(passages, 1)
             if used & set(numbers(p["text"])) or shares & {Decimal(n) for n in PERCENT.findall(p["text"])}]
+
+
+RATIO = re.compile("pct|percent|ratio", re.I)
+
+
+def _around(node):
+    """What a value is part of, without brackets and casts."""
+    while isinstance(node.parent, (exp.Paren, exp.Cast, exp.Neg)):
+        node = node.parent
+    return node.parent
+
+
+def _next_to_a_ratio(literal):
+    """Whether a value is compared with a percentage: a column of that name, or something that is divided."""
+    limit = _around(literal)
+    if not isinstance(limit, (exp.GT, exp.GTE, exp.LT, exp.LTE)):
+        return False
+    other = limit.expression if any(part is literal for part in limit.this.walk()) else limit.this
+    return other.find(exp.Div) is not None or any(RATIO.search(column.name) for column in other.find_all(exp.Column))
 
 
 def _constants(tree):

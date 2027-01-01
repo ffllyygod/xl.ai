@@ -18,7 +18,10 @@ COLUMNS = {
     "value": {"turnover", "turnoverlacs", "tottrdval", "ttltrfval", "tradedvalue", "totaltradedvalue"},
     "delivery": {"delivper", "deliveryper", "deliverypercent", "deliverypercentage", "deliverypct"},
 }
-DAYS = {"day", "date", "tradedate", "tradingdate", "tradingday", "traddt", "bizdt", "pricedate", "quotedate", "timestamp", "datetime"}
+DAYS = {"day", "date", "dt", "tradedate", "tradedt", "tradeday", "traddt", "tradingdate", "tradingday", "bizdt", "pricedate", "priceday", "pricedt", "quotedate",
+        "sessiondate", "asofdate", "asof"}
+STAMPS = {"timestamp", "datetime"}  # The trading day in older files of the NSE, elsewhere often the time at which a row was added.
+ADDED = re.compile("creat|updat|insert|load|modif|ingest|import|added|fetch")
 TERMS = {"expiry", "expirydate", "expirydt", "xprydt", "strike", "strikeprice", "strikepr", "strkpric", "optiontype", "optiontyp", "optntp"}  # Of futures and options.
 STOCKS = "('EQ', 'BE', 'BZ')"  # Series of shares at the NSE. Others are bonds, funds and the like.
 WELL_KNOWN = "RELIANCE"  # Most people know it, so it is the best example if the table has it.
@@ -115,8 +118,10 @@ def places(headers):
 
 def day_column(headers, types):
     """The trading day. A table can have other dates too, such as the day on which a row was added."""
-    dates = [h for h, kind in zip(headers, types) if kind in ("DATE", "TIMESTAMP")]
-    return next((h for h in dates if _letters(h) in DAYS), dates[0] if dates else None)
+    def rank(header):
+        plain = _letters(header)
+        return 0 if plain in DAYS else 1 if plain in STAMPS else 3 if ADDED.search(plain) else 2
+    return min((h for h, kind in zip(headers, types) if kind in ("DATE", "TIMESTAMP")), key=rank, default=None)
 
 
 NUMBERS = ("BIGINT", "DECIMAL", "DOUBLE")
@@ -149,6 +154,12 @@ def _with_series(source):
     """The position of the series if they are those of the NSE. The groups of the BSE, such as A and B, are all shares."""
     at = places(source.headers).get("series")
     return at if at is not None and any(row[at] and row[at].strip() == "EQ" for row in source.rows) else None
+
+
+def shares_in(source):
+    """The symbols in the rows that are known, without bonds and funds."""
+    at, name = _with_series(source), places(source.headers)["name"]
+    return [row[name].strip() for row in source.rows if row[name] and (at is None or f"'{(row[at] or '').strip()}'" in STOCKS)]
 
 
 def _only_stocks(source):
@@ -299,9 +310,13 @@ class Signals:
     source: object  # The Table with the daily prices.
     columns: list  # Those that the history and the columns of the table allow.
     missing: list
+    newer: str = ""  # Another table that goes on for a few more days.
 
     def described(self):
-        found = {"table": self.name, "rows": "one for each share", "note": f"Calculated from {self.source.name}. One row for each share traded on the newest day, without bonds, funds and the SME market.",
+        note = f"Calculated from {self.source.name}. One row for each share traded on the newest day{', without bonds, funds and the SME market' if _only_stocks(self.source) else ''}."
+        if self.newer:
+            note += f" The newest day there is {ends_of(self.source)[1]}. {self.newer} has newer prices, but too few days for all measures."
+        found = {"table": self.name, "rows": "one for each share", "note": note,
                  "columns": [{"name": name, "type": kind, "meaning": meaning} for name, kind, _, meaning in self.columns]}
         return found | ({"not_possible_yet": self.missing} if self.missing else {})
 
@@ -332,14 +347,29 @@ def trading_days(ends):
     return round(((ends[1] - ends[0]).days + 1) * 5 / 7) or 1 if ends else 0
 
 
+NEAR = 7  # Days. A table that ends so shortly before the newest one is still the better one if it allows more measures.
+
+
 def _main(tables):
-    """The table that questions about shares mean: the one that goes on until the newest day. A list of a few shares does not count next to a whole exchange."""
-    found = []
-    for table in tables:
-        rows, ends = table.remote["rows"] if table.remote else len(table.rows), ends_of(table)
-        found.append((ends[1] if ends else date.min, rows, rows / ((ends[1] - ends[0]).days + 1) if ends else 0, table))
-    most = max(shares for *_, shares, _ in found)
-    return max((f for f in found if f[2] * 3 >= most), key=lambda f: f[:2])[3]
+    """The table that questions about shares mean, and another one with newer days if there is one.
+
+    It goes on until the newest day, or nearly so if only then the history is long enough, as in the first days of a table for a new year.
+    A list of a few shares does not count next to a whole exchange.
+    """
+    def size(table):
+        return table.remote["rows"] if table.remote else len(table.rows)
+    largest, known = max(tables, key=size), [(t, ends) for t in tables if (ends := ends_of(t))]
+    if not any(t is largest for t, _ in known):  # Nobody knows how far the largest one goes, which takes longest to find out.
+        return largest, None
+    shares = {id(t): size(t) / ((ends[1] - ends[0]).days + 1) for t, ends in known}
+    known = [(t, ends) for t, ends in known if shares[id(t)] * 3 >= max(shares.values())]
+    newest = max(ends[1] for _, ends in known)
+
+    def worth(found):
+        table, ends = found
+        return sum(needed <= (ends[1] - ends[0]).days for _, _, needed, _ in SIGNALS), ends[1], size(table)
+    table, ends = max((f for f in known if (newest - f[1][1]).days <= NEAR), key=worth)
+    return table, next((t for t, (_, last) in known if last == newest), None) if ends[1] < newest else None
 
 
 def signals_of(tables, taken):
@@ -347,14 +377,14 @@ def signals_of(tables, taken):
     if not tables:
         return None
     name = next(n for n in (NAME, *(f"{NAME}_{i}" for i in range(2, 99))) if n not in taken)
-    source = _main(tables)
+    source, newer = _main(tables)
     numbers, ends = _numbers(source), ends_of(source)
     span = (ends[1] - ends[0]).days if ends else 10_000
     given = {"previous_close", "change_pct", "moved"} if "previous" in numbers else set()  # Then one day is enough.
     needs = {"volume": "volume", "turnover_crore": "value", "delivery_pct": "delivery", "average_volume_20": "volume", "volume_ratio": "volume"}
     possible = [c for c in SIGNALS if needs.get(c[0]) is None or needs[c[0]] in numbers and (c[0] != "turnover_crore" or "volume" in numbers)]
     able = [c for c in possible if c[2] <= span or c[0] in given]
-    return Signals(name, source, able, [c[0] for c in possible if c not in able])
+    return Signals(name, source, able, [c[0] for c in possible if c not in able], newer.name if newer else "")
 
 
 def signals_sql(signals, source, cells):

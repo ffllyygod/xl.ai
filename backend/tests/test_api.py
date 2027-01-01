@@ -362,6 +362,17 @@ class LimitTests(unittest.TestCase):
             return demo.count(None), await refusal(counter, question_rules(member=Member("user_a", "org_a", False)))
         self.assertEqual(asyncio.run(crowd()), (8, None))
 
+    def test_one_person_cannot_use_up_the_day(self):
+        async def day(rules):
+            now, allowed = [0.0], 0
+            counter = MemoryCounter(clock=lambda: now[0])
+            for i in range(300):
+                now[0] += 60
+                allowed += await refusal(counter, rules(i)) is None
+            return allowed
+        self.assertEqual(asyncio.run(day(lambda i: question_rules(visitor="v"))), 60)
+        self.assertEqual(asyncio.run(day(lambda i: question_rules(member=Member("user_a", f"org_{i % 6}", False)))), 100)
+
     def test_a_busy_demo_day_leaves_questions_for_members(self):
         async def day():
             now = [0.0]

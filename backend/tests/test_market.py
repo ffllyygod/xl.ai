@@ -194,6 +194,34 @@ class ChosenTests(unittest.TestCase):
         self.assertEqual(self.signals(table(old, name="old"), table(new, name="new")).source.name, "new")
         self.assertEqual(self.signals(table([[f"{s}{r[0]}", *r[1:]] for s in "abcd" for r in new], name="all"), table(few, name="mine")).source.name, "all")
 
+    def test_a_few_newer_days_do_not_replace_the_history(self):
+        rows = [r for s in ("TCS", "INFY", "SBIN") for r in walk(s, 263)]
+        days = sorted({r[2] for r in rows})
+        for cut in (1, 3):
+            with self.subTest(cut):
+                found = self.signals(table([r for r in rows if r[2] < days[-cut]], name="past"), table([r for r in rows if r[2] >= days[-cut]], name="fresh"))
+                self.assertEqual(found.source.name, "past")
+                self.assertIn(f"newest day there is {days[-cut - 1]}", found.described()["note"])
+                self.assertIn("fresh", found.described()["note"])
+
+    def test_a_table_without_a_known_range_is_not_taken_for_an_empty_one(self):
+        unknown = Table("all_prices", "db", SIMPLE, KINDS, walk("TCS", 30), remote={"rows": 3_000_000, "ranges": {}})
+        self.assertEqual(self.signals(unknown, table(walk("TCS", 40), name="mine")).source.name, "all_prices")
+        few = Table("few", "db", SIMPLE, KINDS, walk("TCS", 30), remote={"rows": 30, "ranges": {}})
+        self.assertEqual(self.signals(few, table([r for s in ("TCS", "INFY") for r in walk(s, 40)], name="mine")).source.name, "mine")
+
+    def test_the_trading_day_has_many_names(self):
+        for name in ("as_of_date", "trade_dt", "session_date", "dt", "price_day", "trade_day", "trade_date"):
+            for other in ("created_at", "timestamp"):
+                self.assertEqual(market.day_column([other, name], ["TIMESTAMP", "DATE"]), name)
+        self.assertEqual(market.day_column(["created_at", "on_day"], ["DATE", "DATE"]), "on_day")
+        self.assertEqual(market.day_column(["TIMESTAMP"], ["DATE"]), "TIMESTAMP")
+
+    def test_a_large_table_is_not_chosen_again_without_its_rows(self):
+        hourly = Table("hourly", "db", SIMPLE, KINDS, [], remote={"rows": 111_020, "ranges": {"day": ["2022-12-01", "2023-06-01"]}})
+        with Engine([table(walk("TCS", 30)), hourly], measures="prices") as engine:
+            self.assertEqual(engine.signals.source.name, "prices")
+
     def test_names_of_tables_and_steps_do_not_collide(self):
         for name in ("bounds", "typed", "ranked", "measured", "xlai_bounds"):
             with self.subTest(name), self.assertNoLogs("xlai") if name != "xlai_bounds" else self.assertLogs("xlai"), Engine([table(walk("TCS", 30), name=name)]) as engine:
@@ -201,10 +229,11 @@ class ChosenTests(unittest.TestCase):
                 self.assertEqual(engine.signals is None, name == "xlai_bounds")
 
     def test_the_file_of_the_exchange_is_read_as_it_is(self):
-        text = "SYMBOL, SERIES, DATE1, PREV_CLOSE, HIGH_PRICE, LOW_PRICE, CLOSE_PRICE\n" + "".join(
-            f"{s}, {k}, {day}-Dec-2026, 100.00, 105.00, 99.00, {c}\n" for day in ("30", "31") for s, k, c in (("TCS", "EQ", "104.00"), ("INFY", "EQ", "99.50"), ("TCS", "N1", "980.00")))
+        text = "SYMBOL, SERIES, DATE1, PREV_CLOSE, HIGH_PRICE, LOW_PRICE, CLOSE_PRICE, DELIV_PER\n" + "".join(
+            f"{s}, {k}, {day}-Dec-2026, 100.00, 105.00, 99.00, {c}, {'-' if k == 'N1' else '41.50'}\n" for day in ("30", "31") for s, k, c in (("TCS", "EQ", "104.00"), ("INFY", "EQ", "99.50"), ("TCS", "N1", "980.00")))
         with Engine([read_table("sec_bhavdata_full.csv", text)]) as engine:
-            self.assertEqual(engine.show("SELECT symbol, day, moved FROM stock_signals ORDER BY 1")["rows"], [["INFY", "2026-12-31", "fell"], ["TCS", "2026-12-31", "rose"]])
+            self.assertEqual(engine.show("SELECT symbol, day, moved, delivery_pct FROM stock_signals ORDER BY 1")["rows"],
+                             [["INFY", "2026-12-31", "fell", "41.50"], ["TCS", "2026-12-31", "rose", "41.50"]])
 
 
 class RuleTests(unittest.TestCase):

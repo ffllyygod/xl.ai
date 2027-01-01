@@ -116,6 +116,14 @@ def _named_days(values):
         return None
 
 
+def _without_signs(values):
+    """A single - is a common sign for a missing number. None if the other values are not numbers."""
+    if "-" not in values:
+        return None
+    left = ["" if v == "-" else v for v in values]
+    return left if _column_type(left).startswith(("BIGINT", "DECIMAL")) else None
+
+
 def table_name(filename):
     name = re.sub(r"[^a-z0-9]+", "_", Path(filename).stem.casefold()).strip("_") or "table"
     return f"t_{name}" if name[0].isdigit() else name
@@ -132,9 +140,10 @@ def _delimiter(filename, text):
 def read_table(filename, text, delimiter=None):
     headers, rows = parse(text, delimiter or _delimiter(filename, text))
     for i in range(len(headers)):
-        if days := _named_days([row[i] for row in rows]):
-            for row, day in zip(rows, days):
-                row[i] = day
+        values = [row[i] for row in rows]
+        if better := _named_days(values) or _without_signs(values):
+            for row, value in zip(rows, better):
+                row[i] = value
     types = [_column_type(row[i] for row in rows) for i in range(len(headers))]
     return Table(table_name(filename), filename, headers, types, rows)
 
@@ -214,7 +223,8 @@ class Engine:
     """One throwaway database holding only the given tables. Locked after loading.
 
     Large tables are described but not loaded, unless `loads` has the query that reads their rows from a file.
-    Daily share prices come with a table of the usual measures, see market.py. `measures` turns that off where only a part of the prices is loaded.
+    Daily share prices come with a table of the usual measures, see market.py. `measures` turns that off where only a part of the prices is loaded,
+    or names the table with the prices where it was chosen before.
     """
 
     def __init__(self, tables, loads=None, memory="512MB", spill=None, measures=True):
@@ -238,7 +248,7 @@ class Engine:
             self._join(combined)
         self.signals, self.priced = None, set()
         if measures:
-            self._measure()
+            self._measure(measures)
             if self.signals and not self.signals.source.remote:
                 source = self.signals.source
                 try:
@@ -249,14 +259,14 @@ class Engine:
         for setting in ("enable_external_access=false", "lock_configuration=true"):
             self.db.execute(f"SET {setting}")
 
-    def _measure(self):
+    def _measure(self, chosen=True):
         """Find out what can be calculated from share prices."""
         inside = {id(t) for c in self.combined for t in c.parts}
         whole = [t for t in self.tables if id(t) not in inside]
         whole += [Table(c.name, c.name, c.parts[0].headers, c.types, [row for t in c.parts for row in t.rows], c.parts[0].file) for c in self.combined]
         priced = market.price_tables(whole)
         self.priced = {t.name for t in priced}
-        self.signals = market.signals_of(priced, {t.name for t in (*self.tables, *self.combined)})
+        self.signals = market.signals_of(priced if chosen is True else [t for t in whole if t.name == chosen], {t.name for t in (*self.tables, *self.combined)})
         if self.signals:
             kind = next((k for t in self.tables for k in t.types if k.startswith("DECIMAL")), "DECIMAL(22,2)")
             self.signals = replace(self.signals, columns=[(name, kind if own.startswith("DECIMAL") else own, *more) for name, own, *more in self.signals.columns])
