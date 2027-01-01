@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import os
+import re
 import time
 import random
 from collections.abc import Callable
@@ -209,6 +210,16 @@ def _hunt(tables):
         else:
             symbols = [symbol for symbol, in engine.run(f"SELECT symbol FROM {signals.name}", limit=MAX_ROWS).rows]
     return signals, market.WELL_KNOWN if market.WELL_KNOWN in symbols else next(iter(symbols), None)
+
+
+def _newest(table):
+    """The last day in the table, or None if it has no dates or finding out took too long."""
+    column = market.day_column(table.headers, table.types)
+    if column is None:
+        return None
+    at = table.headers.index(column)
+    days = [(table.remote["ranges"].get(column) or ("", ""))[1]] if table.remote else [row[at] for row in table.rows]
+    return max((day[:10] for day in days if day and re.match(r"\d{4}-\d\d-\d\d(?!\d)", day)), default=None)  # Postgres also knows the day "infinity".
 
 
 def _sse(event):
@@ -480,7 +491,7 @@ def create_app(model=None, counter=None, database=None, login=None):
                     + [_described(t["name"], t["label"], t["row_count"], t["headers"], t["types"], t["preview"], source=t["id"],
                                   database=t["database"], read_at=t["read_at"]) for t in live],
                 "connections": [{key: c[key] for key in ("id", "name", "host", "verified", "can_write")}
-                                | {"tables": [{"schema": t["schema"], "name": t["table"]} for t in c["tables"]]} for c in connections],
+                                | {"tables": [{"schema": t["schema"], "name": t["table"]} for t in c["tables"]], "synced": max((t["read_at"] for t in c["tables"]), default=None)} for c in connections],
                 "sources": [_source(f["id"], f["name"], "document" if f["pages"] else "table") for f in files]
                     + [_source(t["id"], t["label"], "table", t["database"]) for t in live],
                 "limits": {"files": MAX_FILES, "bytes": MAX_WORKSPACE_BYTES, "file_bytes": MAX_BYTES,
@@ -596,7 +607,7 @@ def create_app(model=None, counter=None, database=None, login=None):
     async def chosen_tables(target, seen, name, places):
         """Read the chosen tables once, so that whatever does not fit is said now and not with the first question."""
         listed = {(t["schema"], t["name"]) for t in seen["tables"]}
-        wanted = list(dict.fromkeys((p.schema_name, p.name) for p in places))
+        wanted = list(dict.fromkeys(places))
         if gone := [databases.full_name(*place) for place in wanted if place not in listed]:
             raise ConnectionFailed(f"There is no readable table {', '.join(gone)}.")
         found, failed, _ = await databases.read([{"target": target, "verified": seen["verified"], "name": name, "tables": [
@@ -617,7 +628,7 @@ def create_app(model=None, counter=None, database=None, login=None):
     async def add_connection(body: NewConnection, member: SignedIn):
         target = databases.parse(body.address)
         seen = await databases.look(target, not body.trust)
-        tables = await chosen_tables(target, seen, body.name, body.tables)
+        tables = await chosen_tables(target, seen, body.name, [(p.schema_name, p.name) for p in body.tables])
         id = await (await store()).add_connection(member.workspace, body.name, target.host, databases.seal(target, member.workspace),
                                                   seen["verified"], seen["can_write"], member.user, tables)
         return {"id": id}
@@ -630,9 +641,25 @@ def create_app(model=None, counter=None, database=None, login=None):
     @private.put("/connections/{id}/tables", status_code=204, dependencies=Reaching)
     async def change_connection(id: UUID, body: Places, member: SignedIn):
         found, target = await opened(member, id)
-        tables = await chosen_tables(target, await databases.look(target, found["verified"]), found["name"], body.tables)
+        tables = await chosen_tables(target, await databases.look(target, found["verified"]), found["name"], [(p.schema_name, p.name) for p in body.tables])
         if not await (await store()).change_tables(member.workspace, id, tables):
             raise HTTPException(404, "This connection was already removed.")
+
+    @private.post("/connections/{id}/sync", dependencies=Reaching)
+    async def sync_connection(id: UUID, member: SignedIn):
+        """Look at the chosen tables again and say what is there now. Questions read them live anyway, this renews what the pages show."""
+        found, target = await opened(member, id)
+        known = {(t["schema"], t["table"]): t for c in await (await store()).connections(member.workspace) if c["id"] == str(id) for t in c["tables"]}
+        seen = await databases.look(target, found["verified"])
+        there = {(t["schema"], t["name"]) for t in seen["tables"]}
+        if not (left := [place for place in known if place in there]):
+            raise ConnectionFailed("None of the chosen tables can be read anymore. Choose other tables or check the rights of the login.")
+        tables = await chosen_tables(target, seen, found["name"], left)
+        if not await (await store()).refresh_tables(member.workspace, id, tables):
+            raise HTTPException(404, "This connection was already removed.")
+        return {"tables": [{"name": databases.full_name(*place), "newest": _newest(t),  # The database only estimates the rows of a large table.
+                            **({"about": t.remote["rows"]} if t.remote else {"rows": len(t.rows), "added": len(t.rows) - known[place]["row_count"]})} for place, t in tables],
+                "gone": [databases.full_name(*place) for place in known if place not in there]}
 
     @private.delete("/connections/{id}", status_code=204)
     async def delete_connection(id: UUID, member: SignedIn):

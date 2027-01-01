@@ -606,13 +606,38 @@ class ConnectedTests(Accounts):
         orders = self.source_ids(self.a)["orders"]
         body = {"tables": [{"schema": "public", "name": "orders"}]}
         self.assertEqual([self.call(self.b, "GET", f"/connections/{id}/tables").status_code, self.call(self.b, "PUT", f"/connections/{id}/tables", json=body).status_code,
-                          self.call(self.b, "DELETE", f"/connections/{id}").status_code], [404, 404, 404])
+                          self.call(self.b, "POST", f"/connections/{id}/sync").status_code, self.call(self.b, "DELETE", f"/connections/{id}").status_code], [404] * 4)
         self.add(self.b, "own.csv", b"n\n1\n")
         self.assertIn("no longer there", self.ask_about(self.b, [orders], [])[0]["message"])
         self.assertNotIn("orders", json.dumps(self.ask(self.b, "Orders?", None, [Plan(action="cannot_answer", message="No.")]) + [self.model.calls]))
         member = token(self.a, o={"id": f"org_{uuid.uuid4().hex}", "rol": "member"})
         self.assertEqual([self.connect(member, "orders").status_code, self.call(member, "POST", "/connections/look", json={"address": self.address}).status_code,
-                          self.call(member, "GET", f"/connections/{id}/tables").status_code, self.call(member, "DELETE", f"/connections/{id}").status_code], [403] * 4)
+                          self.call(member, "GET", f"/connections/{id}/tables").status_code, self.call(member, "POST", f"/connections/{id}/sync").status_code, self.call(member, "DELETE", f"/connections/{id}").status_code], [403] * 5)
+
+    def test_a_sync_says_what_is_new_and_keeps_everything(self):
+        self._undo(sql.SQL("CREATE TABLE rates (day date, rate numeric); INSERT INTO rates VALUES ('2026-12-30', 1.5), ('2026-12-31', 1.6); GRANT SELECT ON rates TO {}").format(sql.Identifier(self.shop)))
+        self.addCleanup(self._undo, "DROP TABLE IF EXISTS rates")
+        id = self.connect(self.a, "rates", "orders", "shares", "sales.targets").json()["id"]
+        before, thread = self.call(self.a, "GET").json(), str(uuid.uuid4())
+        self.ask(self.a, "How many?", thread, [query("SELECT COUNT(*) AS n FROM rates")], ("2 rates.",))
+        self._undo("INSERT INTO rates VALUES ('2027-01-01', 1.7); ALTER TABLE rates ADD COLUMN source text DEFAULT 'ECB'")
+        found = self.call(self.a, "POST", f"/connections/{id}/sync")
+        self.assertEqual(found.status_code, 200, found.text)
+        tables = {t["name"]: t for t in found.json()["tables"]}
+        self.assertEqual(tables["rates"], {"name": "rates", "newest": "2027-01-01", "rows": 3, "added": 1})
+        self.assertEqual((tables["orders"]["added"], tables["shares"]["newest"], tables["shares"]["about"] > 100_000), (0, "2026-02-04", True))
+        targets = next(t for t in self.call(self.a, "GET").json()["tables"] if t["file"] == "sales.targets")
+        self.assertEqual((next(c["type"] for c in targets["columns"] if c["name"] == "far"), tables["sales.targets"]["newest"]), ("VARCHAR", None))  # It holds the day "infinity".
+        after = self.call(self.a, "GET").json()
+        self.assertEqual(after["sources"], before["sources"])  # With the same ids, so that sources that were left out stay so.
+        rates = next(t for t in after["tables"] if t["file"] == "rates")
+        self.assertEqual((len(rates["columns"]), rates["rows"]), (3, 3))
+        self.assertGreater(after["connections"][0]["synced"], before["connections"][0]["synced"])
+        self.assertEqual(len(self.rows("SELECT id FROM threads WHERE id = %s", thread)), 1)
+        self._undo("DROP TABLE rates")
+        found = self.call(self.a, "POST", f"/connections/{id}/sync").json()
+        self.assertGreater(self.call(self.a, "GET").json()["connections"][0]["synced"], after["connections"][0]["synced"])
+        self.assertEqual((found["gone"], [t["name"] for t in found["tables"]]), (["rates"], ["orders", "shares", "sales.targets"]))
 
     def test_tables_can_be_changed_and_the_database_removed(self):
         id = self.connect(self.a, "orders").json()["id"]

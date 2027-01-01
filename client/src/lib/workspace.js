@@ -23,6 +23,7 @@ export const addKey = (getToken, name) => post(getToken, '/keys', { name }).then
 export const look = (getToken, address, trust) => post(getToken, '/connections/look', { address, trust }).then(r => r.json())
 export const tablesOf = (getToken, id) => request(getToken, `/connections/${id}/tables`).then(r => r.json())
 export const changeTables = (getToken, id, tables) => request(getToken, `/connections/${id}/tables`, { method: 'PUT', body: JSON.stringify({ tables }), headers: { 'Content-Type': 'application/json' } })
+export const sync = (getToken, id) => request(getToken, `/connections/${id}/sync`, { method: 'POST' }).then(r => r.json())
 export const remove = (getToken, path, id) => request(getToken, `${path}/${id}`, { method: 'DELETE' })
 export const removeAll = getToken => request(getToken, '', { method: 'DELETE' })
 

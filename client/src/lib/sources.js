@@ -40,3 +40,13 @@ export const about = ({ rows, view }) => rows === null || view && !rows ? view ?
 export const READER = `CREATE ROLE xlai_reader LOGIN PASSWORD 'choose-a-long-password';
 GRANT USAGE ON SCHEMA public TO xlai_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO xlai_reader;`
+
+const amount = n => `${n.toLocaleString('en-US')} ${n === 1 ? 'row' : 'rows'}`
+const longDay = text => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${text}T00:00:00Z`))
+
+// What a sync found, one line for each table.
+export function synced({ tables, gone }) {
+  const lines = tables.map(({ name, rows, added, about, newest }) => `${name}: ${about === undefined ? amount(rows) : `about ${amount(about)}`}${
+    added ? `, ${Math.abs(added).toLocaleString('en-US')} ${added > 0 ? 'more' : 'fewer'} than before` : ''}${newest ? `, newest day ${longDay(newest)}` : ''}`)
+  return gone.length ? [...lines, `Not found anymore: ${gone.join(', ')}. Choose the tables again with “Change tables”.`] : lines
+}

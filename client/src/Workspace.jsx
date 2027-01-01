@@ -155,6 +155,7 @@ export default function Workspace({ load, path, token, pdf, explore, files, head
     connections: data.connections ?? NONE,
     databases: {
       look: files.look, tablesOf: files.tablesOf, connect: connection => changed(() => files.connect(connection)),
+      sync: id => changed(() => files.sync(id)),
       change: (id, tables) => changed(() => files.changeTables(id, tables), true), remove: id => changed(() => files.disconnect(id), true),
     },
   }

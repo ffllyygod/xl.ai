@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { Database } from 'lucide-react'
+import { Database, RefreshCw } from 'lucide-react'
 import Copy from './Copy'
 import Remove from './Remove'
-import { about, addressOf, fullName, placeKey, READER } from './lib/sources'
+import { about, addressOf, fullName, placeKey, READER, synced } from './lib/sources'
 
 const EMPTY = { host: '', port: '5432', database: '', user: '', password: '' }
+const when = at => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(new Date(at))
 const count = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`
 
 // A form that opens can lie below the visible part, so it comes into view.
@@ -82,7 +83,8 @@ export default function Databases({ connections, limits, admin, agreed, actions,
   const [step, setStep] = useState(null) // null, or the form that is open: { seen, address, name } while choosing tables.
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
-  const [done, setDone] = useState('')
+  const [done, setDone] = useState([])
+  const [syncing, setSyncing] = useState(null)
   const possible = admin && connections.length < limits.connections
   useEffect(() => {
     if (!opened) return
@@ -93,7 +95,7 @@ export default function Databases({ connections, limits, admin, agreed, actions,
   const run = async action => {
     setBusy(true)
     setProblem('')
-    setDone('')
+    setDone([])
     try { await action() } catch (error) { setProblem(error.message) }
     setBusy(false)
   }
@@ -106,15 +108,21 @@ export default function Databases({ connections, limits, admin, agreed, actions,
   const save = (name, tables) => run(async () => {
     await (step.id ? actions.change(step.id, tables) : actions.connect({ name, address: step.address, trust: step.trust, tables }))
     setStep(null)
-    setDone(`${name} is ready. Every question reads its tables as they are at that moment.`)
+    setDone([`${name} is ready. Every question reads its tables as they are at that moment.`])
+  })
+  const sync = id => run(async () => {
+    setSyncing(id)
+    try { setDone(synced(await actions.sync(id))) } finally { setSyncing(null) }
   })
   return <section className="databases" aria-label="Databases">
     {connections.length > 0 && <ul>{connections.map(c => <li key={c.id}><Database size={18} aria-hidden="true"/>
-      <div className="name">{c.name}<small>{c.tables.map(fullName).join(', ')}</small><small>{c.host}, read live for each question{c.can_write && '. This login could also change data'}</small></div>
-      {admin && <><button className="quiet" disabled={busy} onClick={() => change(c)}>Change tables</button>
+      <div className="name">{c.name}<small>{c.tables.map(fullName).join(', ')}</small><small>{c.host}, read live for each question{c.can_write && '. This login could also change data'}</small>
+        {c.synced && <small>Last synced {when(c.synced)}</small>}</div>
+      {admin && <><button className="sync" disabled={busy} onClick={() => sync(c.id)}><RefreshCw size={15} aria-hidden="true"/>{syncing === c.id ? 'Syncing…' : 'Sync now'}</button>
+        <button className="quiet" disabled={busy} onClick={() => change(c)}>Change tables</button>
         <Remove question="This also deletes all conversations and the reports that use it. Your database stays as it is." onYes={() => run(() => actions.remove(c.id))}/></>}
     </li>)}</ul>}
-    <div aria-live="polite">{problem && <p className="refused">{problem}</p>}{done && <p className="notes">{done}</p>}</div>
+    <div aria-live="polite">{problem && <p className="refused">{problem}</p>}{done.length > 0 && <ul className="found">{done.map(line => <li key={line}>{line}</li>)}</ul>}</div>
     {step?.seen ? <Tables key={step.id ?? 'new'} {...step} most={limits.tables} busy={busy} onSave={save} onCancel={cancel}/> :
       step?.unproven ? <Trust host={step.unproven} busy={busy} onTrust={() => look(step.address, step.name, true)} onCancel={cancel}/> :
         step ? <Login onLook={look} busy={busy} onCancel={cancel}/> :

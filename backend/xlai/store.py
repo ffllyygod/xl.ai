@@ -43,6 +43,10 @@ async def _forget(db, threads):
         await db.execute(f"DELETE FROM {table} WHERE thread_id = ANY(%s)", ([str(t) for t in threads],))
 
 
+def _rows_of(table):
+    return min(table.remote["rows"], 2_000_000_000) if table.remote else len(table.rows)
+
+
 class Store:
     def __init__(self, connections):
         self.pool = connections
@@ -277,6 +281,18 @@ class Store:
             await self._forget_all(db, workspace)
         return True
 
+    async def refresh_tables(self, workspace, id, tables):
+        """Note what the chosen tables hold now. Nothing was left out, so conversations and the choice of sources stay. False if the connection is gone."""
+        async with self.pool.connection() as db, db.transaction():
+            await db.execute("UPDATE workspaces SET used_at = now() WHERE id = %s", (workspace,))
+            if not await (await db.execute("SELECT 1 FROM connections WHERE workspace_id = %s AND id = %s", (workspace, id))).fetchone():
+                return False
+            for place, t in tables:
+                await db.execute("UPDATE connected_tables SET headers = %s, types = %s, row_count = %s, preview = %s, read_at = now() "
+                                 "WHERE workspace_id = %s AND connection_id = %s AND schema_name = %s AND table_name = %s",
+                                 (t.headers, t.types, _rows_of(t), Jsonb(t.rows[:PREVIEW]), workspace, id, *place))
+        return True
+
     async def _put_tables(self, db, workspace, id, tables):
         taken = await (await db.execute("SELECT name FROM tables WHERE workspace_id = %s UNION SELECT name FROM connected_tables WHERE workspace_id = %s",
                                         (workspace, workspace))).fetchall()
@@ -285,7 +301,7 @@ class Store:
             await cursor.executemany(
                 "INSERT INTO connected_tables (connection_id, workspace_id, name, schema_name, table_name, headers, types, row_count, preview) "
                 "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                [(id, workspace, t.name, *place, t.headers, t.types, min(t.remote["rows"], 2_000_000_000) if t.remote else len(t.rows), Jsonb(t.rows[:PREVIEW])) for (place, _), t in zip(tables, named)])
+                [(id, workspace, t.name, *place, t.headers, t.types, _rows_of(t), Jsonb(t.rows[:PREVIEW])) for (place, _), t in zip(tables, named)])
 
     async def remove_connection(self, workspace, id):
         """Forget a database: its address, the previews, and the conversations and reports that may quote it."""

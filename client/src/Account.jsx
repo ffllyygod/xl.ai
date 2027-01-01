@@ -46,6 +46,7 @@ function Mine({ stocks }) {
     look: (address, trust) => mine.look(getToken, address, trust),
     connect: connection => mine.post(getToken, '/connections', connection),
     tablesOf: id => mine.tablesOf(getToken, id),
+    sync: id => mine.sync(getToken, id),
     changeTables: (id, tables) => mine.changeTables(getToken, id, tables),
     disconnect: id => mine.remove(getToken, '/connections', id),
     removeKey: id => mine.remove(getToken, '/keys', id),
