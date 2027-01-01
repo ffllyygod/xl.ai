@@ -24,8 +24,8 @@ About five minutes on <https://xl-ai.vercel.app>. No login is needed for steps 1
 
 - **How often is it right?** See the [measured results](EVALS.md), including what went wrong.
 - **Can it be wrong without a warning?** Yes. The check finds invented figures, not a query that misread the question. That is why the query is shown.
-- **Can we use our real data?** Not yet. The hosted model is a trial that forbids it. The [architecture page](ARCHITECTURE.md) lists what a pilot needs.
+- **Can we use our real data?** Not yet. This runs on development accounts. The [architecture page](ARCHITECTURE.md) lists what a pilot needs.
 - **Can it change our database?** No. It runs a few fixed queries in a read-only transaction. SQL written by the model never reaches your database.
-- **Which model is it?** An open model hosted by NVIDIA. The provider is a setting, so it can be replaced.
+- **Which model is it?** Claude Haiku 5.5, and Claude Sonnet 5.6 if the first attempt fails, through Vercel AI Gateway. Both are settings, so they can be replaced.
 
 If the model provider is slow, ask again. The demo allows 6 questions a minute per visitor.

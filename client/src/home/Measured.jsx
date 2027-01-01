@@ -13,7 +13,7 @@ function Pair({ name, app, alone }) {
 export default function Measured() {
   const { all, kinds, questions, rounds, wrong, warned } = measured
   return <div className="measured">
-    <p className="score"><strong>{percent(all.app)}%</strong> of answers were right. The same model, given all files without xl.ai, got <strong>{percent(all.alone)}%</strong> in the first run.</p>
+    <p className="score"><strong>{percent(all.app)}%</strong> of answers were right. The same model, given all files without xl.ai, got <strong>{percent(all.alone)}%</strong>.</p>
     <ul>{kinds.map(kind => <Pair key={kind.name} {...kind}/>)}</ul>
     <p className="caption">{questions} questions over two invented companies, asked {rounds} times each. {wrong} answers were wrong or cited a wrong page, and {warned === 0 ? 'none of them' : `${warned} of them`} carried a warning,
       so check the query behind an important figure. <a href={REPORT}>Read the method and every failure</a></p>

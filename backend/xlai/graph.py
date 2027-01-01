@@ -20,10 +20,11 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, interrupt
 
 from .describe import fit
+from . import market
 from .guard import SqlRejected, check, tables_in
 from .llm import recorded
 from .tables import Engine, QueryFailed
-from .verify import check_answer, check_copied_values, crossed, pages_behind, repeated
+from .verify import check_answer, check_copied_values, crossed, first_of_all, pages_behind, repeated
 
 MAX_REPAIRS = 2
 MAX_SEARCHES = 2
@@ -116,7 +117,8 @@ async def plan(state: State, runtime: Runtime[Context]):
             state["question"], schema, state["failures"], documents=context.documents,
             passages=_numbered(state["passages"]), earlier=state.get("earlier", []), searched=state["searched"],
             can_search=bool(context.search) and state["rounds"] < MAX_SEARCHES and not state["drafts"],
-            can_clarify=state["clarified"] < MAX_CLARIFY, definitions=context.definitions, sent=_sent(runtime, "plan"))
+            can_clarify=state["clarified"] < MAX_CLARIFY, definitions=context.definitions,
+            rules=market.plan_rules(context.engine.signals), sent=_sent(runtime, "plan"))
     # Models follow a definition without always naming it, so a term in the question counts as well.
     named = {term.casefold() for term in decision.definitions} if decision.action == "query" else set()
     used = [d for d in context.definitions
@@ -147,7 +149,8 @@ async def run_sql(state: State, runtime: Runtime[Context]):
         wrong = check_copied_values(sql, state["passages"], _asked(state))
         if wrong:
             raise SqlRejected(f"These values are in no passage: {', '.join(map(str, wrong))}. Copy them exactly.")
-        mixed = crossed(sql)
+        prices = engine.signals and engine.signals.source.name in tables_in(sql)
+        mixed = state["action"] and (crossed(sql) or prices and first_of_all(sql) or market.overlooked(sql, engine.signals))  # A saved report was checked before.
         if mixed and not any(mixed == failure["error"] for failure in state["failures"]):  # Said once, because it can be meant.
             raise SqlRejected(mixed)
         if engine.large(tables_in(sql)):
@@ -174,7 +177,7 @@ async def answer(state: State, runtime: Runtime[Context]):
     evidence, result = {}, state["result"]
     if result:
         evidence = {
-            "sql": state["sql"], "columns": result["columns"], "row_count": len(result["rows"]),
+            "sql": state["sql"], "columns": result["columns"], "row_count": f"more than {len(result['rows'])}" if result["truncated"] else len(result["rows"]),
             "rows": result["rows"][:ROWS_FOR_MODEL],
             "truncated": result["truncated"] or len(result["rows"]) > ROWS_FOR_MODEL,
         }
@@ -188,9 +191,10 @@ async def answer(state: State, runtime: Runtime[Context]):
         evidence["problems"] = state["problems"]
     if again:
         runtime.stream_writer({"type": "restart"})
+    prices = result and runtime.context.engine.priced & tables_in(state["sql"])
     text = ""
     with _timed(runtime):
-        async for piece in runtime.context.model.answer(state["question"], evidence, sent=_sent(runtime, "answer")):
+        async for piece in runtime.context.model.answer(state["question"], evidence, rules=market.answer_rules(result) if prices else "", sent=_sent(runtime, "answer")):
             if piece is None:
                 text = ""
                 runtime.stream_writer({"type": "restart"})

@@ -70,7 +70,7 @@ The legacy Flask app was tagged `archive/legacy-flask`, checked on GitHub, then 
 
 ## Evals
 
-**Why test the model without the app?** A score of 95% says little alone. The same model with every file pasted into its prompt got 43%, and 11 of 51 on table questions. The difference is what the app adds: the database calculates, not the model.
+**Why test the model without the app?** A score of 95% says little alone. The first model with every file pasted into its prompt got 43%, and 11 of 51 on table questions. The newer and better one got 71%, and 26 of 51. The difference is what the app adds: the database calculates, not the model. It gets smaller as models get better, which is a reason to measure again with each one.
 
 **How do you grade without a second model?** Fixed rules. A figure must be exact or correctly rounded, a list must name exactly the right records, and an unclear question must be asked back. Expected values come from plain Python, not from the app's own SQL engine, so both cannot share a mistake.
 

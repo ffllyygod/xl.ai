@@ -6,6 +6,7 @@ import time
 import random
 from collections.abc import Callable
 from contextlib import AsyncExitStack, asynccontextmanager
+from datetime import date, timedelta
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -22,7 +23,7 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from pydantic import BaseModel, Field, StringConstraints
 from starlette.routing import Route
 
-from . import databases, exact, explore, large, saved
+from . import databases, exact, explore, large, market, saved
 from .assistants import Desk, Endpoint, Refused, key_hash, new_key
 from .auth import Login, LoginUnavailable, Member, NotSignedIn
 from .databases import ConnectionFailed
@@ -30,9 +31,9 @@ from .documents import read_pages
 from .graph import Context, ask, build, is_new, remember
 from .files import read_file
 from .limits import MemoryCounter, anonymous, connection_rules, lookup_rules, question_rules, refusal, upload_rules, view_rules
-from .llm import Model, ModelUnavailable
+from .llm import Model, ModelUnavailable, VercelToken
 from .store import MAX_CONNECTIONS, MAX_FILES, MAX_WORKSPACE_BYTES, SharedCounter, Store, WorkspaceFull, pool
-from .tables import MAX_BYTES, Engine, QueryFailed, read_table
+from .tables import MAX_BYTES, MAX_ROWS, Engine, QueryFailed, Table, read_table
 from .suggest import has_share_prices, questions
 from .trace import Trace
 from .watch import watched
@@ -197,6 +198,19 @@ def _terms(definitions):
     return [{"term": d["term"], "meaning": d["meaning"]} for d in definitions]
 
 
+def _hunt(tables):
+    """The measures that these tables allow, and a share to ask about."""
+    with Engine(tables) as engine:
+        signals = engine.signals
+        if not signals:
+            return None, None
+        if signals.source.remote:
+            symbols = market.shares_in(signals.source)
+        else:
+            symbols = [symbol for symbol, in engine.run(f"SELECT symbol FROM {signals.name}", limit=MAX_ROWS).rows]
+    return signals, market.WELL_KNOWN if market.WELL_KNOWN in symbols else next(iter(symbols), None)
+
+
 def _sse(event):
     return ServerSentEvent(event=event["type"], data=event)
 
@@ -214,6 +228,7 @@ def create_app(model=None, counter=None, database=None, login=None):
             await services.pool.close()
 
     app = FastAPI(title="xl.ai", lifespan=running, docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(VercelToken)
     model = model or Model.from_env()
     database = database or os.getenv("DATABASE_URL")
     login = login or _login()
@@ -375,11 +390,11 @@ def create_app(model=None, counter=None, database=None, login=None):
             raise HTTPException(404, "There is no such document.")
         return FileResponse(SAMPLES / name, media_type="application/pdf", content_disposition_type="inline")
 
-    async def shown(tables, body):
+    async def shown(tables, name, view):
         """One view of a table that is loaded here."""
         def work():
             with Engine(tables) as engine:
-                return explore.in_files(engine, body.table, body.view)
+                return explore.in_files(engine, name, view)
         try:
             return await asyncio.to_thread(work)
         except QueryFailed as error:
@@ -388,7 +403,7 @@ def create_app(model=None, counter=None, database=None, login=None):
     @app.post("/api/demo/explore")
     async def explore_demo(request: Request, body: Look):
         await within(view_rules(visitor=visitor(request)))
-        return await shown([t for t in DEMO if t.name == body.table], body)
+        return await shown([t for t in DEMO if t.name == body.table], body.table, body.view)
 
     counted = {"until": 0, "stats": None}
 
@@ -472,15 +487,57 @@ def create_app(model=None, counter=None, database=None, login=None):
                            "connections": MAX_CONNECTIONS if databases.available() else 0, "tables": databases.MAX_TABLES},
                 "questions": questions([*tables, *live], documents)}
 
+    @private.get("/stocks")
+    async def stock_hunt(member: SignedIn):
+        """The table with daily share prices, how far it goes back, and what to ask about it."""
+        await within(view_rules(member=member))
+        saved = await store()
+        await saved.used(member.workspace)
+        listed, connections, wanted = await asyncio.gather(*(read(member.workspace) for read in (saved.table_list, saved.connections, saved.to_read)))
+
+        def fitting(tables):
+            return [t for t in tables if market.has_prices(t["headers"], t["types"])]
+        live = {t["id"]: t for c in connections for t in fitting(c["tables"])}
+        wanted = [{**c, "tables": left} for c in wanted if (left := [t for t in c["tables"] if t["id"] in live])]
+        sources = list({t["source"] for t in fitting(listed)})
+        if not (wanted or sources):
+            return {"table": None, "groups": []}
+        try:
+            async with live_tables(member.workspace, wanted) as (found, failed, _):
+                tables = [*(await saved.tables(member.workspace, sources) if sources else []), *found]
+                if failed and not tables:
+                    raise ConnectionFailed(" ".join(failed))
+                signals, example = await asyncio.to_thread(_hunt, tables)  # The engine chooses the table, so that the answers are about the same one.
+            if not signals:
+                return {"table": None, "groups": [], "unfit": True}
+            source, ends = signals.source, market.ends_of(signals.source)
+            if source.remote and example != market.WELL_KNOWN:  # Only some of the rows were read.
+                try:
+                    seen = await look_through(member, source.name, explore.View(days={"column": market.day_column(source.headers, source.types), "latest": True}, find=market.WELL_KNOWN))
+                    example = market.WELL_KNOWN if any(market.WELL_KNOWN in row for row in seen["rows"]) else example
+                except (ConnectionFailed, HTTPException):
+                    pass  # Any other share is an example too.
+            return {"table": source.name, "first": ends and ends[0], "last": ends and ends[1],
+                    "groups": market.hunts(signals, example, market.trading_days(ends)) if example else []}
+        except ConnectionFailed as error:  # Some questions are still worth showing: those that need a month of prices at most.
+            table = next(iter(live.values()), None) or fitting(listed)[0]
+            unread = Table(table["name"], "", table["headers"], table["types"], [], remote={
+                "rows": table["row_count"], "ranges": {market.day_column(table["headers"], table["types"]): [str(date.today() - timedelta(days=30)), str(date.today())]}})
+            return {"table": table["name"], "groups": market.hunts(market.signals_of([unread], set())), "problem": str(error)}
+
     @private.post("/explore")
     async def explore_table(body: Look, member: SignedIn):
         await within(view_rules(member=member))
+        await (await store()).used(member.workspace)
+        return await look_through(member, body.table, body.view)
+
+    async def look_through(member, table, view):
         saved = await store()
-        if connected := await saved.connected_table(member.workspace, body.table):
+        if connected := await saved.connected_table(member.workspace, table):
             target = databases.unseal(connected.pop("secret"), member.workspace)
-            return await explore.in_database(target, connected.pop("verified"), connected, body.view, member.workspace)
-        source = await saved.table_source(member.workspace, body.table)
-        return await shown(await saved.tables(member.workspace, [source]) if source else [], body)
+            return await explore.in_database(target, connected.pop("verified"), connected, view, member.workspace)
+        source = await saved.table_source(member.workspace, table)
+        return await shown(await saved.tables(member.workspace, [source]) if source else [], table, view)
 
     @private.delete("", status_code=204)
     async def delete_workspace(member: SignedIn):
@@ -666,7 +723,7 @@ def create_app(model=None, counter=None, database=None, login=None):
             tables, documents, definitions, wanted = await asyncio.gather(*(read(member.workspace) for read in (
                 ready.store.tables, ready.store.documents, ready.store.definitions, ready.store.to_read)))
             unread = []
-            if sql is not None:  # Only the tables that the query can mean are worth a trip to the database.
+            if sql is not None and market.NAME not in sql.casefold():  # Only the tables that the query can mean are worth a trip to the database.
                 unread = [t["name"] for c in wanted for t in c["tables"] if t["name"] not in sql.casefold()]
                 wanted = [{**c, "tables": left} for c in wanted if (left := [t for t in c["tables"] if t["name"] in sql.casefold()])]
             async with AsyncExitStack() as held:

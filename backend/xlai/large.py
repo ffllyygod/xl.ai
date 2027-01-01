@@ -20,8 +20,8 @@ import sqlglot
 from psycopg import sql as pg
 from sqlglot import exp
 
-from . import apart
-from .databases import MAX_CELL, SLOW, WRITTEN, ConnectionFailed, Target, cell, local_allowed, refused, session, settings_for, told
+from . import apart, market
+from .databases import FLOATS, MAX_CELL, SLOW, WRITTEN, ConnectionFailed, Target, cell, local_allowed, refused, session, settings_for, told
 from .guard import SqlRejected, check
 from .tables import Engine, QueryFailed, Table, quote, text
 
@@ -305,6 +305,56 @@ def _load(table, path):
     return query
 
 
+# ---- Measures of share prices, calculated by the database ----
+
+def _plain_cell(db, name, stored, kind):
+    """One column for a calculation in Postgres, with NULL for everything that is not a value of its type."""
+    column = pg.Identifier(name).as_string(db)
+    if stored in WRITTEN:
+        said = f"nullif(btrim({column}::text, {pg.Literal(SPACE).as_string(db)}), '')"
+        if kind == "DATE":
+            return (f"CASE WHEN {said} ~ '^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}$' THEN {said}::date "
+                    f"WHEN {said} ~ '^[0-9]{{1,2}}[- ][A-Za-z]{{3}}[- ][0-9]{{4}}$' THEN to_date(replace({said}, ' ', '-'), 'DD-Mon-YYYY') END")
+        return said if kind == "VARCHAR" else f"CASE WHEN {said} ~ '^-?[0-9]{{1,20}}([.][0-9]{{1,12}})?$' THEN {said}::float8 END"
+    if stored in FLOATS or stored == "numeric":  # NaN counts as more than infinity.
+        return f"CASE WHEN {column}::float8 > '-Infinity' AND {column}::float8 < 'Infinity' THEN {column}::float8 END"
+    if stored == "money":
+        return f"{column}::numeric"
+    if stored == "timestamptz":  # Midnight in India, see databases.py.
+        column = f"({column} AT TIME ZONE '{'Asia/Kolkata' if kind == 'DATE' else 'UTC'}')"
+    return f"CASE WHEN isfinite({column}) THEN {column} END" if kind in ("DATE", "TIMESTAMP") else column
+
+
+def _measured(db, source, name, tree, path, left):
+    """Let the database calculate the measures, so that one row for each share is sent instead of all prices."""
+    signals = replace(market.signals_of([source], set()), name=name)
+    wanted = signals.columns if any(_takes_all(star, signals.name) for star in tree.find_all(exp.Star)) else \
+        [c for c in signals.columns if c[0] in _named(tree, [c[0] for c in signals.columns])]
+    signals = replace(signals, columns=wanted)
+    stored = {n.strip(): (n, kind) for n, kind in source.remote["columns"]}
+    cells = [_plain_cell(db, *stored[h], kind) for h, kind in zip(source.headers, source.types)]
+    place = pg.Identifier(source.remote["schema"], source.remote["table"]).as_string(db)
+    known = {source.headers[i] for i in market.places(source.headers).values()} | {market.day_column(source.headers, source.types)}
+    doubtful = [(h, pg.Identifier(stored[h][0]).as_string(db), value) for h, kind, value in zip(source.headers, source.types, cells) if h in known and kind != "VARCHAR" and stored[h][1] in WRITTEN]
+    if doubtful:  # Numbers and dates that are stored as text. What the sample did not show must not be left out without a word.
+        counts = ", ".join(f"count(*) FILTER (WHERE btrim({column}::text, {pg.Literal(SPACE).as_string(db)}) NOT IN ('', '-') AND ({value}) IS NULL)" for _, column, value in doubtful)
+        found = db.execute(f"SELECT {counts} FROM {place}").fetchone()
+        if any(found):
+            return None, [(source.name, h, "VARCHAR") for (h, *_), count in zip(doubtful, found) if count], 0
+    query, size = f"COPY (SELECT measures.*, 1 FROM ({market.signals_sql(signals, place, cells)}) AS measures) TO STDOUT (FORMAT csv)", 0
+    with open(path, "wb") as file, db.cursor() as cursor, cursor.copy(query) as rows:
+        for piece in rows:
+            size += len(piece)
+            if size > left:
+                raise ConnectionFailed(TOO_BIG.format(source.source))
+            file.write(piece)
+    return Table(signals.name, source.source, [c[0] for c in wanted], [c[1] for c in wanted], [], source.file, remote=source.remote), [], size
+
+
+def _load_measured(table, path):
+    return lambda types: "SELECT " + ", ".join(f"CAST(c{i} AS {kind}) AS {quote(h)}" for i, (h, kind) in enumerate(zip(table.headers, types))) + f" FROM {_file(path, len(table.headers))}"
+
+
 # ---- The process ----
 
 def _obey(order):
@@ -313,8 +363,9 @@ def _obey(order):
     tree = sqlglot.parse_one(query, read="duckdb")
     used = {t.name.casefold() for t in tree.find_all(exp.Table)}
     tables = [t for t in tables if not t.remote or t.name in used]
+    source = Table(**order["measured"]) if order.get("measured") else None
     large, loads, wrong, read = [], {}, [], 0
-    for name in dict.fromkeys(t.file for t in tables if t.remote):
+    for name in dict.fromkeys(t.file for t in [*tables, *([source] if source else [])] if t.remote):
         target, verified = Target(**order["targets"][name]["target"]), order["targets"][name]["verified"]
         settings = asyncio.run(settings_for(target, verified, order["local"]))
         try:
@@ -342,9 +393,17 @@ def _obey(order):
                 wrong += misfits
                 large.append(table)
                 loads[table.name] = _load(table, path)
+            if source and source.file == name:
+                path = os.path.abspath(f"{len(large)}.csv")
+                table, misfits, size = _measured(db, source, order["measures"], tree, path, MAX_READ_BYTES - read)
+                wrong += misfits
+                read += size
+                if table:
+                    large.append(table)
+                    loads[table.name] = _load_measured(table, path)
     if wrong:
         return {"retype": wrong}
-    with Engine([*(t for t in tables if not t.remote), *large], loads, memory="700MB", spill=SPILL) as engine:
+    with Engine([*(t for t in tables if not t.remote), *large], loads, memory="700MB", spill=SPILL, measures=order["behind"] if order.get("measures") and not source else False) as engine:
         for i in range(len(large)):
             os.remove(f"{i}.csv")
         shown = engine.show(query, limit=order["rows"], seconds=QUERY_SECONDS)
@@ -386,9 +445,14 @@ async def run(engine, sql, targets, workspace, rows=200, characters=None):
     """Answer one query. `targets` holds the address of each connected database by its name."""
     folded = sql.casefold()
     parts = {t.name for c in engine.combined if c.name in folded for t in c.parts}
+    signals = engine.signals if engine.signals and engine.signals.name in folded else None
+    behind = signals and signals.source
+    parts |= {t.name for c in engine.combined if behind and c.name == behind.name for t in c.parts} | ({behind.name} if behind and not behind.remote else set())
     used = [t for t in engine.tables if t.name in folded or t.name in parts]
-    needed = {t.file for t in used if t.remote}
+    measured_there = behind if behind and behind.remote else None
+    needed = {t.file for t in [*used, *([measured_there] if measured_there else [])] if t.remote}
     order = {"sql": sql, "rows": rows, "characters": characters, "local": local_allowed(), "names": sorted(engine.names),
+             "measures": signals and signals.name, "behind": behind and behind.name, "measured": asdict(replace(measured_there, rows=[])) if measured_there else None,
              "tables": [asdict(replace(t, rows=[]) if t.remote else t) for t in used],
              "targets": {name: {"target": asdict(targets[name]["target"]), "verified": targets[name]["verified"]} for name in needed}}
     order = await asyncio.to_thread(lambda: json.dumps(order).encode())

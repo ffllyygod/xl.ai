@@ -1,4 +1,4 @@
-"""Model access. Any OpenAI-compatible provider works; configuration comes from the environment."""
+"""Model access through Vercel AI Gateway, or any other OpenAI-compatible provider. Configuration comes from the environment."""
 import asyncio
 import json
 import logging
@@ -19,6 +19,27 @@ log = logging.getLogger("xlai")
 
 
 CALLS = ContextVar("calls", default=None)
+
+GATEWAY = "https://ai-gateway.vercel.sh/v1"
+# Only providers that neither keep the text nor train on it. Caching makes the long, unchanging rules cheaper.
+GATEWAY_OPTIONS = {"providerOptions": {"gateway": {"zeroDataRetention": True, "disallowPromptTraining": True, "caching": "auto"}}}
+VERCEL_TOKEN = ContextVar("vercel_token", default=None)
+
+
+class VercelToken:
+    """Keeps the token that Vercel adds to each request. It expires within hours, so it is never kept for longer than that request."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            VERCEL_TOKEN.set(next((value.decode("latin-1") for name, value in scope["headers"] if name == b"x-vercel-oidc-token"), None))
+        await self.app(scope, receive, send)
+
+
+async def gateway_key():
+    return os.getenv("AI_GATEWAY_API_KEY") or VERCEL_TOKEN.get() or os.getenv("VERCEL_OIDC_TOKEN") or "missing"
 
 
 @contextmanager
@@ -106,6 +127,9 @@ Rules:
 - Contracts, prices agreed, terms, limits and policies are in the documents. Transactions are in the tables.
 - If the question needs something from a document that is not in "pages" yet, search first.
 - "pages" holds what earlier searches found. If it covers the question, choose answer or query now, do not search again.
+- Choose answer only if the pages really say what is asked. If you searched and neither the pages nor the tables say it, choose
+  cannot_answer, also when the pages say something related, such as this year's price when next year's is asked. Put in message what is
+  missing and, in the same sentence or the next, the related thing that is there.
 - To combine both, search, then put the values from the pages in a CTE, for example
   WITH rates(supplier, item, rate) AS (VALUES ('Name', 'Item', CAST(1.50 AS DECIMAL(18,2)))), and join it to the table.
   Copy names and numbers exactly, include every matching page, and select the document value next to the table value.
@@ -165,25 +189,31 @@ class Model:
 
     @classmethod
     def from_env(cls):
-        key = os.getenv("LLM_API_KEY")
-        if not key:
-            return None
-        name = os.getenv("LLM_MODEL") or "nvidia/nemotron-3.5-super-vl-120b-a12b"
-        # A stall belongs to one request, so by default the second attempt goes to the same model.
-        names = [name, os.getenv("LLM_FALLBACK_MODEL") or name]
+        name, second = os.getenv("LLM_MODEL"), os.getenv("LLM_FALLBACK_MODEL")
+        if url := os.getenv("LLM_BASE_URL"):
+            key, extra = os.getenv("LLM_API_KEY"), json.loads(os.getenv("LLM_EXTRA_BODY") or "null")
+            if not key or not name:
+                return None
+            # A stall belongs to one request, so by default the second attempt goes to the same model.
+            names = [name, second or name]
+        else:
+            if not any(map(os.getenv, ("AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN", "VERCEL"))):
+                return None
+            url, key, extra = GATEWAY, gateway_key, GATEWAY_OPTIONS
+            names = [name or "anthropic/claude-haiku-5.5", second or "anthropic/claude-sonnet-5.6"]
         return cls(*(ChatOpenAI(
             api_key=key,
-            base_url=os.getenv("LLM_BASE_URL", "https://integrate.api.nvidia.com/v1"),
+            base_url=url,
             model=name,
-            extra_body=json.loads(os.getenv("LLM_EXTRA_BODY") or "null"),
+            extra_body=extra,
             temperature=0, timeout=30, max_retries=0, use_responses_api=False,
             stream_usage=True, callbacks=[Tokens()],
         ) for name in names))
 
     async def plan(self, question, schema, failures, documents=(), passages=(), earlier=(), searched=(),
-                   can_search=True, can_clarify=True, definitions=(), sent=None):
-        """`sent` is called with the exact messages, so that the reader can see what left the workspace."""
-        messages = [("system", PLAN_RULES), ("user", json.dumps({
+                   can_search=True, can_clarify=True, definitions=(), rules="", sent=None):
+        """`rules` are added for tables of a known kind. `sent` is called with the exact messages, so that the reader can see what left the workspace."""
+        messages = [("system", "\n\n".join(filter(None, [PLAN_RULES, rules]))), ("user", json.dumps({
             "tables": schema, "documents": list(documents), "definitions": list(definitions), "earlier": list(earlier), "searches_done": list(searched),
             "pages": list(passages), "question": question}, ensure_ascii=False))]
         if searched and not failures:
@@ -196,25 +226,33 @@ class Model:
             messages.append(("user", "This SQL failed. Fix it.\n" + json.dumps(failed, ensure_ascii=False)))
         if sent:
             sent(messages)
-        problem = None
+        problem = silent = None
         for chat in self.chats:
             with _call("plan", chat) as call:
                 try:
                     async with asyncio.timeout(self.PLAN_SECONDS):
                         plan = await chat.with_structured_output(
                             offered(can_search, can_clarify), method="function_calling").ainvoke(messages)
-                    if plan is not None:
+                    if plan is not None and (plan.action != "cannot_answer" or plan.message.strip()):
                         return plan
-                    problem = ValueError("NoPlan")
+                    if plan and not silent:  # "It is not there", without saying what. Often a slip, so it is worth another try.
+                        messages.append(("user", "You chose cannot_answer without a message. If a table has the columns for this question, choose query. The values shown "
+                                                 "for a column can be examples only, so query for a name that is not among them. Otherwise say in message what is missing."))
+                        if sent:
+                            sent(messages)
+                    silent = plan or silent
+                    problem = ValueError("NoReason" if plan else "NoPlan")
                 except (openai.OpenAIError, ValidationError, ValueError, TimeoutError) as error:
                     problem = error
                 call["error"] = type(problem).__name__
-            log.warning("plan failed on %s: %s", chat.model_name, type(problem).__name__)
+            log.warning("plan failed on %s: %s %s", chat.model_name, type(problem).__name__, getattr(problem, "status_code", ""))  # 402 means that the credit is used up.
+        if silent:
+            return silent
         raise ModelUnavailable(type(problem).__name__) from problem
 
-    async def answer(self, question, evidence, sent=None):
+    async def answer(self, question, evidence, rules="", sent=None):
         """Yield pieces of text. None means: discard what came so far, the answer starts again."""
-        messages = [("system", ANSWER_RULES), ("user", json.dumps({"question": question, **evidence}, ensure_ascii=False))]
+        messages = [("system", "\n\n".join(filter(None, [ANSWER_RULES, rules]))), ("user", json.dumps({"question": question, **evidence}, ensure_ascii=False))]
         if sent:
             sent(messages)
         problem = None
@@ -237,7 +275,7 @@ class Model:
                 except (openai.OpenAIError, TimeoutError) as error:
                     problem = error
                 call["error"] = type(problem).__name__
-            log.warning("answer failed on %s: %s", chat.model_name, type(problem).__name__)
+            log.warning("answer failed on %s: %s %s", chat.model_name, type(problem).__name__, getattr(problem, "status_code", ""))  # 402 means that the credit is used up.
             if begun and attempt < len(self.chats):
                 yield None
         raise ModelUnavailable(type(problem).__name__) from problem

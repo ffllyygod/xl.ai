@@ -49,7 +49,7 @@ export default function Files({ files, limits, admin, agreed, onAgree, onAdd, on
   return <div className="files" tabIndex={0} role="region" aria-label="Your data">
     <div className="notice">
       <p><strong>This is a trial. Add only invented or public data.</strong> Column names, result rows and matching pages are sent to a language model
-        hosted by NVIDIA, which may use them to improve its products.</p>
+        through Vercel. Only model providers that agree not to keep this text or train on it are used.</p>
       <label className={first ? 'first' : ''}><input ref={consent} type="checkbox" checked={agreed} onChange={e => onAgree(e.target.checked)}/>My data is invented or public. Nothing in it is confidential, personal or about somebody’s finances</label>
       <p role="status">{first && 'Please tick this box to go on.'}</p>
     </div>

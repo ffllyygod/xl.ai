@@ -97,10 +97,10 @@ def git(*words):
     return subprocess.run(["git", *words], capture_output=True, text=True, check=False).stdout.strip()
 
 
-async def main(rounds, only, alone, resume):
+async def main(rounds, only, alone, resume, every=EVERY):
     model, url = Model.from_env(), os.getenv("DATABASE_URL")
     if not model or not url:
-        sys.exit("Set LLM_API_KEY and DATABASE_URL first.")
+        sys.exit("Set DATABASE_URL and a model first. See .env.example.")
     if "neon.tech" in url:
         sys.exit("Use a local database. This run writes a workspace.")
     if git("status", "--porcelain", "--", "xlai", "evals/cases.py", "evals/grade.py"):
@@ -135,7 +135,7 @@ async def main(rounds, only, alone, resume):
 
         async def one(order, case, number, way):
             try:  # Wait for this question's turn, or stop at once when the provider refuses.
-                await asyncio.wait_for(refused.wait(), order * EVERY / (3 if way == "alone" else 1))
+                await asyncio.wait_for(refused.wait(), order * every / (3 if way == "alone" else 1))
                 return
             except TimeoutError:
                 pass
@@ -177,5 +177,6 @@ if __name__ == "__main__":
     options.add_argument("--only", nargs="*", help="case ids")
     options.add_argument("--alone", action="store_true", help="also ask the model alone, with all files pasted into its prompt")
     options.add_argument("--resume", metavar="FILE", help="continue a run that the provider interrupted")
+    options.add_argument("--every", type=float, default=EVERY, help="seconds between two questions. A paid provider allows a smaller number")
     chosen = options.parse_args()
-    asyncio.run(main(chosen.rounds, chosen.only, chosen.alone, chosen.resume))
+    asyncio.run(main(chosen.rounds, chosen.only, chosen.alone, chosen.resume, chosen.every))

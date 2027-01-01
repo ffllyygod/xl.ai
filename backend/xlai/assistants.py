@@ -95,10 +95,11 @@ async def _list_sources(desk):
 async def _run_sql(desk, sql):
     async with desk.sources(sql) as (tables, _, _, unavailable, unread, addresses):
         try:
-            if any(t.remote and t.name in sql.casefold() for t in tables):
+            if any(t.remote for t in tables):
                 with await asyncio.to_thread(Engine, tables) as engine:
-                    found = await large.look_up(engine, sql, addresses, desk.workspace, MOST_ROWS, MOST_TEXT)
-                return {key: found[key] for key in ("sql", "columns", "rows", "truncated", "note") if key in found}
+                    if engine.large({name for name in engine.names if name in sql.casefold()}):
+                        found = await large.look_up(engine, sql, addresses, desk.workspace, MOST_ROWS, MOST_TEXT)
+                        return {key: found[key] for key in ("sql", "columns", "rows", "truncated", "note") if key in found}
             return await apart.run(tables, sql, MOST_ROWS, MOST_TEXT)
         except ConnectionFailed as error:
             raise Refused(str(error)) from None

@@ -15,6 +15,7 @@ from .tables import Table
 KEEP_THREADS = "7 days"
 KEEP_ANSWERS = "7 days"  # From when it was made, so that a poor answer cannot stay for good by being popular.
 KEEP_WORKSPACES = "30 days"
+KEEP_CONNECTED = "180 days"  # With a connected database, because its address cannot be shown again and would have to be found once more.
 MAX_FILES = 20
 MAX_WORKSPACE_BYTES = 12 * 1024 * 1024
 PREVIEW = 50
@@ -236,6 +237,11 @@ class Store:
                 "SELECT c.secret, c.verified, t.schema_name AS schema, t.table_name AS table, t.headers, t.types FROM connected_tables t "
                 "JOIN connections c ON c.id = t.connection_id WHERE t.workspace_id = %s AND t.name = %s", (workspace, name))).fetchone()
 
+    async def used(self, workspace):
+        """Looking at tables counts as using the workspace, so that it is not deleted."""
+        async with self.pool.connection() as db:
+            await db.execute("UPDATE workspaces SET used_at = now() WHERE id = %s AND used_at < now() - interval '1 hour'", (workspace,))
+
     async def to_read(self, workspace):
         """What is needed to read every connected table: per database its encrypted address and its tables."""
         async with self.pool.connection() as db:
@@ -386,7 +392,8 @@ class Store:
                 f"'{KEEP_THREADS}' ORDER BY used_at LIMIT %s) RETURNING id", (limit,))).fetchall()
             await _forget(db, [row["id"] for row in old])
             unused = await (await db.execute(
-                f"SELECT id FROM workspaces WHERE id <> 'demo' AND used_at < now() - interval '{KEEP_WORKSPACES}' "
+                f"SELECT id FROM workspaces w WHERE id <> 'demo' AND used_at < now() - interval '{KEEP_WORKSPACES}' "
+                f"AND (used_at < now() - interval '{KEEP_CONNECTED}' OR NOT EXISTS (SELECT 1 FROM connections WHERE workspace_id = w.id)) "
                 "LIMIT %s FOR UPDATE SKIP LOCKED", (limit,))).fetchall()
             for row in unused:
                 await self._forget_all(db, row["id"])

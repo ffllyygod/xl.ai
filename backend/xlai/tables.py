@@ -1,6 +1,7 @@
 """Typed, isolated SQL over uploaded tables."""
 import csv
 import io
+import logging
 import math
 import re
 import tempfile
@@ -13,12 +14,15 @@ from pathlib import Path
 
 import duckdb
 
+from . import market
 from .describe import column, sampled
 from .rounding import average_places, round_averages
 
+log = logging.getLogger("xlai")
 MAX_BYTES = 4 * 1024 * 1024
 MAX_ROWS = 100_000
 INTEGER = re.compile(r"-?(?:0|[1-9][0-9]{0,17})")
+NAMED_DAY = re.compile(r"\d{1,2}[- ][A-Za-z]{3}[- ]\d{4}")
 DECIMAL = re.compile(r"-?(?:0|[1-9][0-9]{0,19})(?:\.([0-9]{1,12}))?")
 
 
@@ -102,6 +106,24 @@ def _column_type(values):
     return "DATE" if all(map(_is_date, values)) else "VARCHAR"
 
 
+def _named_days(values):
+    """Dates such as 01-Dec-2026, as the stock exchange writes them, in the usual form. None if there are other values too."""
+    if not any(values) or not all(NAMED_DAY.fullmatch(v) for v in values if v):
+        return None
+    try:
+        return [v and datetime.strptime(v.replace(" ", "-"), "%d-%b-%Y").date().isoformat() for v in values]
+    except ValueError:
+        return None
+
+
+def _without_signs(values):
+    """A single - is a common sign for a missing number. None if the other values are not numbers."""
+    if "-" not in values:
+        return None
+    left = ["" if v == "-" else v for v in values]
+    return left if _column_type(left).startswith(("BIGINT", "DECIMAL")) else None
+
+
 def table_name(filename):
     name = re.sub(r"[^a-z0-9]+", "_", Path(filename).stem.casefold()).strip("_") or "table"
     return f"t_{name}" if name[0].isdigit() else name
@@ -117,6 +139,11 @@ def _delimiter(filename, text):
 
 def read_table(filename, text, delimiter=None):
     headers, rows = parse(text, delimiter or _delimiter(filename, text))
+    for i in range(len(headers)):
+        values = [row[i] for row in rows]
+        if better := _named_days(values) or _without_signs(values):
+            for row, value in zip(rows, better):
+                row[i] = value
     types = [_column_type(row[i] for row in rows) for i in range(len(headers))]
     return Table(table_name(filename), filename, headers, types, rows)
 
@@ -159,7 +186,9 @@ def _same_decimals(tables):
     DuckDB rounds 1.25 to 1.3 when a query puts it in one column with a DECIMAL(38,1), without an error.
     20 digits before the point hold every accepted value and leave room for multiplying.
     """
-    scale = max((int(k[11:-1]) for t in tables for k in t.types if k.startswith("DECIMAL")), default=0)
+    least = 2 if any(market.has_prices(t.headers, t.types) for t in tables) else 0  # For the measures that are calculated from them.
+    scale = max((int(k[11:-1]) for t in tables for k in t.types if k.startswith("DECIMAL")), default=least)
+    scale = max(scale, least)
     return [replace(t, types=[f"DECIMAL({20 + scale},{scale})" if k.startswith("DECIMAL") else k for k in t.types]) for t in tables]
 
 
@@ -194,9 +223,11 @@ class Engine:
     """One throwaway database holding only the given tables. Locked after loading.
 
     Large tables are described but not loaded, unless `loads` has the query that reads their rows from a file.
+    Daily share prices come with a table of the usual measures, see market.py. `measures` turns that off where only a part of the prices is loaded,
+    or names the table with the prices where it was chosen before.
     """
 
-    def __init__(self, tables, loads=None, memory="512MB", spill=None):
+    def __init__(self, tables, loads=None, memory="512MB", spill=None, measures=True):
         tables = list(tables)
         self.loads = loads or {}
         self.decimals = {}
@@ -215,8 +246,32 @@ class Engine:
         self.combined = combine(self.tables)
         for combined in self.combined:
             self._join(combined)
+        self.signals, self.priced = None, set()
+        if measures:
+            self._measure(measures)
+            if self.signals and not self.signals.source.remote:
+                source = self.signals.source
+                try:
+                    self.db.execute(f"CREATE VIEW {quote(self.signals.name)} AS {market.signals_sql(self.signals, quote(source.name), [quote(h) for h in source.headers])}")
+                except duckdb.Error as error:  # Every other question still works without the measures.
+                    log.error("no measures: %s", type(error).__name__)
+                    self.signals = None
         for setting in ("enable_external_access=false", "lock_configuration=true"):
             self.db.execute(f"SET {setting}")
+
+    def _measure(self, chosen=True):
+        """Find out what can be calculated from share prices."""
+        inside = {id(t) for c in self.combined for t in c.parts}
+        whole = [t for t in self.tables if id(t) not in inside]
+        whole += [Table(c.name, c.name, c.parts[0].headers, c.types, [row for t in c.parts for row in t.rows], c.parts[0].file) for c in self.combined]
+        priced = market.price_tables(whole)
+        self.priced = {t.name for t in priced}
+        self.signals = market.signals_of(priced if chosen is True else [t for t in whole if t.name == chosen], {t.name for t in (*self.tables, *self.combined)})
+        if self.signals:
+            kind = next((k for t in self.tables for k in t.types if k.startswith("DECIMAL")), "DECIMAL(22,2)")
+            self.signals = replace(self.signals, columns=[(name, kind if own.startswith("DECIMAL") else own, *more) for name, own, *more in self.signals.columns])
+            self.decimals = {name: 2 for name, own, *_ in self.signals.columns if own.startswith("DECIMAL")} | self.decimals
+            self.priced.add(self.signals.name)
 
     def _load(self, table):
         if table.remote:
@@ -283,7 +338,8 @@ class Engine:
 
     def large(self, names):
         """Those of the named tables that are too large to be loaded here."""
-        return [t for t in self.tables if t.remote and t.name in names]
+        behind = {self.signals.source.name} if self.signals and self.signals.name in names else set()
+        return [t for t in self.tables if t.remote and t.name in names | behind]
 
     def retype(self, changes):
         """Correct types that a sample got wrong. `changes` holds (table, column, type)."""
@@ -291,6 +347,7 @@ class Engine:
         self.tables = [replace(t, types=[new.get((t.name, h), kind) for h, kind in zip(t.headers, t.types)],
                                remote=t.remote and {**t.remote, "blank": [h for h in t.remote.get("blank", ()) if (t.name, h) not in new]}) for t in self.tables]
         self.__dict__.pop("schema", None)
+        self._measure()
 
     @cached_property
     def schema(self):
@@ -305,13 +362,15 @@ class Engine:
                 {"name": c.label, "type": "VARCHAR", "values": [t.sheet for t in c.parts]},
                 {"name": c.number, "type": "BIGINT", "range": [1, len(c.parts)]},
                 *(column(h, kind, [row[i] for row in rows if row[i]], len(rows)) for i, (h, kind) in enumerate(zip(c.parts[0].headers, c.types)))]})
-        return described
+        return [*described, self.signals.described()] if self.signals else described
 
     @property
     def names(self):
-        return {t.name for t in (*self.tables, *self.combined)}
+        return {t.name for t in (*self.tables, *self.combined, *([self.signals] if self.signals else []))}
 
     def files(self, names):
         """The uploaded files behind these tables."""
+        if self.signals and self.signals.name in names:
+            names = {*names, self.signals.source.name}
         found = {t.file or t.source for t in self.tables if t.name in names}
         return found | {c.parts[0].file for c in self.combined if c.name in names}
