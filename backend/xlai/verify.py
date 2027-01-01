@@ -6,6 +6,8 @@ from decimal import Decimal
 import sqlglot
 from sqlglot import exp
 
+from .guard import tables_in
+
 NUMBER = re.compile(r"(?<![\w.,-])-?\d+(?:,\d{3})*(?:\.\d+)?(?![\w-]|[.,]\d)")
 CITATION = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 ORDINAL = re.compile(r"\b(?:top|first|leading|last|next)\s+\d+\b", re.I)
@@ -95,6 +97,9 @@ def days(text):
     """Complete dates in free text, as year, month and day."""
     return {(int(y), int(m), int(d)) for y, m, d in DATE.findall(text)} | {(int(y), MONTHS[m[:3].lower()], int(d)) for d, m, y in DAY_FIRST.findall(text)} \
         | {(int(y), MONTHS[m[:3].lower()], int(d)) for m, d, y in MONTH_FIRST.findall(text)}
+
+
+YEAR = re.compile(r"(?<!\d)(?:19|20)\d\d(?!\d)")  # Also where it is part of a name, such as 2026-03 or rentals_2026.
 
 
 def _wrong_days(answer, sources, result, ends):
@@ -195,10 +200,13 @@ def check_answer(answer, question, result, passages, sql="", behind=()):
     for cell in _cells(result):
         found = numbers(cell)
         evidence.update(found)
+        if not found:
+            evidence.update(map(Decimal, YEAR.findall(cell)))
         if not found and len(cell) > 2 and re.search(r"\d", cell):
             text = text.replace(cell, " ")  # Identifiers such as INV-0053 or "Line 7B" are labels, not figures.
     if result:
         evidence.add(Decimal(len(result["rows"])))
+        evidence.update(Decimal(year) for name in tables_in(sql) for year in YEAR.findall(name))
 
     text = NUMBER.sub(lambda m: _signed(m, evidence), text)
     missing = [n for n in dict.fromkeys(numbers(text)) if not is_supported(n, evidence)]

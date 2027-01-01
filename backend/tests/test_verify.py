@@ -67,6 +67,14 @@ class AnswerTests(unittest.TestCase):
         for query in ("SELECT total * 0.97 FROM t", "SELECT total * (1 - 0.03) FROM t", "SELECT a FROM t WHERE 100 * paid / total > 50"):
             self.assertEqual(pages_behind(query, page, ""), [1], query)
 
+    def test_a_year_in_a_month_or_the_name_of_a_table_is_known(self):
+        months = {"rows": [["2026-03", "47512.03"], ["2026-12", "12940.35"]]}
+        self.assertEqual(check_answer("Spend in 2026 peaked in 2026-03 at 47512.03.", "Trend?", months, [], "SELECT m, t FROM invoices"), [])
+        self.assertTrue(check_answer("Spend in 2025 peaked at 47512.03.", "Trend?", months, [], "SELECT m, t FROM invoices"))
+        total = {"rows": [["8846.66"]]}
+        self.assertEqual(check_answer("It was 8,846.66 in 2026.", "Total?", total, [], "SELECT sum(c) FROM rentals_2026_all_sheets"), [])
+        self.assertTrue(check_answer("It was 8,846.66 in 2026.", "Total?", total, [], "SELECT sum(c) FROM rentals"))
+
     def test_dates_of_the_query_do_not_excuse_figures(self):
         rows = {"rows": [["North", 7]]}
         for end in ("day >= '2026-01-01'", "day < '2026-01-01'"):
