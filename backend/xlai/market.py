@@ -23,6 +23,7 @@ COLUMNS = {
     "value": {"turnover", "turnoverlacs", "tottrdval", "ttltrfval", "tradedvalue", "totaltradedvalue"},
     "delivery": {"delivper", "deliveryper", "deliverypercent", "deliverypercentage", "deliverypct"},
 }
+ADJUSTED = re.compile("adj.*clo?s|clo?s.*adj")  # A second close, adjusted for splits and bonus issues.
 DAYS = {"day", "date", "dt", "tradedate", "tradedt", "tradeday", "traddt", "tradingdate", "tradingday", "bizdt", "pricedate", "priceday", "pricedt", "quotedate",
         "sessiondate", "asofdate", "asof"}
 STAMPS = {"timestamp", "datetime"}  # The trading day in older files of the NSE, elsewhere often the time at which a row was added.
@@ -42,7 +43,7 @@ PLAN = """Some of these tables hold daily share prices from an Indian stock exch
 - One share day by day, for at most 50 trading days and without a period the newest 50:
   SELECT DAY, CLOSE FROM PRICES WHERE SYMBOL = 'TCS'STOCKS ORDER BY DAY DESC LIMIT 50
 - One share over a longer time, one row for each month:
-  SELECT max(DAY) AS month_end, arg_max(CLOSE, DAY) AS close, max(HIGH) AS highest, min(LOW) AS lowest FROM PRICES
+  SELECT max(DAY) AS month_end, arg_max(CLOSE, DAY) AS close, max(HIGH) AS highest, min(LOW) AS lowest FROM LONGER
   WHERE SYMBOL = 'TCS'STOCKS GROUP BY date_trunc('month', DAY) ORDER BY month_end
 - How one or a few shares did in a month, a year or between two days. Use this query as it is, with other symbols and days. BEFORE has
   the close of the day before, so the first one in the period is the close before the period:
@@ -50,7 +51,7 @@ PLAN = """Some of these tables hold daily share prices from an Indian stock exch
   round((arg_max(CLOSE, DAY) / arg_min(BEFORE, DAY) - 1) * 100, 2) AS change_pct, max(HIGH) AS highest, arg_max(DAY, HIGH) AS highest_on,
   min(LOW) AS lowest, arg_min(DAY, LOW) AS lowest_on FROM HISTORY WHERE SYMBOL IN ('TCS', 'INFY')STOCKS
   AND DAY BETWEEN '2026-12-01' AND '2026-12-31' GROUP BY SYMBOL
-- Totals of a period are made from the daily prices too:
+ADJUSTING- Totals of a period are made from the daily prices too:
   SELECT SYMBOL, TOTAL FROM PRICES WHERE DAY BETWEEN '2026-12-01' AND '2026-12-31'STOCKSFIRMS
   GROUP BY SYMBOL ORDER BY 2 DESC LIMIT 5
 - Funds (ETFs) such as NIFTYBEES or LIQUIDBEES are not stocks. SIGNALS leaves them out. For a question about a fund use PRICES.
@@ -68,6 +69,10 @@ PLAN = """Some of these tables hold daily share prices from an Indian stock exch
 - Sectors, indexes such as Nifty 50, company results and market value are only known if a table has them.
 - Past prices do not say what to buy or what will rise. For such a question choose cannot_answer and name two measures of
   SIGNALS that can be looked up instead."""
+
+ADJUSTING = """- ADJUSTED is the close adjusted for splits and bonus issues. Use it instead of CLOSE, and lag(ADJUSTED) for the day before, whenever days are
+  compared, such as for falls, gains or the highest close. CLOSE is the price that was paid on that day. SIGNALS is adjusted already.
+"""
 
 ANSWER = """The rows come from daily share prices of an Indian stock exchange. More rules:
 - Prices are in rupees: write "1,250.50 rupees", without a sentence about it. Name the trading day or the period of the figures once.
@@ -122,6 +127,8 @@ def places(headers):
         for part, names in COLUMNS.items():
             if plain in names:
                 found.setdefault(part, i)
+        if ADJUSTED.search(plain) and "prev" not in plain:
+            found.setdefault("adjusted", i)
     return found
 
 
@@ -210,7 +217,14 @@ def plan_rules(signals):
     stocks = _only_stocks(signals.source)
     name, close, high, low = (_quoted(headers[known[part]]) for part in ("name", "close", "high", "low"))
     day, prices = _quoted(day_column(headers, signals.source.types)), _quoted(signals.source.name)
-    if "previous" in known:
+    longer, adjusting, adjusted = prices, "", ""
+    if "adjusted" in known:
+        adjusted, factor = _quoted(headers[known["adjusted"]]), f"{_quoted(headers[known['adjusted']])} / nullif(p.{close}, 0)"
+        group = f"p.{_quoted(headers[at])}, " if (at := _with_series(signals.source)) is not None else ""
+        before, adjusting = "before", ADJUSTING
+        history = longer = (f"(SELECT p.{name}, {group}p.{day}, p.{adjusted} AS {close}, p.{high} * p.{factor} AS {high}, p.{low} * p.{factor} AS {low}, "
+                            f"coalesce(lag(p.{adjusted}) OVER (PARTITION BY p.{name} ORDER BY p.{day}), p.{adjusted}) AS before FROM {prices} p{' WHERE ' * bool(stocks)}{stocks})")
+    elif "previous" in known:
         before, history = _quoted(headers[known["previous"]]), prices
     else:
         before, history = "before", f"(SELECT *, coalesce(lag({close}) OVER (PARTITION BY {name} ORDER BY {day}), {close}) AS before FROM {prices}{' WHERE ' * bool(stocks)}{stocks})"
@@ -219,8 +233,8 @@ def plan_rules(signals):
         total = f"round(sum({_quoted(headers[known['value']])}) / {_crore(signals.source)}, 2) AS turnover_crore"
     elif "volume" in known:
         total = f"sum({_quoted(headers[known['volume']])}) AS volume"
-    real = {"TOTAL": total, "SIGNALS": signals.name, "SYMBOL": name, "DAY": day, "CLOSE": close, "HIGH": high, "LOW": low, "PRICES": prices, "BEFORE": before, "HISTORY": history}
-    return re.sub(rf"\b({'|'.join(real)})\b", lambda found: real[found[0]], PLAN.replace("STOCKS", " AND " * bool(stocks) + stocks)
+    real = {"TOTAL": total, "SIGNALS": signals.name, "SYMBOL": name, "DAY": day, "CLOSE": close, "HIGH": high, "LOW": low, "PRICES": prices, "BEFORE": before, "HISTORY": history, "LONGER": longer, "ADJUSTED": adjusted}
+    return re.sub(rf"\b({'|'.join(real)})\b", lambda found: real[found[0]], PLAN.replace("ADJUSTING", adjusting).replace("STOCKS", " AND " * bool(stocks) + stocks)
                   .replace("FIRMS", f"\n  AND {name} IN (SELECT symbol FROM {signals.name})" if _has_funds(signals.source) else ""))
 
 
@@ -348,6 +362,8 @@ class Signals:
 
     def described(self):
         note = f"Calculated from {self.source.name}. One row for each share traded on the newest day, without funds (ETFs){', bonds and the SME market' if _only_stocks(self.source) else ''}."
+        if adjusted_by(self.source):
+            note += " Prices are adjusted for splits and bonus issues."
         if self.newer:
             note += f" The newest day there is {ends_of(self.source)[1]}. {self.newer} has newer prices, but too few days for all measures."
         found = {"table": self.name, "rows": "one for each share", "note": note,
@@ -362,6 +378,11 @@ class Signals:
 def _numbers(source):
     """The known columns that hold numbers."""
     return {part for part, i in places(source.headers).items() if source.types[i].startswith(NUMBERS)}
+
+
+def adjusted_by(source):
+    """The column with the adjusted close, or None."""
+    return source.headers[places(source.headers)["adjusted"]] if "adjusted" in _numbers(source) else None
 
 
 def ends_of(table):
@@ -432,6 +453,10 @@ def signals_sql(signals, source, cells):
 
     def number(part):
         return f"CAST({cells[known[part]]} AS FLOAT8)" if known.get(part) in numbers else "CAST(NULL AS FLOAT8)"
+    # How much splits and bonus issues after that day changed the price of a share. The previous close of the exchange is not adjusted on the day of a split.
+    factor = f"coalesce({number('adjusted')} / nullif({number('close')}, 0), 1)" if known.get("adjusted") in numbers else None
+    times, per = (f" * {factor}", f" / nullif({factor}, 0)") if factor else ("", "")
+    previous = [f"max({column}) FILTER (WHERE r = 1)" for column in (("before", "previous") if factor else ("previous", "before"))]
     # Bonds and the like have the same symbols in other series. An exchange with other names for its series keeps all of them.
     stocks = ""
     if "series" in known:
@@ -474,8 +499,8 @@ def signals_sql(signals, source, cells):
         """Only if the share has all the days that the measure is about."""
         return f"CASE WHEN count(*) FILTER (WHERE r BETWEEN {first} AND {first + rows - 1} AND fresh) = {rows} THEN {value} FILTER (WHERE r BETWEEN {first} AND {first + rows - 1}) END"
     return f"""WITH xlai_bounds AS (SELECT min({day}) AS oldest, max({day}) AS newest FROM {source} WHERE {number("close")} > 0{stocks}),
-xlai_typed AS (SELECT CAST({cells[known["name"]]} AS VARCHAR) AS symbol, {day} AS day, {number("high")} AS high, {number("low")} AS low, {number("close")} AS close,
-  {number("previous")} AS previous, {number("volume")} AS volume, {number("value")} AS value, {number("delivery")} AS delivery,
+xlai_typed AS (SELECT CAST({cells[known["name"]]} AS VARCHAR) AS symbol, {day} AS day, {number("high")}{times} AS high, {number("low")}{times} AS low, {number("close")}{times} AS close,
+  {number("previous")}{times} AS previous, {number("volume")}{per} AS volume, {number("value")} AS value, {number("delivery")} AS delivery,
   {f"CAST({cells[known['isin']]} AS VARCHAR)" if "isin" in known else "CAST(NULL AS VARCHAR)"} AS isin FROM {source} WHERE {day} IS NOT NULL{stocks}),
 xlai_prices AS (SELECT DISTINCT ON (symbol, day) xlai_typed.*, oldest, newest FROM xlai_typed CROSS JOIN xlai_bounds
   WHERE symbol IS NOT NULL AND close > 0 AND (day > newest - INTERVAL '{RECENT} days' OR day = oldest OR {older}) ORDER BY symbol, day, volume DESC NULLS LAST),
@@ -483,7 +508,7 @@ xlai_ranked AS (SELECT xlai_prices.*, day > newest - INTERVAL '{RECENT} days' AS
   CASE WHEN lead(day) {window}) > newest - INTERVAL '{RECENT} days' THEN lead(close) {window}) END AS before,
   CASE WHEN lead(day, 49) {window}) > newest - INTERVAL '{RECENT} days' THEN avg(CAST(close AS NUMERIC(30,6))) {window} ROWS BETWEEN CURRENT ROW AND 49 FOLLOWING) END AS a50,
   CASE WHEN lead(day, 199) {window}) > newest - INTERVAL '{RECENT} days' THEN avg(CAST(close AS NUMERIC(30,6))) {window} ROWS BETWEEN CURRENT ROW AND 199 FOLLOWING) END AS a200 FROM xlai_prices),
-xlai_measured AS (SELECT symbol, max(isin) AS isin, min(day) AS began, count(*) FILTER (WHERE day > newest - INTERVAL '365 days') AS traded, max(newest) AS newest, max(oldest) AS oldest, max(close) FILTER (WHERE r = 1) AS close, coalesce(max(previous) FILTER (WHERE r = 1), max(before) FILTER (WHERE r = 1)) AS previous,
+xlai_measured AS (SELECT symbol, max(isin) AS isin, min(day) AS began, count(*) FILTER (WHERE day > newest - INTERVAL '365 days') AS traded, max(newest) AS newest, max(oldest) AS oldest, max(close) FILTER (WHERE r = 1) AS close, coalesce({", ".join(previous)}) AS previous,
   max(volume) FILTER (WHERE r = 1) AS volume, max(value) FILTER (WHERE r = 1) AS value, max(delivery) FILTER (WHERE r = 1) AS delivery,
   min(r) FILTER (WHERE before IS NULL OR close <= before) - 1 AS days_rising, min(r) FILTER (WHERE before IS NULL OR close >= before) - 1 AS days_falling,
   {full(20, 2, "max(high)")} AS high_20, {full(20, 2, "min(low)")} AS low_20, {full(20, 2, "avg(volume)")} AS volume_20, {full(20, 1, "avg(close)")} AS a20,

@@ -487,7 +487,7 @@ class ConnectedTests(Accounts):
         self.assertEqual(empty, {"table": None, "groups": []})
         self.connect(self.a, "orders", "shares")
         found = self.call(self.a, "GET", "/stocks").json()
-        self.assertEqual([found[k] for k in ("table", "first", "last")], ["shares", "2025-01-01", "2026-02-04"])
+        self.assertEqual([found[k] for k in ("table", "first", "last", "adjusted")], ["shares", "2025-01-01", "2026-02-04", None])
         asked = [q for g in found["groups"] for q in g["questions"]]
         self.assertTrue(any("RELIANCE" in q for q in asked) and any("52-week" in q for q in asked))
         self.assertFalse(any("3 years" in q or "turnover" in q for q in asked))

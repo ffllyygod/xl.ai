@@ -7,6 +7,8 @@ const groups = [{ title: 'Last trading day', questions: ['Which 10 stocks gained
 test('the stock page says how far the prices go back', () => {
   const found = huntOf({ table: 'equity_daily', first: '2026-11-20', last: '2026-12-31', groups })
   assert.match(found.about, /^Daily prices from 20 November 2026 to 31 December 2026\. For study, not investment advice\.$/)
+  assert.match(huntOf({ table: 'p', first: '2026-12-31', last: '2026-12-31', adjusted: 'adj_close', groups }).about, /December 2026, adjusted for splits and bonuses with “adj_close”\. For/)
+  assert.match(huntOf({ table: 'p', first: '2026-12-31', last: '2026-12-31', adjusted: null, groups }).about, /December 2026, not adjusted for splits and bonuses\. For/)
   assert.equal(found.first, 'equity_daily')
   assert.equal(found.groups, groups)
   assert.match(huntOf({ table: 'p', first: '2026-12-31', last: '2026-12-31', groups }).about, /^Daily prices of 31 December 2026\./)

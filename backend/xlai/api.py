@@ -528,7 +528,7 @@ def create_app(model=None, counter=None, database=None, login=None):
                     example = market.WELL_KNOWN if any(market.WELL_KNOWN in row for row in seen["rows"]) else example
                 except (ConnectionFailed, HTTPException):
                     pass  # Any other share is an example too.
-            return {"table": source.name, "first": ends and ends[0], "last": ends and ends[1],
+            return {"table": source.name, "first": ends and ends[0], "last": ends and ends[1], "adjusted": market.adjusted_by(source),
                     "groups": market.hunts(signals, example, market.trading_days(ends)) if example else []}
         except ConnectionFailed as error:  # Some questions are still worth showing: those that need a month of prices at most.
             table = next(iter(live.values()), None) or fitting(listed)[0]
