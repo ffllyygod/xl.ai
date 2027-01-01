@@ -89,9 +89,9 @@ def describe(run):
 def compared(runs):
     def row(run):
         app, known = ways(run)["app"], facts(run)
-        return [run["at"][:10], f"`{run['commit']}`", cell(app, "wrong_content"), cell(app), known["wrong"], known["wrong_warned"], f"{known['median']:.1f} s"]
-    return ["## All runs", "", "The same questions and the same rules each time. The app changed between the runs.", "",
-            *table(["Run", "App version", "Right answer", "And right pages", "Wrong", "Of those with a warning", "Median time"], map(row, runs))]
+        return [run["at"][:10], f"`{run['commit']}`", run["model"].split("/")[-1], cell(app, "wrong_content"), cell(app), known["wrong"], known["wrong_warned"], f"{known['median']:.1f} s"]
+    return ["## All runs", "", "The same questions and the same rules each time. The app changed between the runs, and so did the model where the table says so.", "",
+            *table(["Run", "App version", "Model", "Right answer", "And right pages", "Wrong", "Of those with a warning", "Median time"], map(row, runs))]
 
 
 def page(*runs):

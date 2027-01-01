@@ -1,6 +1,6 @@
 # Architecture
 
-One Vercel project with two services: a React client (Vite) and a FastAPI backend that owns `/api`. Neon Postgres holds everything that must survive a restart. Clerk handles login. The language model is any OpenAI-compatible provider, chosen by environment variables.
+One Vercel project with two services: a React client (Vite) and a FastAPI backend that owns `/api`. Neon Postgres holds everything that must survive a restart. Clerk handles login. The language model is Claude through Vercel AI Gateway. Environment variables can choose any other OpenAI-compatible provider.
 
 ```mermaid
 flowchart LR
@@ -49,6 +49,9 @@ The graph is in `backend/xlai/graph.py`. The model is called in two places only,
 | Checked demo answers are saved and shown again | The files never change and most visitors ask the suggested questions. A repeat costs no model call and works while the provider is down | Only the first question of a conversation, never in private workspaces. Any change to files, prompts or model starts over |
 | Every question leaves a record of times, tokens and outcome | Slow steps and failures are visible, in each answer and on [one page](https://xl-ai.vercel.app/system) | No question or answer is stored in it, so a bad answer cannot be looked up later |
 | AI assistants connect through MCP, with a key for each | People already work in Claude and similar programs. They get the same guarded queries, checked answers and limits as the website | Read only. A key opens one workspace, lasts 90 days and is stored as a hash, so a lost key cannot be shown again |
+| Measures of shares are calculated by code, not by SQL from the model | RSI or a crossing of averages takes long SQL that is easy to get subtly wrong. One tested query gives the same result in DuckDB and in Postgres | Only measures that are built in. A new one is a line of code and a test |
+| Rules for one kind of data are sent only when such a table is there | Share prices need their own words and traps. Other questions stay short and unaffected | The kind is recognised by column names, so unusual names are missed |
+| Vercel's request token is the key for the model | No key is stored, so none can leak or expire unnoticed | Outside Vercel a key or a pulled token is needed |
 | Reports store the query, not the answer | Next month's run uses the same method | A changed contract price means planning again, which the check detects |
 
 ## Trust boundaries
@@ -63,7 +66,7 @@ The graph is in `backend/xlai/graph.py`. The model is called in two places only,
 
 ## Before real company data
 
-- A paid model provider. The NVIDIA trial forbids confidential, personal and financial data.
+- A data agreement for the model. Requests ask the gateway for providers that keep nothing and do not train, which is a promise of those providers, not a contract with your company.
 - An operating system sandbox around DuckDB. Its settings reduce risk but are not a full sandbox.
 - A production Clerk instance on an own domain.
 - A fixed outgoing address, so that companies can allow xl.ai through their firewall, and a way to add their own certificate.

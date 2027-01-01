@@ -29,7 +29,7 @@ flowchart LR
     A --> P[(Postgres on Neon<br>files, passages, conversations,<br>limits, saved answers, records)]
     G --> P
     X[(Customer's Postgres<br>read-only)] -->|chosen tables, live| A
-    G -->|column names, up to 50 rows,<br>matching passages| L[Language model<br>NVIDIA API]
+    G -->|column names, up to 50 rows,<br>matching passages| L[Claude through<br>Vercel AI Gateway]
 ```
 
 The server keeps nothing between requests that it cannot rebuild. Any instance can answer any question, and a conversation can move
@@ -87,21 +87,21 @@ What this says:
 
 | Order | Limit | Today | Why it is first or not |
 |---|---|---|---|
-| 1 | Model provider | 12 questions a minute for everyone | A question needs 2 to 6 calls. The trial key refuses after a few calls at the same time |
+| 1 | Money for the model | 12 questions a minute and 600 a day for everyone, 200 of them for the demo | A question needs 2 to 6 calls and each one costs. The limits keep a stranger from spending it all |
 | 2 | Database connections | 6 per instance | Reads are short, but many instances add up |
 | 3 | Memory for tables | 12 MB of files per workspace, about 120 MB for tables read from databases, 300 MB for all questions of an instance together | Tables are loaded for every question |
 | 4 | Processor | About 0.1 s per question | Only matters after the first three are solved |
 
-So the first money goes to the model provider, not to more servers.
+So the first money goes to the model, not to more servers.
 
 ## How it grows
 
 **Stage 1: one pilot company, tens of people.** The code stays as it is.
-- A paid model provider with a signed data agreement. The address, key and model are settings.
+- A signed data agreement for the model. Requests already ask for no retention and no training. The address, key and model are settings.
 - Clerk production keys, a separate database for previews, alerts on failures and on the slowest 5% from the run records.
 
 **Stage 2: tens of companies, hundreds of questions a minute.**
-- Two providers behind one gateway. Each call already has its own deadline and a second attempt, so the change is where it goes.
+- Higher limits at the gateway. It already moves a call to another provider of the same model, and each call has its own deadline and a second attempt with a larger model.
 - Limits per company by plan, counted in Redis, because Postgres then handles a write for every limit of every question.
 - Saved answers for private workspaces, with the file versions as part of the key. Today they are only for the demo, on purpose.
 - Table files as Parquet in object storage, kept on the instance's disk by version. That removes loading CSV on every question.

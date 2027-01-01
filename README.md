@@ -21,7 +21,7 @@ The contract prices are in PDFs and the charges are in a spreadsheet. xl.ai read
 - **Shows its work.** Every answer lists the exact text that the model received, and the time and tokens of each step. [Live numbers](https://xl-ai.vercel.app/system) cover all demo questions.
 - **Keeps company knowledge.** Signed-in teams add their own files, define their terms and save questions as reports.
 
-In the latest full test, 99% of 135 answers were right, and 97% also cited the right pages. The same model without the app got 43% in the first test. [Every failure is listed](docs/EVALS.md).
+In the latest full test, 98% of 135 answers were right, and 96% also cited the right pages. The same model without the app got 71%, and 51% on questions about tables. [Every failure is listed](docs/EVALS.md).
 
 ## Engineering in short
 
@@ -36,7 +36,7 @@ In the latest full test, 99% of 135 answers were right, and 97% also cited the r
 | Customer databases | The login is encrypted for one workspace. Only fixed queries run there, in a read-only transaction, over a checked public address | [`databases.py`](backend/xlai/databases.py) |
 | Separation | The workspace comes from a verified token or key. Tests try to cross from one account to another | [`store.py`](backend/xlai/store.py) |
 
-**Not ready for company data yet.** The hosted model is a trial for invented or public files only. The [architecture page](docs/ARCHITECTURE.md) lists what a pilot needs.
+**Not ready for company data yet.** It runs on development accounts, for invented or public files only. The [architecture page](docs/ARCHITECTURE.md) lists what a pilot needs.
 
 ## Find your way around
 
@@ -97,10 +97,22 @@ Sign in at `/workspace` and add CSV, TSV, XLSX, PDF, TXT or MD files: 4 MB each,
 - **Sent to the model:** every answer shows the exact messages that the language model received.
 - **Login:** `backend/xlai/auth.py` verifies Clerk's session token with Clerk's public keys on every request. The backend does not need the secret key.
 - **Isolation:** the workspace comes from the token, never from the request. All storage goes through `backend/xlai/store.py`, where every method takes a workspace. A test signs in two accounts and tries to reach one from the other on every route.
-- **Deletion:** removing a file deletes its rows, its pages, the reports that use it and all conversations of the workspace, because conversations quote them. Replacing a file keeps the reports. Workspaces unused for 30 days become eligible for automatic deletion.
+- **Deletion:** removing a file deletes its rows, its pages, the reports that use it and all conversations of the workspace, because conversations quote them. Replacing a file keeps the reports. Workspaces unused for 30 days become eligible for automatic deletion, or after 180 days if a database is connected.
 - **Limits:** counted in Postgres, so they hold across server instances. The numbers are at the top of `backend/xlai/limits.py`.
 
-**Use invented or public data only.** The hosted model is an NVIDIA trial. Its terms forbid confidential, personal and financial data, and NVIDIA may use what it receives. A pilot with real company data needs a paid model provider first.
+- **Model:** Claude Haiku 5.5 through [Vercel AI Gateway](https://vercel.com/docs/ai-gateway), with Claude Sonnet 5.6 for the second attempt. Every request asks for providers that [do not keep](https://vercel.com/docs/ai-gateway/security-and-compliance/zdr) the text and [do not train](https://vercel.com/docs/ai-gateway/security-and-compliance/disallow-prompt-training) on it. On Vercel no key is stored: the token that Vercel adds to each request is the key.
+
+**Use invented or public data only.** This is a demo on development accounts. The [architecture page](docs/ARCHITECTURE.md#before-real-company-data) lists what has to come before real company data.
+
+### Daily stock hunt
+
+`/stocks` is a page for daily share prices from Indian exchanges (NSE and BSE). Connect the database that has them, or add a file of the exchange, and sign in. Nobody else sees it.
+
+- **Which table:** it is recognised by its columns: symbol, date, high, low and close. With several, the one with the newest prices is used. Hourly prices, futures and options are left out.
+- **Measures in code, not by the model:** `stock_signals` has one row for each share with up to 35 measures, such as the change of the day, RSI, averages of 20, 50 and 200 days, breakouts, volume against the usual, 52-week high and growth per year. `backend/xlai/market.py` calculates them in DuckDB, or inside your Postgres for a large table. Tests compare them with a calculation by hand.
+- **Rules of the market:** the model gets them only when such a table is there: bonds and funds are not stocks, turnover is shown in crore, "today" is the newest trading day, and a split is named as a possible reason for a large fall.
+- **Grows with the history:** the suggested questions are those that the prices can answer. A month allows breakouts and RSI, a year the 52-week high, three years the growth per year. What needs more history is refused, not guessed.
+- **No advice:** it does not say what to buy or what will rise.
 
 ### Connect a Postgres database
 
@@ -119,15 +131,15 @@ A server offers this once `CONNECTIONS_KEY` is set. Losing the key means that ev
 
 ## What to know
 
-**What the check does not prove.** It finds invented or miscopied figures. It cannot tell whether the query asked the right thing, so the query is always shown. In the latest eval run 4 of 135 answers were wrong or cited a wrong page, and none of them carried a warning.
+**What the check does not prove.** It finds invented or miscopied figures. It cannot tell whether the query asked the right thing, so the query is always shown. In the latest eval run 6 of 135 answers were wrong or cited a wrong page, and none of them carried a warning.
 
-**How often it is right.** 45 questions over two invented companies, asked three times each: 99% right answers, and 97% when the cited pages must be right too. The first run, before any changes that its failures led to, got 95% and 93%. The same model with all files pasted into its prompt got 43%. The [results](docs/EVALS.md) list every failure and what the numbers do not show.
+**How often it is right.** 45 questions over two invented companies, asked three times each: 98% right answers, and 96% when the cited pages must be right too. The same model with all files pasted into its prompt got 71%. The first run, with another model and before any changes that its failures led to, got 95% and 93%, and that model alone 43%. The [results](docs/EVALS.md) list every failure and what the numbers do not show.
 
 **Known limits.** Document search matches words, not meaning. That is enough for a few short documents, and vector search has to prove itself on a larger set first. Queries written by the model run inside the server in a locked DuckDB, which is not a full sandbox, so they need one before real company data.
 
 ## Run locally
 
-Needs [uv](https://docs.astral.sh/uv/) and Node 24. Copy `.env.example` to `.env.local` and add a key to use a model.
+Needs [uv](https://docs.astral.sh/uv/) and Node 24. Copy `.env.example` to `.env.local`. It says how to reach a model.
 
 Documents and conversations that survive a restart need Postgres. Without `DATABASE_URL`, only table questions work.
 
@@ -159,13 +171,13 @@ cd backend && TEST_DATABASE_URL=postgresql://postgres:dev@127.0.0.1:5544/postgre
 
 No test calls a model provider. Set `TEST_DATABASE_URL` to include the Postgres tests, as CI does.
 
-The evals do call the provider, 270 questions in a full run. They need a key and a local Postgres:
+The evals do call the provider, 270 questions in a full run. They need a model and a local Postgres:
 
 ```bash
-cd backend && uv run --env-file ../.env.local python -m evals.run --rounds 3 --alone
+cd backend && uv run --env-file ../.env.local python -m evals.run --rounds 3 --alone --every 1.5
 ```
 
-The NVIDIA trial may refuse calls halfway. The run then stops and `--resume FILE` continues it.
+If the provider refuses calls halfway, the run stops and `--resume FILE` continues it.
 
 ## Earlier version
 
