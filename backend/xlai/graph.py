@@ -112,20 +112,26 @@ async def plan(state: State, runtime: Runtime[Context]):
              else "Planning the steps")
     runtime.stream_writer({"type": "step", "id": "plan", "label": label})
     schema = fit(await asyncio.to_thread(lambda: context.engine.schema), state["question"])
-    with _timed(runtime):
-        decision = await context.model.plan(
+    signals, can_ask = context.engine.signals, state["clarified"] < MAX_CLARIFY
+
+    def planned(can_clarify):
+        return context.model.plan(
             state["question"], schema, state["failures"], documents=context.documents,
             passages=_numbered(state["passages"]), earlier=state.get("earlier", []), searched=state["searched"],
             can_search=bool(context.search) and state["rounds"] < MAX_SEARCHES and not state["drafts"],
-            can_clarify=state["clarified"] < MAX_CLARIFY, definitions=context.definitions,
-            rules=market.plan_rules(context.engine.signals), sent=_sent(runtime, "plan"))
+            can_clarify=can_clarify, definitions=context.definitions,
+            rules=market.plan_rules(signals) + market.reading(state["question"], signals), sent=_sent(runtime, "plan"))
+    with _timed(runtime):
+        decision = await planned(can_ask and not market.settled(state["question"], signals))
+        if decision.action == "clarify" and can_ask and market.settled(decision.message, signals):  # Such as a question with a typing error.
+            decision = await planned(False)
     # Models follow a definition without always naming it, so a term in the question counts as well.
     named = {term.casefold() for term in decision.definitions} if decision.action == "query" else set()
     used = [d for d in context.definitions
             if d["term"].casefold() in named or _mentions(state["question"], d["term"]) or d in state.get("used", [])]
     if used != state.get("used", []):
         runtime.stream_writer({"type": "definitions", "used": used})
-    return {"used": used, "action": decision.action, "sql": decision.sql, "message": decision.message,
+    return {"used": used, "action": decision.action, "sql": decision.sql, "message": market.in_words(decision.message, signals),
             "searches": [s for s in decision.searches if s.strip()][:3]}
 
 
@@ -194,7 +200,7 @@ async def answer(state: State, runtime: Runtime[Context]):
     prices = result and runtime.context.engine.priced & tables_in(state["sql"])
     text = ""
     with _timed(runtime):
-        async for piece in runtime.context.model.answer(state["question"], evidence, rules=market.answer_rules(result) if prices else "", sent=_sent(runtime, "answer")):
+        async for piece in runtime.context.model.answer(state["question"], evidence, rules=market.answer_rules(result, state["sql"], state["question"]) if prices else "", sent=_sent(runtime, "answer")):
             if piece is None:
                 text = ""
                 runtime.stream_writer({"type": "restart"})

@@ -339,6 +339,48 @@ class RuleTests(unittest.TestCase):
         _, _, period, _, total = self.examples(SIMPLE, [*KINDS[:6], "VARCHAR", "BIGINT", "VARCHAR", KINDS[9]], rows)
         self.assertEqual((len(period), len(total)), (1, 1))
 
+    def test_what_readers_mean_is_settled_without_asking(self):
+        with Engine([table([*walk("TCS", 300), *walk("TATASTEEL", 300)])]) as engine:
+            signals = engine.signals
+        with Engine([table(walk("TCS", 400))]) as engine:
+            later = engine.signals  # From December 2022 to June 2024.
+        for question in ("recommend 10 best stock based on last year performance", "best stocks", "top 5 shares", "How is TCS doing?", "give me top 10 performers", "is the market going up",
+                         "Which measure do you want: change_1y_pct?"):
+            with self.subTest(question):
+                self.assertTrue(market.settled(question, signals))
+                self.assertFalse(market.settled(question, None))
+        self.assertFalse(market.settled("Which supplier is the best?", signals))
+        for question, year in (("best stocks", True), ("suggest good shares", True), ("which stock should I buy based on past returns", True), ("strong stocks right now", True),
+                               ("recommend 10 best stock based on last year performance", False), ("10 best shares of 2026", False), ("best stocks by volume", False)):
+            with self.subTest(question):
+                self.assertIn("never cannot_answer", market.reading(question, signals))
+                self.assertEqual("rank by change_1y_pct" in market.reading(question, signals), year)
+        for question in ("should I buy TCS?", "best time to buy RELIANCE", "which stock will be the best tomorrow?", "Is TCS a good stock?", "Show the closing price of TCS"):
+            with self.subTest(question):
+                self.assertEqual(market.reading(question, signals), "")
+        for question, whole in (("best stocks last year", True), ("10 best stcok last yr", True), ("best return last whole year", True), ("best over the last year", False),
+                                ("best in the last 12 months", False), ("best stocks of the last 1 year", False), ("best stocks", False)):
+            with self.subTest(question):
+                self.assertEqual("Last year is 2023" in market.reading(question, later), whole)
+        with Engine([table(walk("TCS", 30))]) as engine:
+            self.assertIn("rank by change_since_first_day_pct", market.reading("best stocks", engine.signals))
+            self.assertIn("The prices only start on 2022-12-01", market.reading("best stocks last year", engine.signals))
+
+    def test_messages_have_no_names_of_columns(self):
+        with Engine([table(walk("TCS", 300))]) as engine:
+            said = market.in_words("Rank by the change over the last year (change_1y_pct), or by `rsi_14`? See the signals table or stock_signals.", engine.signals)
+        self.assertEqual(said, "Rank by the change over the last year, or by relative strength index over 14 days with simple averages? See the latest figures or the latest figures.")
+        self.assertEqual(market.in_words("By change_1y_pct?", None), "By change_1y_pct?")
+
+    def test_the_last_sentence_is_written_by_code(self):
+        ranking, two = ({"columns": ["symbol", "change_pct"], "rows": [[f"S{i}", "1.00"] for i in range(n)]} for n in (5, 2))
+        later = "SELECT symbol FROM prices WHERE symbol IN (SELECT symbol FROM stock_signals) GROUP BY symbol HAVING MIN(day) <= '2026-01-10'"
+        self.assertIn("not traded on the newest day.", market.answer_rules(ranking, "SELECT symbol FROM stock_signals"))
+        self.assertIn("listed after the period began.", market.answer_rules(ranking, later))
+        self.assertNotIn("Without funds", market.answer_rules(two, "SELECT symbol FROM stock_signals"))
+        self.assertIn("not advice to buy", market.answer_rules(ranking, later, "recommend 10 stocks"))
+        self.assertNotIn("not advice to buy", market.answer_rules(ranking, later, "top 10 stocks"))
+
     def test_bonds_are_not_forgotten(self):
         with Engine([table(walk("TCS", 30))]) as engine:
             self.assertIn("series IN ('EQ', 'BE', 'BZ')", market.overlooked("SELECT max(close) FROM prices", engine.signals))

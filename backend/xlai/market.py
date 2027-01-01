@@ -51,9 +51,14 @@ PLAN = """Some of these tables hold daily share prices from an Indian stock exch
   round((arg_max(CLOSE, DAY) / arg_min(BEFORE, DAY) - 1) * 100, 2) AS change_pct, max(HIGH) AS highest, arg_max(DAY, HIGH) AS highest_on,
   min(LOW) AS lowest, arg_min(DAY, LOW) AS lowest_on FROM HISTORY WHERE SYMBOL IN ('TCS', 'INFY')STOCKS
   AND DAY BETWEEN '2026-12-01' AND '2026-12-31' GROUP BY SYMBOL
-- "Best return", "best performers" and "top gainers" name a measure: the highest change in percent. Answer them, never clarify. "Last year"
-  and "last whole year" are the calendar year before that of the newest day, from 1 January to 31 December. "Over the last year" and "in the last 12
-  months" are change_1y_pct. Say in the answer which days were compared.
+- Never ask the reader back about shares, and never refuse because a word is vague. Take the usual meaning and answer with a query:
+  best, top, good, strong, performance, recommend: highest change in percent. Worst, weak: lowest. Gainers and losers: change_pct. Momentum: highest
+  change_3m_pct. Volatile: highest stddev of the daily changes in percent over the last year. How one share or the market is doing: its
+  row in SIGNALS with the change of the day, a month and a year, or for the market the counts by moved. Comparing shares: their rows in SIGNALS.
+  With no period named, use change_1y_pct, or the longest change there is. With no number named, return 10.
+- "Last year" and "last whole year" are the calendar year before that of the newest day, from 1 January to 31 December. "Over the last year" and
+  "in the last 12 months" are change_1y_pct. "Last month" is the calendar month before that of the newest day, "the last 3 months" change_3m_pct.
+- A name that fits several shares, such as Tata, means all of them: SYMBOL LIKE 'TATA%'.
 - All shares in a month or a calendar year. The last line leaves out shares that were listed later, which have no change for the whole period.
   If all prices start later than the period, choose cannot_answer and say from when they go:
   SELECT SYMBOL, arg_min(BEFORE, DAY) AS close_before, arg_max(CLOSE, DAY) AS last_close,
@@ -76,8 +81,9 @@ ADJUSTING- Totals of a period are made from the daily prices too:
 - Return the symbol, the day and the values that were compared, such as close next to high_20. Round percentages, ratios,
   averages and amounts in crore to 2 decimals. If you show a change over more than one day, also return possible_split.
 - Sectors, indexes such as Nifty 50, company results and market value are only known if a table has them.
-- Past prices do not say what to buy or what will rise. For such a question choose cannot_answer and name two measures of
-  SIGNALS that can be looked up instead."""
+- A request to recommend or suggest shares, or to say which to buy, is answered with such a ranking of the past. Only what will happen, such as which
+  share will rise tomorrow, and whether or when to buy or sell one certain share cannot be answered from past prices: choose cannot_answer
+  and say in everyday words what can be looked up instead."""
 
 ADJUSTING = """- ADJUSTED is the close adjusted for splits and bonus issues. Use it instead of CLOSE, and lag(ADJUSTED) for the day before, whenever days are
   compared, such as for falls, gains or the highest close. CLOSE is the price that was paid on that day. SIGNALS is adjusted already.
@@ -88,14 +94,13 @@ ANSWER = """The rows come from daily share prices of an Indian stock exchange. M
 - These rows come from a table, not from a document, so never write square brackets, and do not say where the figures come from.
 - The table stock_signals holds one row per share, about its newest trading day. So its rows and counts are about that day, also when the
   query does not filter by day.
-- If the question asks for a number of shares up to 10 and that many rows are here, name all of them, each on its own line with the one
-  figure it is ranked by. The limits of 3 items and 90 words do not apply then.
-- A query that only takes symbols from stock_signals leaves out funds (ETFs) and shares that were not traded on the newest day, and one
-  with a condition on min(day) those that were listed later. Say so in one short last sentence, such as "Without funds (ETFs) and shares
-  listed during 2026." Never speak of a list or of signals.
+- If up to 10 different shares are here, name all of them, each on its own line with the one figure it is ranked by. The limits of 3 items and
+  90 words do not apply then.
+- Never speak of a list or of signals, and never advise the reader to check or confirm something.
 - A share that is 0 percent below its 52-week high closed at that high. Say "closed at its 52-week high" instead of "0.00% below".
 - Write for someone who knows shares, not databases: "14-day RSI", "volume against the 20-day average". Never mention the query, a filter,
   a table, or a column name such as days_rising or rsi_14. If truncated is false, all rows are here, so never say that there may be more.
+- If the question did not say how to rank or for which period, say in the first sentence what was taken, such as "ranked by price change over the last 12 months".
 - Never recommend to buy, sell or hold, and never say what a price will do."""
 SPLIT = """
 - The price of a share in these rows once fell so much that a split or bonus issue can be the reason, and these prices may not be
@@ -106,7 +111,70 @@ SERIES = """
 CHANGE = re.compile(r"pct|percent|change|gain|return|growth|fall|drop|loss", re.I)
 
 
-def answer_rules(result):
+ABOUT_SHARES = re.compile(r"\b(stocks?|shares?|scrips?|equit(y|ies)|nse|bse|nifty|sensex|markets?|invest\w*|traders?|trading|gainers?|losers?|multibaggers?|"
+                          r"momentum|volatil\w*|bullish|bearish|breakouts?|rsi|52.week|(under|out)?perform\w*|returns?|buy|sell)\b", re.I)
+
+
+def settled(text, signals):
+    """Whether `text`, a question or what the model wants to ask back, is about shares. Then the usual meaning is taken and nobody is asked."""
+    if not signals:
+        return False
+    measures = {name for name, *_ in signals.columns if "_" in name}
+    return bool(ABOUT_SHARES.search(text) or _named_shares(text, signals)) or not measures.isdisjoint(re.findall(r"\w+", text.casefold()))
+
+
+def in_words(text, signals):
+    """A message for the reader without the names of columns."""
+    for name, *_, meaning in signals.columns if signals else ():
+        if "_" in name:
+            text = re.sub(rf"\s*\([`'\"]?{name}[`'\"]?\)", "", text)
+            text = re.sub(rf"[`'\"]?\b{name}\b[`'\"]?", re.split(r"[,.(]", meaning)[0].strip(), text)
+    return re.sub(rf"(the )?\b({signals.name}|signals)( table| list)?\b", "the latest figures", text, flags=re.I) if signals else text
+
+
+WISH = re.compile(r"\b(recommend\w*|suggest\w*|best|top|good|great|strong\w*|worst|bad|weak\w*|(out|under)?perform\w*|pick|(which|what)\b.*\b(buy|invest))\b", re.I)
+AHEAD = re.compile(r"\b(will|tomorrow|next|future|going to|forecast\w*|predict\w*|target|time to|when)\b", re.I)
+PERIOD = re.compile(r"\b(days?|daily|today|yesterday|weeks?|weekly|months?|monthly|quarters?|years?|yrs?|ytd|since|between|20\d\d|jan\w*|feb\w*|mar(ch)?|apr\w*|may|june?|july?|"
+                    r"aug\w*|sep\w*|oct\w*|nov\w*|dec\w*)\b", re.I)
+MEASURE = re.compile(r"\b(momentum|volatil\w*|volumes?|turnover|deliver\w*|rsi|averages?|highs?|lows?|breakouts?|gainers?|losers?|growth|splits?|traded|ris(e|en|ing)|rose|fell|fall\w*)\b", re.I)
+LAST_YEAR = re.compile(r"\b(last|previous|past)\s+((whole|full|calendar|entire|complete)\s+)*(year|yr)\b", re.I)
+ROLLING = re.compile(r"\b(over|in|during|within|for|since)\s+(the\s+)?(last|past|previous)\s+(year|yr)\b|\b(last|past)\s+(1|one|12)\b", re.I)
+ADVICE = re.compile(r"\b(recommend\w*|suggest\w*|buy|invest\w*|pick)\b", re.I)
+
+
+def reading(question, signals):
+    """How to take a request such as "recommend good shares", which names no measure or period. Models refuse it or take the change of one day."""
+    if not signals or not WISH.search(question) or AHEAD.search(question) or _named_shares(question, signals):
+        return ""
+    able = {name for name, *_ in signals.columns}
+    change = next((name for name in ("change_1y_pct", "change_6m_pct", "change_3m_pct", "change_since_first_day_pct", "change_1m_pct", "change_5d_pct") if name in able), "change_pct")
+    ends = ends_of(signals.source)
+    if ends and LAST_YEAR.search(question) and not ROLLING.search(question):
+        year = ends[1].year - 1
+        if ends[0] <= date(year, 1, 10):
+            period = (f" Last year is {year}: use the query for all shares in a calendar year with {year}-01-01, {year}-12-31 and {year}-01-10, and not change_1y_pct, "
+                      f"which is about the 12 months up to the newest day.")
+        else:
+            period = f" The prices only start on {ends[0]}, so there is no whole {year}. Rank by {change} and say so in the name of the column."
+    else:
+        period = "" if PERIOD.search(question) or MEASURE.search(question) else f" It names no period, so rank by {change} and not by the change of one day."
+    return ("\n\nThe question asks for a ranking by past prices, also if it says recommend or buy. Answer it as if it said: which stocks had the highest, or for weak "
+            f"ones the lowest, past return? So choose query, never cannot_answer. The reader is told separately that this is no advice.{period}")
+
+
+def _named_shares(text, signals):
+    return {symbol.casefold() for symbol in shares_in(signals.source)} & set(re.findall(r"[\w&-]+", text.casefold()))
+
+
+def left_out(sql, rows):
+    """What a ranking does not have, said by code because models mix it up. Nothing for a few shares that the question names."""
+    if "stock_signals" not in sql.casefold() or rows < 3:
+        return ""
+    later = re.search(r"having\s+min\s*\(", sql, re.I)
+    return f"Without funds (ETFs) and shares {'listed after the period began' if later else 'not traded on the newest day'}."
+
+
+def answer_rules(result, sql="", question=""):
     """What to keep in mind when writing about rows with share prices."""
     changes = [i for i, name in enumerate(result["columns"]) if CHANGE.search(name)]
     halved = any(-100 <= (_number(row[i]) or 0) <= -50 for row in result["rows"] for i in changes)
@@ -114,7 +182,9 @@ def answer_rules(result):
     days = {row[i] for row in result["rows"] for i, value in enumerate(row) if isinstance(value, str) and re.match(r"\d{4}-\d\d", value)}
     names = {value for row in result["rows"] for value in row if isinstance(value, str) and not re.match(r"[-\d]", value)}
     series = len(result["rows"]) > 10 and len(days) >= len(result["rows"]) and len(names) < 2
-    return ANSWER + (SERIES if series else "") + (SPLIT if halved or any(row[i] is not None for row in result["rows"] for i in jumped) else "")
+    end = [*(["This shows past performance and is not advice to buy."] if ADVICE.search(question) else []), *filter(None, [left_out(sql, len(result["rows"]))])]
+    said = f'\n- End with exactly this and nothing after it: "{" ".join(end)}" Nowhere else say which shares were counted or left out, or that you cannot recommend.' if end else "\n- Do not say which shares or funds are left out."
+    return ANSWER + said + (SERIES if series else "") + (SPLIT if halved or any(row[i] is not None for row in result["rows"] for i in jumped) else "")
 
 
 def _number(value):
