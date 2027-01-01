@@ -48,6 +48,9 @@ export const open = (view, group, value) => ({
 // Numbers start with the largest, which is what people sort them for.
 export const sortBy = (view, index, number) => ({ ...view, offset: 0, sort: index, down: view.sort === index ? !view.down : number })
 
+// Until new rows arrive, the old headings stay on the page. A click on one of them means nothing once the grouping has changed.
+export const sameColumns = (a, b) => a.group?.column === b.group?.column && a.group?.by === b.group?.by
+
 // How a view can be drawn, or null. A group by date may be cut off, because it starts with the latest.
 export function drawing(result, view) {
   const overTime = view.group && view.group.by !== 'value'

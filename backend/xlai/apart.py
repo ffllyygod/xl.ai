@@ -11,6 +11,7 @@ import resource
 import subprocess
 import sys
 import tempfile
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
 
@@ -23,6 +24,35 @@ AT_ONCE = 2
 TOO_LARGE = "The query needs too much memory or time. Aggregate or filter more."
 log = logging.getLogger("xlai")
 turns = asyncio.Semaphore(AT_ONCE)
+
+
+class Turns:
+    """Limits how much runs at once: `most` for everybody and `each` for one workspace, so that none of them can keep all others waiting."""
+
+    def __init__(self, most, each=1):
+        self.all, self.each, self.own = asyncio.Semaphore(most), each, {}
+
+    @asynccontextmanager
+    async def one(self, workspace, seconds, busy):
+        """Waits for a turn and raises `busy` if none is free in time."""
+        own, users = self.own.get(workspace) or (asyncio.Semaphore(self.each), 0)
+        self.own[workspace] = own, users + 1
+        held = []
+        try:
+            try:
+                async with asyncio.timeout(seconds):
+                    for semaphore in (own, self.all):
+                        await semaphore.acquire()
+                        held.append(semaphore)
+            except TimeoutError:
+                raise busy from None
+            yield
+        finally:
+            for semaphore in held:
+                semaphore.release()
+            own, users = self.own.pop(workspace)
+            if users > 1:
+                self.own[workspace] = own, users - 1
 
 
 async def process(module, order, seconds):

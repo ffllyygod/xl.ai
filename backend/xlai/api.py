@@ -238,7 +238,7 @@ def create_app(model=None, counter=None, database=None, login=None):
 
         engine = await asyncio.to_thread(Engine, asked.tables)
         try:
-            context = Context(engine, model, search if asked.documents else None, asked.documents, asked.definitions, partial(large.run, targets=asked.addresses))
+            context = Context(engine, model, search if asked.documents else None, asked.documents, asked.definitions, partial(large.run, targets=asked.addresses, workspace=asked.workspace))
             async for event in ask(ready.graph, asked.thread, asked.question, context, asked.report):
                 yield event
         finally:
@@ -478,7 +478,7 @@ def create_app(model=None, counter=None, database=None, login=None):
         saved = await store()
         if connected := await saved.connected_table(member.workspace, body.table):
             target = databases.unseal(connected.pop("secret"), member.workspace)
-            return await explore.in_database(target, connected.pop("verified"), connected, body.view)
+            return await explore.in_database(target, connected.pop("verified"), connected, body.view, member.workspace)
         source = await saved.table_source(member.workspace, body.table)
         return await shown(await saved.tables(member.workspace, [source]) if source else [], body)
 
@@ -696,7 +696,7 @@ def create_app(model=None, counter=None, database=None, login=None):
                     yield event
             except HTTPException as error:
                 raise Refused(error.detail) from None
-        return Desk(sources, search, asking, allow)
+        return Desk(workspace, sources, search, asking, allow)
 
     app.router.routes.append(Route("/api/mcp", Endpoint(open_desk)))
 

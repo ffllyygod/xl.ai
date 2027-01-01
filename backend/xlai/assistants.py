@@ -49,6 +49,7 @@ class Refused(Exception):
 @dataclass
 class Desk:
     """Everything an assistant may use. It belongs to one workspace, which no tool argument can change."""
+    workspace: str
     sources: Callable  # Opens the tables (those a query needs), documents, definitions, which databases are unavailable, the tables that were not read, and the addresses of large ones.
     search: Callable[[list], Awaitable[list]]
     ask: Callable  # Takes a question and a conversation, yields the events of an answer.
@@ -96,7 +97,7 @@ async def _run_sql(desk, sql):
         try:
             if any(t.remote and t.name in sql.casefold() for t in tables):
                 with await asyncio.to_thread(Engine, tables) as engine:
-                    found = await large.look_up(engine, sql, addresses, MOST_ROWS, MOST_TEXT)
+                    found = await large.look_up(engine, sql, addresses, desk.workspace, MOST_ROWS, MOST_TEXT)
                 return {key: found[key] for key in ("sql", "columns", "rows", "truncated", "note") if key in found}
             return await apart.run(tables, sql, MOST_ROWS, MOST_TEXT)
         except ConnectionFailed as error:

@@ -27,13 +27,14 @@ from .tables import Engine, QueryFailed, Table, quote, text
 
 MAX_READ_ROWS = 5_000_000
 MAX_READ_BYTES = 200_000_000  # The server's disk for temporary files holds 512 MB.
+SPILL = "200MB"  # What DuckDB may put there as well when memory is short.
 MEMORY = 1100 * 1024 * 1024
 READ_SECONDS, QUERY_SECONDS, SECONDS = 40, 15, 75
 TURN_SECONDS = 35  # How long a question waits while another one reads.
 SPACE = " \t\n\r\v\f"
 TOO_MUCH = ("This question needs more rows of {} than can be read at once, which is {:,}. Ask about a shorter period, such as the last year, or about fewer names.")
 TOO_BIG = "This question needs more data from {} than can be read at once. Ask about fewer columns or a shorter period."
-turn = asyncio.Semaphore(1)
+turns = apart.Turns(1)
 
 
 class Retyped(QueryFailed):
@@ -42,13 +43,46 @@ class Retyped(QueryFailed):
 
 # ---- What a query needs ----
 
-def columns_of(tree, headers):
-    """The columns to read. Every name in the query counts, whatever it refers to, so none can be missed."""
-    everything = any(not isinstance(star.parent, exp.Count) for star in tree.find_all(exp.Star)) \
-        or any((join.args.get("method") or "").upper() == "NATURAL" for join in tree.find_all(exp.Join)) \
-        or any(alias.args.get("columns") and isinstance(alias.parent, exp.Table) for alias in tree.find_all(exp.TableAlias))
+def _sources(select):
+    """What a SELECT reads from: tables, and queries in brackets."""
+    return [part.this for part in (select.args.get("from_") or select.args.get("from"), *(select.args.get("joins") or [])) if part]
+
+
+def _is_plain(source):
+    """Whether it is just a table, without PIVOT, sampling or joins in brackets."""
+    return isinstance(source, exp.Table) and not any(source.args.get(part) for part in ("pivots", "sample", "joins", "laterals"))
+
+
+def _takes_all(star, name):
+    """Whether a * may stand for the columns of this table. Over another query it stands for what that one names."""
+    select = star.find_ancestor(exp.Select)
+    if isinstance(star.parent, exp.Count):
+        return False
+    if not select or select.args.get("laterals"):
+        return True
+    sources = _sources(select)
+    if isinstance(star.parent, exp.Column) and star.parent.table:
+        sources = [source for source in sources if source.alias_or_name.casefold() == star.parent.table.casefold()]
+    return not sources or not all(_is_plain(source) and source.name.casefold() != name or isinstance(source, exp.Subquery) and isinstance(source.this, exp.Query)
+                                  and not source.args.get("joins") for source in sources)
+
+
+def _named(tree, headers):
+    """Every name in the query counts, whatever it refers to, so none can be missed."""
     names = {identifier.name.casefold() for identifier in tree.find_all(exp.Identifier)}
-    return [h for h in headers if everything or h.casefold() in names] or headers[:1]
+    return [h for h in headers if h.casefold() in names] or headers[:1]
+
+
+def columns_of(tree, table):
+    """The columns to read."""
+    name, headers = table.name.casefold(), {h.casefold() for h in table.headers}
+    rows = {place.alias_or_name.casefold() for place in tree.find_all(exp.Table) if place.name.casefold() == name} - headers
+    everything = any(_takes_all(star, name) for star in tree.find_all(exp.Star)) \
+        or any((join.args.get("method") or "").upper() == "NATURAL" for join in tree.find_all(exp.Join)) \
+        or any(alias.args.get("columns") and isinstance(alias.parent, exp.Table) for alias in tree.find_all(exp.TableAlias)) \
+        or any(not column.table and column.name.casefold() in rows for column in tree.find_all(exp.Column)) \
+        or tree.find(exp.Pivot, exp.Summarize, exp.Describe) is not None  # PIVOT also groups by the columns that nobody names.
+    return table.headers if everything else _named(tree, table.headers)
 
 
 def _all_of(condition):
@@ -62,9 +96,10 @@ def _moment(node):
         return None
     with duckdb.connect(":memory:", config={"enable_external_access": "false", "memory_limit": "64MB", "threads": 1}) as db:
         try:
-            return db.execute(f"SELECT CAST(({node.sql(dialect='duckdb')}) AS TIMESTAMP)").fetchone()[0]
+            found = db.execute(f"SELECT CAST(({node.sql(dialect='duckdb')}) AS TIMESTAMP)").fetchone()[0]
         except duckdb.Error:
             return None
+    return found if isinstance(found, datetime) else None  # Years above 9999 arrive as text.
 
 
 def _end(query, table):
@@ -72,8 +107,10 @@ def _end(query, table):
     query = query.unnest()
     if not isinstance(query, exp.Select) or len(query.expressions) != 1 or any(query.args.get(part) for part in ("where", "group", "having", "joins", "laterals", "qualify", "limit", "offset", "with", "with_")):
         return None
-    shown, source = query.expressions[0].unalias(), query.find(exp.Table)
-    if type(shown) not in (exp.Max, exp.Min) or shown.expressions or not isinstance(shown.this, exp.Column) or not source or source.name.casefold() != table.name.casefold():
+    shown, sources = query.expressions[0].unalias(), _sources(query)
+    if type(shown) not in (exp.Max, exp.Min) or shown.expressions or not isinstance(shown.this, exp.Column):
+        return None
+    if len(sources) != 1 or not _is_plain(sources[0]) or sources[0].name.casefold() != table.name.casefold():  # The last day of a part says nothing about the whole.
         return None
     ends = {h.casefold(): days for h, days in table.remote["ranges"].items()}.get(shown.this.name.casefold())
     return ends and (("from", datetime.fromisoformat(ends[1])) if type(shown) is exp.Max else ("to", datetime.fromisoformat(ends[0])))
@@ -84,12 +121,15 @@ FLIPPED = {exp.GT: exp.LT, exp.GTE: exp.LTE, exp.LT: exp.GT, exp.LTE: exp.GTE, e
 
 def _named_ends(select, table):
     """First and last days under a name of their own, as in WITH latest AS (SELECT max(day) AS d FROM prices). By the alias used here."""
-    parts = {cte.alias.casefold(): cte.this for cte in select.root().find_all(exp.CTE)}
+    parts = [(cte.alias.casefold(), cte.this) for cte in select.root().find_all(exp.CTE)]
     found = {}
-    for source in [select.args.get("from_") or select.args.get("from"), *(select.args.get("joins") or [])]:
-        query = source and (parts.get(source.this.name.casefold()) if isinstance(source.this, exp.Table) else source.this if isinstance(source.this, exp.Subquery) else None)
+    for source in _sources(select):
+        query = source if isinstance(source, exp.Subquery) else None
+        if _is_plain(source):
+            same = [query for name, query in parts if name == source.name.casefold()]
+            query = same[0] if len(same) == 1 else None  # A name can be used again further inside.
         if query is not None and (end := _end(query, table)):
-            found[source.this.alias_or_name.casefold(), query.unnest().expressions[0].alias_or_name.casefold()] = end
+            found[source.alias_or_name.casefold(), query.unnest().expressions[0].alias_or_name.casefold()] = end
     return found
 
 
@@ -121,7 +161,7 @@ def _edge(kind, name, stored, side, moment):
 def _filters_of(place, table, kinds):
     """What one use of the table in the query certainly leaves out, as SQL for Postgres."""
     select = place.find_ancestor(exp.Select)
-    if not isinstance(place.parent, (exp.From, exp.Join)) or place.parent.parent is not select:
+    if not isinstance(place.parent, (exp.From, exp.Join)) or place.parent.parent is not select or not _is_plain(place):
         return []
     types = {h.casefold(): (kind, *kinds[h]) for h, kind in zip(table.headers, table.types)}
     if end := _end(select, table):
@@ -166,7 +206,7 @@ def rows_of(tree, table):
 
 # ---- Reading it into a file ----
 
-def _copy(db, table, headers, condition, path):
+def _copy(db, table, headers, condition, path, left):
     names = {n.strip(): (n, kind) for n, kind in table.remote["columns"]}
     shown = [cell(*names[h]) for h in headers] + [pg.SQL("1")]  # The last one keeps a row with only blank cells from being an empty line.
     query = pg.SQL("COPY (SELECT {} FROM {}{} LIMIT {}) TO STDOUT (FORMAT csv)").format(
@@ -176,7 +216,7 @@ def _copy(db, table, headers, condition, path):
     with open(path, "wb") as file, db.cursor() as cursor, cursor.copy(query) as rows:
         for piece in rows:
             size += len(piece)
-            if size > MAX_READ_BYTES:
+            if size > left:
                 raise ConnectionFailed(TOO_BIG.format(table.source))
             file.write(piece)
     return size
@@ -221,8 +261,12 @@ def _file(path, count):
             "nullstr='', allow_quoted_nulls=true)")
 
 
+BLANK = ("BIGINT", "DATE")  # What a column may turn out to be when the sample had no value for it.
+
+
 def measured(table, path):
     """The table with the types that all its values fit, and the columns whose type in the sample was wrong."""
+    blank = [h for h in table.headers if h in table.remote.get("blank", ())]
     stored = {n.strip(): kind for n, kind in table.remote["columns"]}
     asked = ["count(*)"]
     for i, (header, kind) in enumerate(zip(table.headers, table.types)):
@@ -230,7 +274,11 @@ def measured(table, path):
         number = kind == "BIGINT" or kind.startswith("DECIMAL")
         asked += [f"count({plain}) - count({value})",
                   f"max(length(split_part({value}, '.', 2)))" if number else "0", f"max(length(ltrim(split_part({value}, '.', 1), '-')))" if number else "0"]
-    with duckdb.connect(":memory:", config={"memory_limit": "256MB", "threads": 1}) as db:
+    for header in blank:
+        for kind in BLANK:
+            plain, value = _value(f"c{table.headers.index(header)}", stored[header], kind)
+            asked += [f"count({plain})", f"count({value})", f"max(length(split_part({value}, '.', 2)))" if kind == "BIGINT" else "0"]
+    with duckdb.connect(":memory:", config={"memory_limit": "256MB", "threads": 1, "temp_directory": ""}) as db:
         count, *found = db.execute(f"SELECT {', '.join(asked)} FROM {_file(path, len(table.headers))}").fetchone()
     types, wrong = [], []
     for i, (header, kind) in enumerate(zip(table.headers, table.types)):
@@ -241,6 +289,10 @@ def measured(table, path):
             decimals = min(decimals or 0, 12)
             kind = f"DECIMAL(38,{decimals})" if decimals or (digits or 0) > 18 else "BIGINT"
         types.append(kind)
+    for i, (header, kind) in enumerate((h, k) for h in blank for k in BLANK):
+        values, fitting, decimals = found[3 * (len(table.headers) + i):][:3]
+        if values and values == fitting:  # As text, 9 would be more than 10.
+            wrong.append((table.name, header, f"DECIMAL(38,{decimals})" if decimals else kind))
     return replace(table, types=types), wrong, count
 
 
@@ -275,12 +327,15 @@ def _obey(order):
             for setting in session(READ_SECONDS):
                 db.execute(setting)
             for table in (t for t in tables if t.remote and t.file == name):
-                headers = columns_of(tree, table.headers)
+                headers, complete = columns_of(tree, table), table.headers
                 table = replace(table, headers=headers, types=[table.types[table.headers.index(h)] for h in headers], rows=[])
                 path = os.path.abspath(f"{len(large)}.csv")
-                read += _copy(db, table, headers, rows_of(tree, table), path)
-                if read > MAX_READ_BYTES:
-                    raise ConnectionFailed(TOO_BIG.format(table.source))
+                try:
+                    read += _copy(db, table, headers, rows_of(tree, table), path, MAX_READ_BYTES - read)
+                except ConnectionFailed:
+                    if len(headers) > len(_named(tree, complete)):  # Worth another try, because most of it was not asked for.
+                        raise QueryFailed(f"This query reads every column of {table.name}, which is too much at once. Name only the columns that are needed, without *.") from None
+                    raise
                 table, misfits, count = measured(table, path)
                 if count > MAX_READ_ROWS:
                     raise ConnectionFailed(TOO_MUCH.format(table.source, MAX_READ_ROWS))
@@ -289,7 +344,9 @@ def _obey(order):
                 loads[table.name] = _load(table, path)
     if wrong:
         return {"retype": wrong}
-    with Engine([*(t for t in tables if not t.remote), *large], loads, memory="700MB") as engine:
+    with Engine([*(t for t in tables if not t.remote), *large], loads, memory="700MB", spill=SPILL) as engine:
+        for i in range(len(large)):
+            os.remove(f"{i}.csv")
         shown = engine.show(query, limit=order["rows"], seconds=QUERY_SECONDS)
     found = {"sql": query, **shown, "read": read}
     if order["characters"] and len(json.dumps(found, ensure_ascii=False)) > order["characters"]:
@@ -317,15 +374,15 @@ def main():
     os._exit(0)  # Without waiting for a server that does not answer.
 
 
-async def look_up(engine, sql, targets, rows, characters):
+async def look_up(engine, sql, targets, workspace, rows, characters):
     """For an assistant, which starts from the sample again with every call. So corrected types are used at once and told."""
     try:
-        return await run(engine, sql, targets, rows, characters)
+        return await run(engine, sql, targets, workspace, rows, characters)
     except Retyped as error:
-        return {**await run(engine, sql, targets, rows, characters), "note": str(error)}
+        return {**await run(engine, sql, targets, workspace, rows, characters), "note": str(error)}
 
 
-async def run(engine, sql, targets, rows=200, characters=None):
+async def run(engine, sql, targets, workspace, rows=200, characters=None):
     """Answer one query. `targets` holds the address of each connected database by its name."""
     folded = sql.casefold()
     parts = {t.name for c in engine.combined if c.name in folded for t in c.parts}
@@ -335,17 +392,11 @@ async def run(engine, sql, targets, rows=200, characters=None):
              "tables": [asdict(replace(t, rows=[]) if t.remote else t) for t in used],
              "targets": {name: {"target": asdict(targets[name]["target"]), "verified": targets[name]["verified"]} for name in needed}}
     order = await asyncio.to_thread(lambda: json.dumps(order).encode())
-    try:
-        async with asyncio.timeout(TURN_SECONDS):
-            await turn.acquire()
-    except TimeoutError:
-        raise ConnectionFailed("Another large table is being read right now. Please try again in a moment.") from None
-    try:
-        said = await apart.process(__name__, order, SECONDS)
-    except TimeoutError:
-        raise ConnectionFailed(SLOW) from None
-    finally:
-        turn.release()
+    async with turns.one(workspace, TURN_SECONDS, ConnectionFailed("Another large table is being read right now. Please try again in a moment.")):
+        try:
+            said = await apart.process(__name__, order, SECONDS)
+        except TimeoutError:
+            raise ConnectionFailed(SLOW) from None
     if said is None:
         raise QueryFailed(apart.TOO_LARGE)
     found = json.loads(said)

@@ -4,9 +4,11 @@ import base64
 import json
 import os
 import socket
+import tempfile
 import time
 import unittest
 import uuid
+from dataclasses import asdict
 from unittest.mock import patch
 from urllib.parse import quote, urlsplit
 
@@ -18,7 +20,7 @@ from test_api import query, search_for
 from xlai import databases, large
 from xlai.databases import ConnectionFailed, Memory, Target, _number, parse, seal, unseal
 from xlai.llm import Plan
-from xlai.tables import Engine
+from xlai.tables import Engine, QueryFailed, Table
 
 KEY = base64.urlsafe_b64encode(b"k" * 32).decode()
 SETTINGS = {"CONNECTIONS_KEY": KEY, "ALLOW_LOCAL_DATABASES": "1", "VERCEL": ""}
@@ -223,7 +225,8 @@ class ConnectedTests(Accounts):
                 CREATE TABLE many AS SELECT g AS n FROM generate_series(1, 100001) g;
                 CREATE TABLE prices AS SELECT ' S' || lpad(s::text, 3, '0') || ' ' AS symbol, d AS day, ((d - 1)::text || ' 18:30:00+00')::timestamptz AS at, to_char(d, 'DD-Mon-YYYY') AS written,
                     (s * 10 + (d - '2025-01-01'::date) * 0.25)::numeric AS close, CASE WHEN s = 7 THEN '-' ELSE (s * 100)::text END AS volume,
-                    CASE WHEN s = 300 AND d = '2026-02-04' THEN 'n/a' ELSE s::text END AS lots, NULL::text AS remark
+                    CASE WHEN s = 300 AND d = '2026-02-04' THEN 'n/a' ELSE s::text END AS lots, NULL::text AS remark,
+                    CASE WHEN s = 300 AND d = '2026-02-04' THEN '10.5' WHEN s = 299 AND d = '2026-02-04' THEN '9' WHEN d = '2026-02-04' THEN '-' END AS dividend
                     FROM generate_series('2025-01-01'::date, '2026-02-04', '1 day') WITH ORDINALITY AS days(at, n), LATERAL (SELECT at::date AS d) AS x, generate_series(1, 300) s;
                 UPDATE prices SET close = close + 0.125 WHERE day = '2026-02-03' AND symbol = ' S002 ';
                 ANALYZE prices;
@@ -359,7 +362,7 @@ class ConnectedTests(Accounts):
         seen = {t["file"]: t for t in self.call(self.a, "GET").json()["tables"]}
         self.assertEqual((seen["prices"]["rows"], seen["many"]["rows"], len(seen["prices"]["preview"])), (120000, 100001, 50))
         self.assertEqual({c["name"]: c["type"] for c in seen["prices"]["columns"]}, {
-            "symbol": "VARCHAR", "day": "DATE", "at": "DATE", "written": "DATE", "close": "DECIMAL(38,2)", "volume": "BIGINT", "lots": "BIGINT", "remark": "VARCHAR"})
+            "symbol": "VARCHAR", "day": "DATE", "at": "DATE", "written": "DATE", "close": "DECIMAL(38,2)", "volume": "BIGINT", "lots": "BIGINT", "remark": "VARCHAR", "dividend": "VARCHAR"})
         self.add(self.b, "groups.csv", b"symbol,sector\nS001,Banks\nS002,Banks\nS003,Mines\n")
         self.assertEqual(self.connect(self.b, "prices", "many").status_code, 201)
         for i, (sql_text, rows) in enumerate((
@@ -371,6 +374,8 @@ class ConnectedTests(Accounts):
             ("SELECT g.sector, COUNT(*) AS n, MAX(p.close) AS m FROM prices p JOIN groups g USING (symbol) GROUP BY 1 ORDER BY 1", [["Banks", 800, "119.75"], ["Mines", 400, "129.75"]]),
             ("SELECT COUNT(*) AS n FROM prices WHERE remark IS NULL", [[120000]]),
             ("SELECT symbol FROM prices WHERE day = '2025-01-01' AND close < 0", []),
+            # The last day of a part is not the last day of the table.
+            ("WITH low AS (SELECT MAX(day) AS d FROM (SELECT day FROM prices WHERE symbol = 'S001' AND day < '2025-03-01') AS x) SELECT COUNT(*) AS n FROM prices p JOIN low ON p.day = low.d", [[300]]),
         )):
             with self.subTest(sql_text):  # Two accounts, because each may ask only 6 questions a minute.
                 self.assertEqual(self._result(self.ask((self.a, self.b)[i % 2], "What is it?", plans=[query(sql_text)])), rows)
@@ -382,6 +387,33 @@ class ConnectedTests(Accounts):
         events = self.ask(self.a, "How many lots?", plans=[query("SELECT SUM(lots) AS n FROM prices"), query("SELECT SUM(TRY_CAST(lots AS BIGINT)) AS n FROM prices")])
         self.assertEqual(self._result(events), [[400 * 45150 - 300]])
         self.assertIn("prices.lots is VARCHAR", self.model.calls[1]["failures"][0]["error"])
+
+    def test_numbers_in_a_column_that_was_blank_in_the_sample_are_not_sorted_as_text(self):
+        self.connect(self.a, "prices")
+        events = self.ask(self.a, "What is the highest dividend?", plans=[query("SELECT MAX(dividend) AS n FROM prices")] * 2)
+        self.assertEqual(self._result(events), [["10.5"]])
+
+    def test_too_much_data_is_refused_and_a_star_can_be_repaired(self):
+        part = psycopg.conninfo.conninfo_to_dict(self.owner)
+        target = asdict(Target(part["host"], int(part["port"]), part["user"], part["password"], part["dbname"]))
+        remote = {"schema": "public", "table": "prices", "rows": 120000, "ranges": {}, "columns": [["symbol", "text"], ["close", "numeric"]]}
+        table = Table("prices", "prices", ["symbol", "close"], ["VARCHAR", "DECIMAL(38,3)"], [], "shop", "", remote)
+        order = {"sql": "", "rows": 5, "characters": None, "local": True, "names": ["prices"], "tables": [asdict(table)], "targets": {"shop": {"target": target, "verified": False}}}
+        before = os.getcwd()
+        with tempfile.TemporaryDirectory() as folder, patch.object(large, "MAX_READ_BYTES", 500_000):
+            os.chdir(folder)
+            self.addCleanup(os.chdir, before)
+            with self.assertRaisesRegex(QueryFailed, "Name only the columns"):
+                large._obey({**order, "sql": "SELECT * FROM prices"})
+            with self.assertRaisesRegex(databases.ConnectionFailed, "more data"):
+                large._obey({**order, "sql": "SELECT symbol, close FROM prices"})
+            self.assertEqual(large._obey({**order, "sql": "SELECT COUNT(close) AS n FROM prices WHERE symbol = 'S001'"})["rows"], [[400]])
+            blank = Table("prices", "prices", ["dividend", "remark"], ["VARCHAR", "VARCHAR"], [], "shop", "", {
+                **remote, "columns": [["dividend", "text"], ["remark", "text"]], "blank": ["dividend", "remark"]})
+            found = large._obey({**order, "tables": [asdict(blank)], "sql": "SELECT MAX(dividend) AS n, MAX(remark) AS r FROM prices"})
+            self.assertEqual(found, {"retype": [("prices", "dividend", "DECIMAL(38,1)")]})
+            self.assertEqual(os.listdir(folder), ["0.csv"])
+            os.chdir(before)
 
     def test_a_large_table_needs_no_model_but_says_so_when_it_cannot_be_read(self):
         self.connect(self.a, "prices")
@@ -443,6 +475,12 @@ class ConnectedTests(Accounts):
         self.assertEqual(self.look(self.a, "own", offset=10**9).status_code, 422)
         self.assertEqual(self.look(self.b, "orders").status_code, 422)  # Tables of another account do not exist.
         self.assertEqual(self.look(self.b, "own").status_code, 422)
+
+    def test_every_row_of_a_file_is_on_one_page(self):
+        self.add(self.a, "big.csv", ("code,kind\n" + "".join(f"{'1.100' if i == 7 else '1.10' if i == 8 else f'A-{i}'},{i % 3}\n" for i in range(2000))).encode())
+        seen = [row[0] for offset in range(0, 2000, 50) for row in self.look(self.a, "big", sort=1, offset=offset).json()["rows"]]
+        self.assertEqual((len(seen), len(set(seen))), (2000, 2000))
+        self.assertLessEqual({"1.100", "1.10"}, set(seen))
 
     def test_a_file_and_a_table_look_the_same(self):
         rows = [("B", "2026-01-02", "0.5"), ("A", "2026-01-01", "10.25"), ("A", "2026-01-03", ""), ("", "2026-01-03", "-2")]

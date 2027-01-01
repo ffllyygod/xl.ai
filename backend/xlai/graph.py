@@ -23,7 +23,7 @@ from .describe import fit
 from .guard import SqlRejected, check, tables_in
 from .llm import recorded
 from .tables import Engine, QueryFailed
-from .verify import check_answer, check_copied_values, pages_behind, repeated
+from .verify import check_answer, check_copied_values, crossed, pages_behind, repeated
 
 MAX_REPAIRS = 2
 MAX_SEARCHES = 2
@@ -147,6 +147,9 @@ async def run_sql(state: State, runtime: Runtime[Context]):
         wrong = check_copied_values(sql, state["passages"], _asked(state))
         if wrong:
             raise SqlRejected(f"These values are in no passage: {', '.join(map(str, wrong))}. Copy them exactly.")
+        mixed = crossed(sql)
+        if mixed and not any(mixed == failure["error"] for failure in state["failures"]):  # Said once, because it can be meant.
+            raise SqlRejected(mixed)
         if engine.large(tables_in(sql)):
             runtime.stream_writer({"type": "step", "id": "query", "label": "Reading what it needs from your database"})
             shown = await runtime.context.large(engine, sql)
@@ -154,7 +157,8 @@ async def run_sql(state: State, runtime: Runtime[Context]):
             shown = await asyncio.to_thread(engine.show, sql)
         twice = repeated(state["question"], shown)
         if twice and not any(SAME in failure["error"] for failure in state["failures"]):  # Said once. After that the model knows better.
-            raise SqlRejected(f"{SAME}: {twice}. First bring the rows down to one for each, then choose the first ones.")
+            raise SqlRejected(f"{SAME}: {twice}. First bring the rows down to one for each, then choose the first ones. "
+                              "A date or another detail has to come from that same row: arg_max(day, price) next to max(price), arg_min(day, price) next to min(price). max(day) would be a different row.")
     except (SqlRejected, QueryFailed) as error:
         failure = {"sql": state["sql"], "error": str(error)}
         return {"failures": [*state["failures"], failure], "result": None}

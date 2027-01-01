@@ -23,7 +23,7 @@ PAGE = 50
 PERIODS = 400  # Days or months are also drawn as a chart, which needs more of them.
 MEMORY = 256 * 1024 * 1024
 SECONDS = 30
-turns = asyncio.Semaphore(3)
+turns = apart.Turns(3, each=2)
 MAX_OFFSET = 100_000
 SPACE = " \t\n\r\v\f"
 NUMBER = r"^-?(0|[1-9][0-9]{0,19})(\.[0-9]{1,12})?$"
@@ -180,9 +180,11 @@ class Query:
         if view.group:
             return f"{(view.sort or 0) + 1} {way} NULLS LAST, 1"
         order = [f"{self.columns[view.sort][2]} {way} NULLS LAST"] if view.sort is not None else []
-        if self.postgres:  # A file has an order of its own. A table has none, so the same page could show other rows next time.
-            order += [f"{cell} DESC NULLS LAST" for _, kind, cell, _ in self.columns if kind in ("DATE", "TIMESTAMP")][:1]
-            order += [f"{cell} ASC NULLS LAST" for _, kind, cell, _ in self.columns if kind not in ("DATE", "TIMESTAMP")][:4]
+        # Rows that are equal so far need an order too, or a page could repeat what another one has shown.
+        if not self.postgres:
+            return ", ".join([*order, *(["rowid"] if "rowid" not in map(str.casefold, self.names) else map(quote, self.names))]) if order else ""
+        order += [f"{cell} DESC NULLS LAST" for _, kind, cell, _ in self.columns if kind in ("DATE", "TIMESTAMP")][:1]
+        order += [f"{cell} ASC NULLS LAST" for _, kind, cell, _ in self.columns if kind not in ("DATE", "TIMESTAMP")][:8]
         return ", ".join(order)
 
     def rows(self, days):
@@ -235,7 +237,8 @@ def in_files(engine, name, view):
         days = chosen_days(view.days, ends)
         beside = ask(query.beside(days))[0] if days[0] else beside
     rows = ask(query.rows(days))
-    return answer(query, days, ends, beside, ask(query.count(days))[0][0], [[None if v is None else _shown(v) for v in row] for row in rows])
+    return answer(query, days, ends, beside, ask(query.count(days))[0][0], [
+        [None if v is None else _shown(v) if column["type"].startswith("DECIMAL") else str(v) for v, column in zip(row, query.result())] for row in rows])
 
 
 def _shown(value):
@@ -270,20 +273,14 @@ async def _in_database(target, verified, place, view, local):
     return answer(query, days, ends, beside, total, [[None if v is None else str(v)[:MAX_CELL] for v in row] for row in rows])
 
 
-async def in_database(target, verified, place, view):
+async def in_database(target, verified, place, view, workspace):
     """Show a part of a connected table. `place` holds its schema, name, headers and types as they were when it was last read."""
     order = json.dumps({"target": asdict(target), "verified": verified, "place": place, "view": view.model_dump(mode="json"), "local": local_allowed()}).encode()
-    try:
-        async with asyncio.timeout(WAIT):
-            await turns.acquire()
-    except TimeoutError:
-        raise ConnectionFailed("Many tables are being looked at right now. Please try again in a moment.") from None
-    try:
-        said = await apart.process(__name__, order, SECONDS)
-    except TimeoutError:
-        raise ConnectionFailed(SLOW) from None
-    finally:
-        turns.release()
+    async with turns.one(workspace, WAIT, ConnectionFailed("Many tables are being looked at right now. Please try again in a moment.")):
+        try:
+            said = await apart.process(__name__, order, SECONDS)
+        except TimeoutError:
+            raise ConnectionFailed(SLOW) from None
     found = json.loads(said) if said else {"failed": "This part of the table could not be shown. Choose fewer columns or a shorter period."}
     if "failed" in found:
         raise ConnectionFailed(found["failed"])

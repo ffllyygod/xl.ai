@@ -441,7 +441,8 @@ async def _sample(db, item, columns, connection, label, room):
     except psycopg.errors.QueryCanceled:
         pass  # The estimate has to do.
     await db.execute(f"SET LOCAL statement_timeout = '{STATEMENT_SECONDS}s'")
-    return replace(table, remote={"schema": item["schema"], "table": item["table"], "rows": total, "ranges": ranges, "columns": columns})
+    return replace(table, remote={"schema": item["schema"], "table": item["table"], "rows": total, "ranges": ranges, "columns": columns,
+                                  "blank": [h for i, (h, (_, kind)) in enumerate(zip(table.headers, columns)) if kind in WRITTEN and all(row[i] in ("", "-") for row in table.rows)]})
 
 
 async def _either(db, item, columns, connection, label, room):

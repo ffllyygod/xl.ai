@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import Chart from './Chart'
 import { formatNumber } from './lib/cells'
-import { asked, dateColumns, drawing, groupBy, groupings, isNumber, longDay, measures, open, position, sortBy, start, untouched } from './lib/view'
+import { asked, dateColumns, drawing, groupBy, groupings, isNumber, longDay, measures, open, position, sameColumns, sortBy, start, untouched } from './lib/view'
 
 const MODES = [['all', 'All days'], ['one', 'One day'], ['span', 'Period']]
 
@@ -104,7 +104,7 @@ export default function Explore({ table, explore }) {
       <button className="reset" onClick={() => { setDrawn(false); change({ only: [], group: null, sort: null }) }}>Show all</button></p>}
     {problem && <p className="trouble" role="alert">{problem} <button onClick={() => setTries(n => n + 1)}>Try again</button></p>}
     {drawn && chart ? <Chart key={JSON.stringify(asked(shown.view))} chart={chart} rows={result.rows}/> :
-      result ? <Rows result={result} view={shown.view} table={table} busy={busy} onSort={(i, number) => setView(v => sortBy(v, i, number))} onOpen={(group, value) => { setDrawn(false); setView(v => open(v, group, value)) }}/> :
+      result ? <Rows result={result} view={shown.view} table={table} busy={busy} onSort={(i, number) => sameColumns(shown.view, view) && setView(v => sortBy(v, i, number))} onOpen={(group, value) => { setDrawn(false); setView(v => open(v, group, value)) }}/> :
         <p className="empty">{problem ? '' : 'Reading the latest day…'}</p>}
     <div className="turn"><span role="status">{busy ? 'Reading…' : result ? position(result, shown.view.group) : ''}</span>
       {result?.total > result?.page && <><button disabled={busy || !result.offset} onClick={() => turn(Math.max(0, result.offset - result.page))}>Previous</button>

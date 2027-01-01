@@ -1,7 +1,7 @@
 import unittest
 from decimal import Decimal
 
-from xlai.verify import check_answer, repeated, check_copied_values, pages_behind
+from xlai.verify import check_answer, check_copied_values, crossed, pages_behind, repeated
 
 RESULT = {"rows": [["INV-0053", "Northwind Packaging", "201297.84", 54.24, "2026-07-09"], ["INV-0013", "Line 7B", "382.40", 5, None]]}
 PAGES = [{"name": "contract.pdf", "page": 2, "text": "Bearing set: EUR 23.90 per set. Notice: 90 days."}]
@@ -56,13 +56,21 @@ class AnswerTests(unittest.TestCase):
                 self.assertEqual(check_copied_values(sql.format("23.90"), PAGES, ""), [])
                 self.assertEqual(check_copied_values(sql.format("29.30"), PAGES, ""), [Decimal("29.30")])
 
+    def test_the_day_belongs_to_the_value_next_to_it(self):
+        self.assertIn("arg_min", crossed("WITH a AS (SELECT symbol, MIN(close) AS low, ARG_MAX(day, close) AS d FROM p GROUP BY 1) SELECT * FROM a"))
+        self.assertIn("arg_max", crossed("SELECT MAX(close), ARG_MIN(day, close) FROM p"))
+        for sql in ("SELECT MIN(close), ARG_MIN(day, close) FROM p", "SELECT MIN(close), MAX(close), ARG_MAX(day, close) FROM p", "SELECT MIN(close), ARG_MAX(day, volume) FROM p",
+                    "SELECT ARG_MAX(close, day) - ARG_MIN(close, day) AS change FROM p", "SELECT MIN(close), (SELECT ARG_MAX(day, close) FROM p) FROM p"):
+            self.assertIsNone(crossed(sql), sql)
+
     def test_different_ones_are_asked_for(self):
         def rows(*found):
             return {"rows": [list(row) for row in found]}
         same = rows(("S1", "2026-12-10", "4528.65"), ("S1", "2026-12-17", "4527.99"), ("S2", "2026-12-22", "4524.64"))
         for question in ("Which 3 stocks have the highest close ever?", "Show the top 3 stocks by close", "What are the three best suppliers?", "Which 3 Indian companies closed highest?"):
             self.assertEqual(repeated(question, same), "S1", question)
-        for question in ("Which 3 days had the highest close of S1?", "Which stocks have the highest close?", "Show the closing price of S1", "Which 2 stocks closed highest?"):
+        for question in ("What were the 5 biggest drops of S1?", "Show the 5 largest trades", "Which 5 sessions were best for S1?", "Show the 7 day averages for S1", "top 5 stock highs",
+                         "On which days did the 3 stocks of Mr. X, S1, close highest?", "Which 3 companies are like S1?", "Which 3 days had the highest close of S1?", "Which stocks have the highest close?", "Show the closing price of S1", "Which 2 stocks closed highest?"):
             self.assertIsNone(repeated(question, same), question)
         self.assertIsNone(repeated("Which 2 invoices are the largest?", rows((7, "Kestrel", "9.50"), (8, "Kestrel", "9.40"))))
         self.assertIsNone(repeated("Which 2 stocks closed highest?", rows(("S1", "9.50"), ("S2", "9.50"))))

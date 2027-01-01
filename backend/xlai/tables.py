@@ -196,7 +196,7 @@ class Engine:
     Large tables are described but not loaded, unless `loads` has the query that reads their rows from a file.
     """
 
-    def __init__(self, tables, loads=None, memory="512MB"):
+    def __init__(self, tables, loads=None, memory="512MB", spill=None):
         tables = list(tables)
         self.loads = loads or {}
         self.decimals = {}
@@ -208,7 +208,8 @@ class Engine:
         self.tables = _same_decimals(tables)
         if len({t.name for t in self.tables}) != len(self.tables):
             raise ValueError("Two tables share a name. Rename one of the files.")
-        self.db = duckdb.connect(":memory:", config={"memory_limit": memory, "threads": 1})
+        self.db = duckdb.connect(":memory:", config={
+            "memory_limit": memory, "threads": 1, **({"max_temp_directory_size": spill} if spill else {"temp_directory": ""})})  # Otherwise it may fill the disk.
         for table in self.tables:
             self._load(table)
         self.combined = combine(self.tables)
@@ -287,7 +288,8 @@ class Engine:
     def retype(self, changes):
         """Correct types that a sample got wrong. `changes` holds (table, column, type)."""
         new = {(table, header): kind for table, header, kind in changes}
-        self.tables = [replace(t, types=[new.get((t.name, h), kind) for h, kind in zip(t.headers, t.types)]) for t in self.tables]
+        self.tables = [replace(t, types=[new.get((t.name, h), kind) for h, kind in zip(t.headers, t.types)],
+                               remote=t.remote and {**t.remote, "blank": [h for h in t.remote.get("blank", ()) if (t.name, h) not in new]}) for t in self.tables]
         self.__dict__.pop("schema", None)
 
     @cached_property
