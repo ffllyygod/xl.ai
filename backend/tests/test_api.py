@@ -343,7 +343,14 @@ class ApiTests(unittest.TestCase):
         codes = [app.post("/api/ask", json={"question": "hi there"}).status_code for _ in range(7)]
         self.assertEqual(codes, [200] * 6 + [429])
         fresh = TestClient(create_app(Scripted()))
-        self.assertEqual(fresh.post("/api/ask", json={"question": "x" * 501}).status_code, 422)
+        self.assertEqual([fresh.post("/api/ask", json={"question": q}).status_code for q in ("x" * 501, "", "  ")], [422] * 3)
+
+    def test_a_reply_can_be_one_character(self):
+        model = Scripted(Plan(action="clarify", message="1. Total or 2. average?"), Plan(action="cannot_answer", message="No."))
+        app, asked = TestClient(create_app(model)), {"thread": "5b0f8a52-6c0e-4d0e-9a55-0d3a3a8f0c11"}
+        self.assertIn("needs_input", app.post("/api/ask", json=asked | {"question": "Best?"}).text)
+        self.assertIn("not_in_data", app.post("/api/ask", json=asked | {"question": "1"}).text)
+        self.assertIn("The user replied: 1", model.calls[-1]["question"])
 
 
 class LimitTests(unittest.TestCase):

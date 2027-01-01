@@ -65,7 +65,7 @@ EXACT_QUESTIONS = ["Total of total_eur", "Average of unit_price_eur", "Highest q
 
 
 class Question(BaseModel):
-    question: str = Field(min_length=2, max_length=500)
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]  # "1" can be the reply to a question of the app.
     thread: UUID = Field(default_factory=uuid4)
     # The sources this question may use, by the ids that came with the workspace. Left out means all of them.
     sources: list[Annotated[str, StringConstraints(max_length=120)]] | None = Field(None, min_length=1, max_length=100)

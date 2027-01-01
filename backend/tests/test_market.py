@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from xlai import market
 from xlai.guard import check
 from xlai.tables import Engine, Table, read_table
+from xlai.verify import crossed
 
 NSE = ["SYMBOL", "SERIES", "DATE1", "PREV_CLOSE", "OPEN_PRICE", "HIGH_PRICE", "LOW_PRICE", "LAST_PRICE", "CLOSE_PRICE", "AVG_PRICE", "TTL_TRD_QNTY", "TURNOVER_LACS", "NO_OF_TRADES", "DELIV_QTY", "DELIV_PER"]
 UDIFF = ["TradDt", "BizDt", "Sgmt", "TckrSymb", "SctySrs", "OpnPric", "HghPric", "LwPric", "ClsPric", "LastPric", "PrvsClsgPric", "TtlTradgVol", "TtlTrfVal"]
@@ -278,24 +279,28 @@ class RuleTests(unittest.TestCase):
                 if line.startswith("  SELECT "):
                     end = next(j for j in range(i + 1, len(lines)) if lines[j].startswith("- "))
                     queries.append(" ".join(lines[i:end]))
-            self.assertEqual(len(queries), 4)
-            return [engine.show(check(q.replace("2026-12", "2022-12"), engine.names))["rows"] for q in queries]
+            self.assertEqual(len(queries), 5)
+            self.assertEqual([crossed(q) for q in queries], [None] * 5)  # No example may be refused by the checks of the app.
+            return [engine.show(check(q.replace("2026-12", "2022-12").replace("2026-01-", "2022-12-"), engine.names))["rows"] for q in queries]
 
     def test_the_example_queries_work(self):
-        days, months, period, total = self.examples(SIMPLE, KINDS, [*walk("TCS", 60), *walk("INFY", 60), *walk("BOND", 60, "GS")])
-        self.assertEqual((len(days), len(months), [r[0] for r in sorted(period)], sorted(r[0] for r in total)), (50, 3, ["INFY", "TCS"], ["INFY", "TCS"]))
+        late = [r for r in walk("LATE", 60) if r[2] > "2022-12-15"]  # Listed in the middle of the period.
+        days, months, period, every, total = self.examples(SIMPLE, KINDS, [*walk("TCS", 60), *walk("INFY", 60), *walk("BOND", 60, "GS"), *late])
+        self.assertEqual((len(days), len(months), [r[0] for r in sorted(period)], sorted(r[0] for r in total)), (50, 3, ["INFY", "TCS"], ["INFY", "LATE", "TCS"]))
+        changes = {r[0]: r[3] for r in period}
+        self.assertEqual([(r[0], r[3]) for r in every], sorted(changes.items(), key=lambda found: -float(found[1])))
         self.assertEqual(dict((r[0], r[1]) for r in period)["TCS"], "100.00")  # The close before the first day.
 
     def test_the_example_queries_work_without_the_usual_names(self):
         order = [SIMPLE.index(h) for h in ("symbol", "day", "high", "low", "close", "volume")]
         rows = [[r[i] for i in order] for r in [*walk("TCS", 60), *walk("INFY", 60)]]
-        _, _, period, total = self.examples(["Ticker", "Trade Date", "High", "Low", "Close", "Volume"], [KINDS[i] for i in order], rows)
+        _, _, period, _, total = self.examples(["Ticker", "Trade Date", "High", "Low", "Close", "Volume"], [KINDS[i] for i in order], rows)
         self.assertEqual(dict((r[0], r[1]) for r in period)["TCS"], rows[0][4])
         self.assertEqual(len(total), 2)
 
     def test_the_example_queries_use_adjusted_prices(self):
         rows = [[*r[:3], *(f"{float(v) * 2:.2f}" for v in r[3:7]), *r[7:], r[5]] if r[2] < "2022-12-15" else [*r, r[5]] for r in [*walk("TCS", 60), *walk("BOND", 60, "GS")]]
-        days, months, period, _ = self.examples([*SIMPLE, "ADJ CLOSE"], [*KINDS, "DECIMAL(38,2)"], rows)
+        days, months, period, *_ = self.examples([*SIMPLE, "ADJ CLOSE"], [*KINDS, "DECIMAL(38,2)"], rows)
         clean = [r for r in walk("TCS", 60) if r[2] < "2023-01-01"]
         [[symbol, before, last, change, highest, *_]] = period
         self.assertEqual((symbol, before, last), ("TCS", clean[0][5], clean[-1][5]))
@@ -310,12 +315,12 @@ class RuleTests(unittest.TestCase):
     def test_the_example_queries_leave_out_the_bond_of_the_same_company(self):
         order = [SIMPLE.index(h) for h in ("symbol", "series", "day", "high", "low", "close")]
         rows = [[r[i] for i in order] for r in [*walk("TCS", 60), *walk("TCS", 60, "N1", start=980.0), *walk("INFY", 60)]]
-        *_, period, _ = self.examples([SIMPLE[i] for i in order], [KINDS[i] for i in order], rows)
+        _, _, period, *_ = self.examples([SIMPLE[i] for i in order], [KINDS[i] for i in order], rows)
         self.assertEqual(dict((r[0], r[1]) for r in period)["TCS"], rows[0][5])
 
     def test_groups_of_the_other_exchange_are_all_stocks(self):
         rows = [*walk("TCS", 60, "A"), *walk("INFY", 60, "B")]
-        *_, period, total = self.examples(SIMPLE, KINDS, rows)
+        _, _, period, _, total = self.examples(SIMPLE, KINDS, rows)
         self.assertEqual((len(period), len(total)), (2, 2))
         with Engine([table(rows)]) as engine:
             self.assertIsNone(market.overlooked("SELECT max(close) FROM prices", engine.signals))
@@ -331,7 +336,7 @@ class RuleTests(unittest.TestCase):
 
     def test_columns_with_text_are_not_calculated_with(self):
         rows = [[*r[:6], "-" if i == 0 else r[6], r[7], "-" if i == 0 else r[8], r[9]] for i, r in enumerate(walk("TCS", 60))]
-        *_, period, total = self.examples(SIMPLE, [*KINDS[:6], "VARCHAR", "BIGINT", "VARCHAR", KINDS[9]], rows)
+        _, _, period, _, total = self.examples(SIMPLE, [*KINDS[:6], "VARCHAR", "BIGINT", "VARCHAR", KINDS[9]], rows)
         self.assertEqual((len(period), len(total)), (1, 1))
 
     def test_bonds_are_not_forgotten(self):
