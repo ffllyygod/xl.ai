@@ -79,7 +79,7 @@ export default function Account() {
   const navigate = useNavigate()
   useEffect(() => { document.title = 'Your workspace, xl.ai' ; return () => { document.title = 'xl.ai' } }, [])
   if (!KEY) return <Door><p role="alert">Accounts are not set up on this server.</p></Door>
-  return <ClerkProvider publishableKey={KEY} appearance={appearance} localization={localization} afterSignOutUrl="/"
+  return <ClerkProvider publishableKey={KEY} appearance={appearance} localization={localization} afterSignOutUrl="/workspace"
     routerPush={to => navigate(to)} routerReplace={to => navigate(to, { replace: true })}>
     <Show when="signed-in"><Signed/></Show>
     <Show when="signed-out"><SignedOut/></Show>
