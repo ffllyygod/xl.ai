@@ -123,6 +123,21 @@ class MeasureTests(unittest.TestCase):
         self.assertEqual([row["symbol"] for row in found], ["SMALL", "TCS"])
         self.assertEqual([row["symbol"] for row in measures([*walk("500325", 40, "A"), *walk("500209", 40, "B")])], ["500209", "500325"])  # BSE has other groups.
 
+    def test_funds_are_not_stocks(self):
+        rows = [r for s in ("TCS", "LIQGRWBEES", "LIQUIDSHRI", "BIRLALIQID", "TECH", "NEWFUNDETF", "GROWW", "GOLDIAM", "BETA") for r in walk(s, 30)]
+        self.assertEqual([r["symbol"] for r in measures(rows)], ["BETA", "GOLDIAM", "GROWW", "TCS"])
+        coded = [[*r, {"TCS": "INE467B01029", "STRANGE": "INF209KC1AB7"}.get(r[0])] for s in ("TCS", "STRANGE", "INFY") for r in walk(s, 30)]
+        self.assertEqual([r["symbol"] for r in measures(coded, headers=[*SIMPLE, "ISIN"], kinds=[*KINDS, "VARCHAR"])], ["INFY", "TCS"])
+
+    def test_a_52_week_high_needs_a_year(self):
+        rows = [r for s in ("TCS", "INFY", "SBIN") for r in walk(s, 270)]
+        days = sorted({r[2] for r in rows})
+        found = {r["symbol"]: r for r in measures([r for r in rows if r[0] != "SBIN" or r[2] >= days[-30]])}
+        self.assertIsNotNone(found["TCS"]["high_52w"])
+        self.assertEqual([found["SBIN"][c] for c in ("high_52w", "low_52w", "below_high_52w_pct")], [None] * 3)
+        broken = [r for r in rows if r[2] >= days[-30] or r[2] == days[0]]  # A month of prices and one day from long ago.
+        self.assertNotIn("high_52w", measures(broken)[0])
+
     def test_a_very_small_change_still_counts_as_one(self):
         rows = [["BIG", "EQ", d, "50002", "49990", c, p, "10", "5.00", "1"] for d, c, p in (("2026-01-01", "50000.00", "50000.00"), ("2026-01-02", "50000.05", "50000.00"))]
         self.assertEqual([(r["change_pct"], r["moved"]) for r in measures(rows)], [("0.00", "rose")])
@@ -298,6 +313,19 @@ class RuleTests(unittest.TestCase):
             for fine in ("SELECT max(close) FROM prices WHERE series = 'EQ'", "SELECT symbol FROM stock_signals"):
                 self.assertIsNone(market.overlooked(fine, engine.signals))
         self.assertIsNone(market.overlooked("SELECT 1 FROM orders", None))
+
+    def test_funds_are_left_out_of_comparisons(self):
+        with Engine([table([r for s in ("TCS", "INFY", "NIFTYBEES") for r in walk(s, 30)])]) as engine:
+            total = next(line for line in market.plan_rules(engine.signals).split("\n") if "IN (SELECT symbol FROM stock_signals)" in line)
+            self.assertIn("AND symbol", total)
+            every = "SELECT symbol, sum(volume) AS v FROM prices WHERE series IN ('EQ', 'BE', 'BZ') {} GROUP BY symbol ORDER BY 2 DESC"
+            self.assertIn("ETFs", market.overlooked(every.format(""), engine.signals))
+            for fine in (every.format("AND symbol IN (SELECT symbol FROM stock_signals)"), every.format("AND symbol = 'NIFTYBEES'"), every.format("AND symbol IN ('TCS', 'INFY')")):
+                self.assertIsNone(market.overlooked(fine, engine.signals), fine)
+            self.assertEqual(len(engine.show(every.format("AND symbol IN (SELECT symbol FROM stock_signals)"))["rows"]), 2)
+        large = Table("prices", "db", SIMPLE, KINDS, walk("TCS", 30), remote={"rows": 3_000_000, "ranges": {"day": ["2022-12-01", "2023-01-11"]}})
+        with Engine([large]) as engine:
+            self.assertIn("ETFs", market.overlooked(every.format(""), engine.signals))
 
     def test_one_share_over_time_is_summed_up(self):
         rows = [["TCS", f"2026-01-{i:02}", "10.00"] for i in range(1, 21)]
