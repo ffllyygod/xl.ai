@@ -262,6 +262,18 @@ class ReplyTests(unittest.TestCase):
         _, events = self.talk(Plan(action="clarify", message="I can answer that."))
         self.assertEqual(events[-1]["status"], "failed")
 
+    def test_nobody_is_asked_back_about_shares(self):
+        prices = read_table("prices.csv", "symbol,series,day,high,low,close\n" + "".join(f"{s},EQ,2026-12-{d},12,9,{c}\n" for d in (30, 31) for s, c in (("TCS", d - 20), ("INFY", 10))))
+        ranked = query("SELECT symbol, change_pct FROM stock_signals ORDER BY change_pct DESC")
+        model = Scripted(ranked)
+        self.assertEqual(run("recommend 10 best stock", [prices], model)[-1]["status"], "answered")
+        self.assertEqual([c["can_clarify"] for c in model.calls], [False])
+        model = Scripted(Plan(action="clarify", message="Which measure for these stocks (change_pct)?"), ranked)  # The typing error hides what it is about.
+        self.assertEqual(run("10 best stcok", [prices], model)[-1]["status"], "answered")
+        self.assertEqual([c["can_clarify"] for c in model.calls], [True, False])
+        model = Scripted(Plan(action="clarify", message="Total or average?"))  # Other tables of the same workspace are still asked about.
+        self.assertEqual(run("Which station is the best?", [prices, UNRELATED], model)[-1]["status"], "needs_input")
+
     def test_asking_back_is_not_offered_after_a_reply(self):
         for can_search, left in ((True, ["search", "query", "answer", "cannot_answer"]), (False, ["query", "answer", "cannot_answer"])):
             schema = offered(can_search, can_clarify=False)
