@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 from dataclasses import asdict, replace
 from datetime import date, datetime, timedelta
 
@@ -222,6 +223,18 @@ def _copy(db, table, headers, condition, path, left):
     return size
 
 
+def used_in(engine, sql):
+    """Which tables and columns a query used that ran on rows which were already here."""
+    tree = sqlglot.parse_one(sql, read="duckdb")
+    names = {t.name.casefold() for t in tree.find_all(exp.Table)}
+    found = [{"table": t.source, "columns": columns_of(tree, t), "rows": len(t.rows)} for t in engine.tables if t.name.casefold() in names]
+    found += [{"table": c.name, "columns": _named(tree, c.parts[0].headers), "rows": sum(len(t.rows) for t in c.parts)} for c in engine.combined if c.name.casefold() in names]
+    if engine.signals and engine.signals.name.casefold() in names:
+        source = engine.signals.source
+        found.append({"table": source.source, "columns": market.columns_used(source), "rows": len(source.rows), "measures": True})
+    return found
+
+
 # ---- Checking the types and loading ----
 
 NUMBER = r"-?(0|[1-9][0-9]{0,19})(\.[0-9]+)?"
@@ -364,7 +377,7 @@ def _obey(order):
     used = {t.name.casefold() for t in tree.find_all(exp.Table)}
     tables = [t for t in tables if not t.remote or t.name in used]
     source = Table(**order["measured"]) if order.get("measured") else None
-    large, loads, wrong, read = [], {}, [], 0
+    large, loads, wrong, read, fetched, began = [], {}, [], 0, [], time.monotonic()
     for name in dict.fromkeys(t.file for t in [*tables, *([source] if source else [])] if t.remote):
         target, verified = Target(**order["targets"][name]["target"]), order["targets"][name]["verified"]
         settings = asyncio.run(settings_for(target, verified, order["local"]))
@@ -391,6 +404,7 @@ def _obey(order):
                 if count > MAX_READ_ROWS:
                     raise ConnectionFailed(TOO_MUCH.format(table.source, MAX_READ_ROWS))
                 wrong += misfits
+                fetched.append({"table": table.source, "columns": headers, "rows": count, "of": table.remote["rows"]})
                 large.append(table)
                 loads[table.name] = _load(table, path)
             if source and source.file == name:
@@ -399,10 +413,14 @@ def _obey(order):
                 wrong += misfits
                 read += size
                 if table:
+                    with open(path, "rb") as file:
+                        sent = sum(1 for _ in file)
+                    fetched.append({"table": source.source, "columns": market.columns_used(source), "rows": sent, "of": source.remote["rows"], "measures": True})
                     large.append(table)
                     loads[table.name] = _load_measured(table, path)
     if wrong:
         return {"retype": wrong}
+    reading = time.monotonic()
     with Engine([*(t for t in tables if not t.remote), *large], loads, memory="700MB", spill=SPILL, measures=order["behind"] if order.get("measures") and not source else False) as engine:
         for i in range(len(large)):
             os.remove(f"{i}.csv")
@@ -410,7 +428,7 @@ def _obey(order):
     found = {"sql": query, **shown, "read": read}
     if order["characters"] and len(json.dumps(found, ensure_ascii=False)) > order["characters"]:
         raise QueryFailed("The result is too long. Ask for fewer rows or columns.")
-    return found
+    return found | {"fetched": fetched, "seconds": {"database": round(reading - began, 2), "query": round(time.monotonic() - reading, 3)}}
 
 
 def main():

@@ -15,7 +15,8 @@ from test_api import Scripted, query
 from test_llm import Chat, Quick
 from xlai import saved
 from xlai.api import create_app
-from xlai.llm import CALLS, ModelUnavailable, Plan, Tokens, recorded
+from xlai.llm import CALLS, GATEWAY, Model, ModelUnavailable, Plan, Tokens, recorded
+from xlai.llm import Chat as Priced
 from xlai.migrate import migrate
 from xlai.tables import read_table
 from xlai.trace import Trace
@@ -26,7 +27,7 @@ class TraceTests(unittest.TestCase):
         now = [100.0]
         trace = Trace(lambda: now[0])
         for at, event in ((0, {"type": "step", "id": "plan", "label": "Planning"}),
-                          (2, {"type": "call", "purpose": "plan", "model": "m", "at": 100.5, "seconds": 1.5, "input": 900, "output": 40, "error": None}),
+                          (2, {"type": "call", "purpose": "plan", "model": "m", "at": 100.5, "seconds": 1.5, "input": 900, "output": 40, "cached": 700, "cost": .0002, "error": None}),
                           (2, {"type": "step", "id": "answer", "label": "Writing"}), (3, {"type": "token", "text": "secret"}),
                           (4, {"type": "token", "text": "words"})):
             now[0] = 100 + at
@@ -35,6 +36,7 @@ class TraceTests(unittest.TestCase):
         end = trace.end()
         self.assertEqual([(s["id"], s["start"], s["seconds"]) for s in end["spans"]], [("plan", 0, 2), ("answer", 2, 3)])
         self.assertEqual((end["seconds"], end["first_word"], end["input"], end["output"]), (5, 3, 900, 40))
+        self.assertEqual((end["cost"], end["calls"][0]["cached"]), (.0002, 700))
         self.assertEqual((end["calls"][0]["start"], end["calls"][0]["step"]), (.5, 0))
         self.assertNotIn("secret", json.dumps(end))
 
@@ -55,7 +57,7 @@ class CallTests(unittest.TestCase):
         self.assertEqual(asyncio.run(collect(Chat(), Chat())), ["ValueError", "ValueError"])
 
     def test_reported_tokens_reach_the_running_call(self):
-        message = SimpleNamespace(usage_metadata={"input_tokens": 812, "output_tokens": 33, "total_tokens": 845})
+        message = SimpleNamespace(response_metadata={"token_usage": {"cost": 0.0003}}, usage_metadata={"input_tokens": 812, "output_tokens": 33, "total_tokens": 845})
         response = SimpleNamespace(generations=[[SimpleNamespace(message=message)]])
 
         async def finish():
@@ -63,8 +65,33 @@ class CallTests(unittest.TestCase):
                 calls.append({"input": None, "output": None})
                 await asyncio.create_task(Tokens().on_llm_end(response))  # The provider library reports from its own task.
                 return calls
-        self.assertEqual(asyncio.run(finish()), [{"input": 812, "output": 33}])
+        self.assertEqual(asyncio.run(finish()), [{"input": 812, "output": 33, "cached": None, "cost": 0.0003}])
         self.assertIsNone(CALLS.get())
+
+    def test_only_the_rules_that_never_change_are_marked_for_the_cache(self):
+        messages, tools = [("system", "rules"), ("user", "question")], [{"type": "function", "function": {"name": "plan", "parameters": {"type": "object", "properties": {}}}}]
+
+        def marked(url, **more):
+            return ["cache_control" in m for m in Priced(api_key="k", base_url=url, model="m")._get_request_payload(messages, **more)["messages"]]
+        self.assertEqual(marked(GATEWAY, tools=tools), [True, False])
+        self.assertEqual(marked(GATEWAY), [False, False])
+        self.assertEqual(marked("https://other.test/v1", tools=tools), [False, False])  # Another provider may not know it.
+
+    def test_the_price_of_a_streamed_answer_is_kept(self):
+        async def send(request):
+            pieces = [{"choices": [{"index": 0, "delta": {"role": "assistant", "content": text}, "finish_reason": None}]} for text in ("It ", "is 7.")]
+            pieces.append({"choices": [], "usage": {"prompt_tokens": 90, "completion_tokens": 5, "total_tokens": 95, "cost": 3.2e-06, "prompt_tokens_details": {"cached_tokens": 64}}})
+            body = "".join(f"data: {json.dumps({'id': 'x', 'object': 'chat.completion.chunk', 'created': 1, 'model': 'm', **piece})}\n\n" for piece in pieces)
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=body + "data: [DONE]\n\n")
+
+        async def stream():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as client:
+                chat = Priced(api_key="k", base_url="https://model.test/v1", model="m", stream_usage=True, callbacks=[Tokens()], http_async_client=client)
+                with recorded() as calls:
+                    text = "".join([piece async for piece in Model(chat).answer("?", {})])
+                    return text, calls
+        text, [call] = asyncio.run(stream())
+        self.assertEqual((text, call["input"], call["output"], call["cached"], call["cost"]), ("It is 7.", 90, 5, 64, 3.2e-06))
 
 
 class SavedTests(unittest.TestCase):
@@ -198,15 +225,28 @@ class RunTests(unittest.TestCase):
         self.ask("How many?", query(self.SQL), query(self.SQL))
         self.assertTrue(self.model.calls)
 
-    def test_private_answers_are_never_saved(self):
+    def test_private_answers_are_used_again_only_in_their_workspace_and_go_with_the_file(self):
         headers = {"Authorization": f"Bearer {token(f'user_{uuid.uuid4().hex}')}"}
-        self.client.post("/api/workspace/files", params={"name": "invoices.csv"}, content=b"id\n1\n", headers=headers)
-        for _ in range(2):
+        others = {"Authorization": f"Bearer {token(f'user_{uuid.uuid4().hex}')}"}
+
+        def add(who, content=b"id\n1\n"):
+            return self.client.post("/api/workspace/files", params={"name": "invoices.csv"}, content=content, headers=who).json()
+
+        def asked(who):
             self.model.words = ("It is 1.",)
-            self.ask("How many?", query(self.SQL), path="/api/workspace/ask", headers=headers)
-            self.assertTrue(self.model.calls)
-        with psycopg.connect(DATABASE) as db:
-            self.assertEqual(db.execute("SELECT count(*) FROM answers").fetchone(), (0,))
+            self.ask("How many?", query(self.SQL), path="/api/workspace/ask", headers=who)
+            return bool(self.model.calls)
+
+        def kept():
+            with psycopg.connect(DATABASE) as db:
+                return db.execute("SELECT count(*) FROM answers").fetchone()[0]
+        add(headers), add(others)
+        self.assertEqual([asked(headers), asked(headers), asked(others)], [True, False, True])
+        self.client.post("/api/workspace/definitions", json={"term": "many", "meaning": "the number of rows"}, headers=headers)
+        self.assertTrue(asked(headers))
+        self.assertEqual(kept(), 3)
+        add(headers, b"id\n1\n2\n")
+        self.assertEqual(kept(), 1)  # Only what the other workspace got.
 
     def test_records_count_questions_without_their_content(self):
         for _ in range(2):

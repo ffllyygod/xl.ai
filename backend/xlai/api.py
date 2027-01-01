@@ -324,7 +324,7 @@ def create_app(model=None, counter=None, database=None, login=None):
             yield {"type": "error", "message": "Full answers are not available right now. Exact column "
                                                f"questions still work{example}."}
 
-    async def recall(asked):
+    async def recall(asked, version):
         """Look for a saved answer, and note under which key a new one may be kept.
 
         Only the first question of a conversation counts, because later ones depend on what came before. That also
@@ -336,7 +336,7 @@ def create_app(model=None, counter=None, database=None, login=None):
             ready = await services.ready()
             if not await ready.store.use_thread(asked.workspace, asked.thread) or not await is_new(ready.graph, asked.thread):
                 return
-            asked.key = saved.key(demo_version, asked.question)
+            asked.key = saved.key(version, asked.question)
             asked.found = await ready.store.saved_answer(asked.workspace, asked.key)
             if asked.found:
                 text = next(e["text"] for e in asked.found["events"] if e["type"] == "token")
@@ -355,7 +355,7 @@ def create_app(model=None, counter=None, database=None, login=None):
         try:
             await services.store.add_run(asked.workspace, run)
             if asked.key and not asked.found and (events := saved.keepable(seen)):
-                await services.store.save_answer(asked.workspace, asked.key, events, trace)
+                await services.store.save_answer(asked.workspace, asked.key, events, trace, asked.thread)
         except psycopg.Error as error:
             log.warning("run not recorded: %s", type(error).__name__)
 
@@ -447,7 +447,7 @@ def create_app(model=None, counter=None, database=None, login=None):
                 raise HTTPException(422, GONE)
         asked = Asked(question, _conversation(thread, sources), DEMO_WORKSPACE, tables, documents, DEMO_DEFINITIONS, chosen=sources is not None)
         if not asked.chosen:  # Saved answers are about all sources.
-            await recall(asked)
+            await recall(asked, demo_version)
         if not asked.found:  # The shared limits protect the model provider, which a saved answer does not need.
             await within(shared)
         return asked
@@ -834,9 +834,26 @@ def create_app(model=None, counter=None, database=None, login=None):
                     raise ConnectionFailed(" ".join([*failed, *([otherwise] if others and not report else [])]))
                 yield found, addresses
 
-        thread = _conversation(str(thread), chosen)
-        async for event in told(Asked(question, thread, workspace, tables, documents, definitions, report, chosen is not None, live if wanted else None)):
+        asked = Asked(question, _conversation(str(thread), chosen), workspace, tables, documents, definitions, report, chosen is not None, live if wanted else None)
+        if not report and (version := await as_it_is(asked, files, wanted)):
+            await recall(asked, version)
+        async for event in told(asked):
             yield event
+
+    async def as_it_is(asked, files, wanted):
+        """What an answer depends on, or None if nobody can tell whether a database has changed. Taken before anything is read, so a change in between is never missed."""
+        marks = None
+        if not await is_new((await services.ready()).graph, asked.thread):  # Saved answers are only for the first question.
+            return None
+        if wanted:
+            try:
+                marks = await databases.marks([{"target": databases.unseal(c["secret"], asked.workspace), "verified": c["verified"]} for c in wanted])
+            except ConnectionFailed:  # The question itself then says what is wrong.
+                return None
+            if not marks:
+                return None
+        live = [[c["name"], mark, [[t["schema"], t["table"], t["name"]] for t in c["tables"]]] for c, mark in zip(wanted, marks or [])]
+        return await asyncio.to_thread(saved.version, model, asked.tables, [asked.documents, [f["id"] for f in files]], asked.definitions, live)
 
     @app.exception_handler(RequestValidationError)
     async def not_valid(_, error):

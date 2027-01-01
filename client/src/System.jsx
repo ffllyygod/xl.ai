@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import Brand from './Brand'
-import { seconds, whole, WORKER } from './lib/trace'
+import { money, seconds, whole, WORKER } from './lib/trace'
 import './system.css'
 
 const STEPS = [
@@ -28,6 +28,7 @@ function Numbers({ stats }) {
     [seconds(stats.first_word), 'until the first words appear'],
     [seconds(stats.most), 'or less for 95 of 100 answers'],
     stats.input !== null && [whole(stats.input + stats.output), 'tokens per answer, on average'],
+    stats.cost != null && [money(stats.cost), 'paid to the model for an answer, on average'],
     [`${Math.round(stats.saved / stats.questions * 100)}%`, 'of questions answered from saved, checked answers'],
   ].filter(Boolean)
   return <dl className="facts">{facts.map(([value, name]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>

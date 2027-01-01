@@ -7,7 +7,7 @@ import { summary } from '../src/lib/sent.js'
 import { ask, createEventParser } from '../src/lib/events.js'
 import { setup } from '../src/lib/connect.js'
 import { about, addressOf, carry, chosen, groups, summary as sourcesUsed, synced, without } from '../src/lib/sources.js'
-import { described, seconds, timeline } from '../src/lib/trace.js'
+import { called, described, money, seconds, timeline } from '../src/lib/trace.js'
 import { apply, begin } from '../src/lib/turn.js'
 import { asked, drawing, firstMeasure, groupings, open as openGroup, position, sortBy, start, untouched } from '../src/lib/view.js'
 import { remember, signedInBefore } from '../src/lib/visit.js'
@@ -190,9 +190,17 @@ test('a trace gives each model call to its own step', () => {
   const trace = { seconds: 4, input: 1800, output: 100, spans: [{ id: 'plan', start: 0, seconds: 2 }, { id: 'query', start: 2, seconds: .01 }, { id: 'answer', start: 2.01, seconds: 1.99 }],
     calls: [{ ...call, step: 0, input: null, output: null, error: 'TimeoutError' }, { ...call, step: 0 }, { ...call, step: 2, start: 2.0099 }] }
   assert.deepEqual(timeline(trace).map(s => [s.left, s.input, s.failed]), [[0, 900, 1], [50, null, 0], [50.24999999999999, 900, 0]])
-  assert.equal(described(trace), '4.0 s in total. 3 model calls, 1,800 tokens read and 100 written.')
-  assert.equal(described({ seconds: 1, input: null, output: null, calls: [call] }), '1.0 s in total. 1 model call.')
+  assert.equal(described(trace), '3 model calls, 1,800 tokens read and 100 written.')
+  assert.equal(described({ seconds: 1, input: null, output: null, calls: [call] }), '1 model call.')
   assert.deepEqual([seconds(null), seconds(.02), seconds(12.6)], ['', 'under 0.1 s', '13 s'])
+})
+
+test('a trace adds up what each step cost', () => {
+  const call = { step: 0, model: 'maker/small', input: 900, output: 50, cached: 800, cost: .0003, error: null }
+  const trace = { seconds: 2, spans: [{ id: 'plan', start: 0, seconds: 1 }, { id: 'query', start: 1, seconds: 1 }], calls: [{ ...call, model: 'maker/large', input: null, output: null, cached: null, cost: null, error: 'TimeoutError' }, call] }
+  assert.deepEqual(timeline(trace).map(s => [s.cost, s.cached]), [[.0003, 800], [null, null]])
+  assert.deepEqual(called(trace), ['small'])
+  assert.deepEqual([0, .0000032, .00114, .0999, 1.139, 25].map(money), ['$0', '$0.0000032', '$0.0011', '$0.10', '$1.14', '$25.00'])
 })
 
 test('the texts that connect an assistant carry the address and the key', () => {

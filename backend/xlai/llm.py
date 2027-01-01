@@ -21,8 +21,8 @@ log = logging.getLogger("xlai")
 CALLS = ContextVar("calls", default=None)
 
 GATEWAY = "https://ai-gateway.vercel.sh/v1"
-# Only providers that neither keep the text nor train on it. Caching makes the long, unchanging rules cheaper.
-GATEWAY_OPTIONS = {"providerOptions": {"gateway": {"zeroDataRetention": True, "disallowPromptTraining": True, "caching": "auto"}}}
+# Only providers that neither keep the text nor train on it.
+GATEWAY_OPTIONS = {"providerOptions": {"gateway": {"zeroDataRetention": True, "disallowPromptTraining": True}}}
 VERCEL_TOKEN = ContextVar("vercel_token", default=None)
 
 
@@ -55,7 +55,7 @@ def recorded():
 
 @contextmanager
 def _call(purpose, chat):
-    call = {"purpose": purpose, "model": chat.model_name, "at": time.monotonic(), "seconds": None, "input": None, "output": None, "error": None}
+    call = {"purpose": purpose, "model": chat.model_name, "at": time.monotonic(), "seconds": None, "input": None, "output": None, "cached": None, "cost": None, "error": None}
     if (calls := CALLS.get()) is not None:
         calls.append(call)
     try:
@@ -64,13 +64,35 @@ def _call(purpose, chat):
         call["seconds"] = round(time.monotonic() - call["at"], 3)
 
 
+class Chat(ChatOpenAI):
+    """Makes the rules cheaper that are the same for every question, and keeps the price of a call."""
+
+    def _get_request_payload(self, *given, **more):
+        """Mark where the unchanging part ends, so that the next question pays a tenth for it. Marking all of it, as the gateway
+        would do on its own, costs more than it saves, because the question at the end is always another one."""
+        payload = super()._get_request_payload(*given, **more)
+        first = payload["messages"][0]
+        if self.openai_api_base == GATEWAY and payload.get("tools") and first["role"] == "system":  # Only plans. The rules for writing are too short for it.
+            payload["messages"] = [{**first, "cache_control": {"type": "ephemeral"}}, *payload["messages"][1:]]
+        return payload
+
+    def _convert_chunk_to_generation_chunk(self, chunk, *rest):
+        """The gateway reports the price with the tokens, but it gets lost when an answer is streamed."""
+        made = super()._convert_chunk_to_generation_chunk(chunk, *rest)
+        if made and (price := (chunk.get("usage") or {}).get("cost")) is not None:
+            made.message.response_metadata["token_usage"] = {"cost": str(price)}  # As text, because numbers of several pieces would be added up.
+        return made
+
+
 class Tokens(AsyncCallbackHandler):
-    """Adds the tokens that the provider reports to the running call."""
+    """Adds the tokens and the price that the provider reports to the running call."""
 
     async def on_llm_end(self, response, **_):
         message = getattr(response.generations[0][0], "message", None)
         if (calls := CALLS.get()) and (used := getattr(message, "usage_metadata", None)):
-            calls[-1].update(input=used["input_tokens"], output=used["output_tokens"])
+            calls[-1].update(input=used["input_tokens"], output=used["output_tokens"], cached=(used.get("input_token_details") or {}).get("cache_read"))
+            price = (message.response_metadata.get("token_usage") or {}).get("cost")
+            calls[-1]["cost"] = float(price) if price is not None else None
 
 
 class ModelUnavailable(Exception):
@@ -203,7 +225,7 @@ class Model:
                 return None
             url, key, extra = GATEWAY, gateway_key, GATEWAY_OPTIONS
             names = [name or "anthropic/claude-haiku-5.5", second or "anthropic/claude-sonnet-5.6"]
-        return cls(*(ChatOpenAI(
+        return cls(*(Chat(
             api_key=key,
             base_url=url,
             model=name,
@@ -213,11 +235,13 @@ class Model:
         ) for name in names))
 
     async def plan(self, question, schema, failures, documents=(), passages=(), earlier=(), searched=(),
-                   can_search=True, can_clarify=True, definitions=(), rules="", sent=None):
-        """`rules` are added for tables of a known kind. `sent` is called with the exact messages, so that the reader can see what left the workspace."""
+                   can_search=True, can_clarify=True, definitions=(), rules="", hint="", sent=None):
+        """`rules` are added for tables of a known kind, `hint` is about this question. `sent` is called with the exact messages, so that the reader can see what left the workspace."""
         messages = [("system", "\n\n".join(filter(None, [PLAN_RULES, rules]))), ("user", json.dumps({
             "tables": schema, "documents": list(documents), "definitions": list(definitions), "earlier": list(earlier), "searches_done": list(searched),
             "pages": list(passages), "question": question}, ensure_ascii=False))]
+        if hint:
+            messages.append(("user", hint))
         if searched and not failures:
             messages.append(("user", "The searches are done and their results are in \"pages\". Now choose answer or "
                                      "query. Search again only for a document that is needed and missing there."))
