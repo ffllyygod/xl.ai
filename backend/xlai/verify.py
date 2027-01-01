@@ -11,11 +11,15 @@ ORDINAL = re.compile(r"\b(?:top|first|leading|last|next)\s+\d+\b", re.I)
 DATE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
 
 # "Fell 2.8 percent" is how people say -2.8. What counts is the last such word before the figure, in the same sentence.
-FALL = r"f[ae]ll(?:s|en|ing)?|drop(?:s|ped)?|declin(?:e|es|ed)|decreas(?:e|es|ed)|lost|loss(?:es)?|losers?|losing|down|lower|below|less|shrank"
-RISE = r"r[io]se[ns]?|gain\w*|increas\w*|grew|grow\w*|up|higher|above|more|not|no"
+FALL = r"f[ae]ll(?:s|en|ing)?|drop(?:s|ped)?|declin(?:e|es|ed)|decreas(?:e|es|ed)|lost|loss(?:es)?|losers?|losing|shrank"
+RISE = (r"ris(?:e|es|en|ing)|rose|gain\w*|increas\w*|grew|grow\w*|up|higher|above|more|not|no|rall(?:y|ied|ies)|climb\w*|jump\w*|surg\w*|soar\w*"
+        r"|advanc\w*|recover\w*|rebound\w*|return\w*|add(?:s|ed)?")
 DIRECTION = re.compile(rf"\b(?:(?P<fall>{FALL})|{RISE})\b", re.I)
 SENTENCE = re.compile(r"[;\n]|[.!?]\s")
-FALL_AFTER = re.compile(rf"\s?(?:%|percent|per cent)?\s(?:{FALL})\b", re.I)
+# These words also compare, as in "below 900", so they count only right next to the figure.
+LOWER = "down|lower|below|less"
+LOWER_BEFORE = re.compile(rf"\b(?:{LOWER})\s(?:by\s)?(?:about\s|around\s)?$", re.I)
+FALL_AFTER = re.compile(rf"\s?(?:%|percent|per cent)?\s(?:{FALL}|{LOWER})\b", re.I)
 
 
 def numbers(text):
@@ -42,8 +46,10 @@ def _signed(match, evidence):
     value = Decimal(figure.replace(",", ""))
     if value <= 0 or is_supported(value, evidence) or not is_supported(-value, evidence):
         return figure
-    words = [*DIRECTION.finditer(SENTENCE.split(match.string[:match.start()])[-1])]
-    return f"-{figure}" if words and words[-1]["fall"] or FALL_AFTER.match(match.string, match.end()) else figure
+    before = SENTENCE.split(match.string[:match.start()])[-1]
+    words = [*DIRECTION.finditer(before)]
+    fell = words[-1]["fall"] if words else FALL_AFTER.match(match.string, match.end())
+    return f"-{figure}" if fell or LOWER_BEFORE.search(before) else figure
 
 
 def _cells(result):

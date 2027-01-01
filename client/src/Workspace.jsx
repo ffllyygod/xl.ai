@@ -31,6 +31,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
   const [question, setQuestion] = useState('')
   const [left, setLeft] = useState(() => new Set()) // Sources the next question leaves out.
   const [wanted, setWanted] = useState(null) // What a button outside "Your data" asked for there: { what: 'files' or 'database' }.
+  const onShown = useCallback(() => setWanted(null), []) // Always the same function, or every keystroke would move the focus again.
   const [pane, setPane] = useState('talk') // Small screens show either the conversation or its sources.
   const running = useRef(null)
   const count = useRef(0)
@@ -144,7 +145,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
     setWanted({ what })
   }
   const manage = files && data && {
-    wanted, onShown: () => setWanted(null),
+    wanted, onShown,
     files: data.files, limits: data.limits, admin: data.admin, agreed: files.agreed, onAgree: files.onAgree,
     onAdd: file => changed(() => files.add(file), data.files.some(f => f.name === file.name)),
     onRemove: id => changed(() => files.remove(id), true),
@@ -225,7 +226,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
         </form>
       </section>
       {data && <Sheet tables={data.tables} documents={data.documents ?? []} definitions={definitions} manage={manage} reports={reports} connect={connect} onCell={mark} pdf={pdf} turn={shown} tab={view.tab} marked={view.marked} page={view.page}
-        onTab={tab => setView(v => ({ ...v, tab, marked: null, page: null }))}/>}
+        onTab={tab => { onShown(); setView(v => ({ ...v, tab, marked: null, page: null })) }}/>}
     </main>
   </div>
 }
