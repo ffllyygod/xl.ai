@@ -351,10 +351,12 @@ class RuleTests(unittest.TestCase):
                 self.assertFalse(market.settled(question, None))
         self.assertFalse(market.settled("Which supplier is the best?", signals))
         for question, year in (("best stocks", True), ("suggest good shares", True), ("which stock should I buy based on past returns", True), ("strong stocks right now", True),
-                               ("recommend 10 best stock based on last year performance", False), ("10 best shares of 2026", False), ("best stocks by volume", False)):
+                               ("recommend 10 best stock based on last year performance", False), ("10 best shares of 2026", False), ("best stocks by volume", False), ("good stocks near 52 week high", False)):
             with self.subTest(question):
                 self.assertIn("never cannot_answer", market.reading(question, signals))
                 self.assertEqual("rank by change_1y_pct" in market.reading(question, signals), year)
+        for question, named in (("strong stock with high volume", True), ("good stocks near 52 week high", True), ("best momentum", True), ("best stocks", False)):
+            self.assertEqual("names what counts" in market.reading(question, signals), named, question)
         for question in ("should I buy TCS?", "best time to buy RELIANCE", "which stock will be the best tomorrow?", "Is TCS a good stock?", "Show the closing price of TCS"):
             with self.subTest(question):
                 self.assertEqual(market.reading(question, signals), "")

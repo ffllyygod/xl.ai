@@ -148,6 +148,10 @@ def reading(question, signals):
         return ""
     able = {name for name, *_ in signals.columns}
     change = next((name for name in ("change_1y_pct", "change_6m_pct", "change_3m_pct", "change_since_first_day_pct", "change_1m_pct", "change_5d_pct") if name in able), "change_pct")
+    if MEASURE.search(question):  # Such as "strong stocks with high volume". What it names must not get lost behind the usual meaning.
+        return (f"\n\nThe question asks for shares by past prices and names what counts. Choose query, never cannot_answer. Every measure it names has to be in WHERE or ORDER BY. "
+                f"Near the 52-week high: ORDER BY below_high_52w_pct. High volume: volume_ratio > 1. Good or strong next to it: {change} > 0, and weak: {change} < 0. "
+                "Order by the measure it names. The reader is told separately that this is no advice.")
     ends = ends_of(signals.source)
     if ends and LAST_YEAR.search(question) and not ROLLING.search(question):
         year = ends[1].year - 1
@@ -157,7 +161,7 @@ def reading(question, signals):
         else:
             period = f" The prices only start on {ends[0]}, so there is no whole {year}. Rank by {change} and say so in the name of the column."
     else:
-        period = "" if PERIOD.search(question) or MEASURE.search(question) else f" It names no period, so rank by {change} and not by the change of one day."
+        period = "" if PERIOD.search(question) else f" It names no period, so rank by {change} and not by the change of one day."
     return ("\n\nThe question asks for a ranking by past prices, also if it says recommend or buy. Answer it as if it said: which stocks had the highest, or for weak "
             f"ones the lowest, past return? So choose query, never cannot_answer. The reader is told separately that this is no advice.{period}")
 
@@ -182,7 +186,7 @@ def answer_rules(result, sql="", question=""):
     days = {row[i] for row in result["rows"] for i, value in enumerate(row) if isinstance(value, str) and re.match(r"\d{4}-\d\d", value)}
     names = {value for row in result["rows"] for value in row if isinstance(value, str) and not re.match(r"[-\d]", value)}
     series = len(result["rows"]) > 10 and len(days) >= len(result["rows"]) and len(names) < 2
-    end = [*(["This shows past performance and is not advice to buy."] if ADVICE.search(question) else []), *filter(None, [left_out(sql, len(result["rows"]))])]
+    end = [*(["This shows past performance and is not advice to buy."] if ADVICE.search(question) and result["rows"] else []), *filter(None, [left_out(sql, len(result["rows"]))])]
     said = f'\n- End with exactly this and nothing after it: "{" ".join(end)}" Nowhere else say which shares were counted or left out, or that you cannot recommend.' if end else "\n- Do not say which shares or funds are left out."
     return ANSWER + said + (SERIES if series else "") + (SPLIT if halved or any(row[i] is not None for row in result["rows"] for i in jumped) else "")
 
