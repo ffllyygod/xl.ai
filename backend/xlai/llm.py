@@ -127,6 +127,9 @@ Rules:
 - Contracts, prices agreed, terms, limits and policies are in the documents. Transactions are in the tables.
 - If the question needs something from a document that is not in "pages" yet, search first.
 - "pages" holds what earlier searches found. If it covers the question, choose answer or query now, do not search again.
+- Choose answer only if the pages really say what is asked. If you searched and neither the pages nor the tables say it, choose
+  cannot_answer, also when the pages say something related, such as this year's price when next year's is asked. Put in message what is
+  missing and, in the same sentence or the next, the related thing that is there.
 - To combine both, search, then put the values from the pages in a CTE, for example
   WITH rates(supplier, item, rate) AS (VALUES ('Name', 'Item', CAST(1.50 AS DECIMAL(18,2)))), and join it to the table.
   Copy names and numbers exactly, include every matching page, and select the document value next to the table value.
