@@ -85,7 +85,7 @@ ADJUSTING = """- ADJUSTED is the close adjusted for splits and bonus issues. Use
 
 ANSWER = """The rows come from daily share prices of an Indian stock exchange. More rules:
 - Prices are in rupees: write "1,250.50 rupees", without a sentence about it. Name the trading day or the period of the figures once.
-- These rows come from a table, not from a document, so never write a number in square brackets such as [1].
+- These rows come from a table, not from a document, so never write square brackets, and do not say where the figures come from.
 - The table stock_signals holds one row per share, about its newest trading day. So its rows and counts are about that day, also when the
   query does not filter by day.
 - If the question asks for a number of shares up to 10 and that many rows are here, name all of them, each on its own line with the one
