@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 from xlai import market
 from xlai.guard import check
-from xlai.tables import Engine, Table
+from xlai.tables import Engine, Table, read_table
 
 NSE = ["SYMBOL", "SERIES", "DATE1", "PREV_CLOSE", "OPEN_PRICE", "HIGH_PRICE", "LOW_PRICE", "LAST_PRICE", "CLOSE_PRICE", "AVG_PRICE", "TTL_TRD_QNTY", "TURNOVER_LACS", "NO_OF_TRADES", "DELIV_QTY", "DELIV_PER"]
 UDIFF = ["TradDt", "BizDt", "Sgmt", "TckrSymb", "SctySrs", "OpnPric", "HghPric", "LwPric", "ClsPric", "LastPric", "PrvsClsgPric", "TtlTradgVol", "TtlTrfVal"]
@@ -143,6 +143,70 @@ class MeasureTests(unittest.TestCase):
         self.assertNotIn("split or bonus", market.answer_rules({"columns": ["symbol", "possible_split"], "rows": [["TCS", None]]}))
 
 
+    def test_a_split_is_named_also_when_percentages_arrive_as_text(self):
+        self.assertIn("split or bonus", market.answer_rules({"columns": ["symbol", "change_1y_pct"], "rows": [["TCS", "-79.70"]]}))
+        self.assertNotIn("split or bonus", market.answer_rules({"columns": ["symbol", "change_1y_pct"], "rows": [["TCS", "-12.00"], ["INFY", None]]}))
+
+    def test_a_price_that_stands_still_has_no_strength(self):
+        rows = [[*r[:3], "100.00", "100.00", "100.00", "100.00", *r[7:]] for r in walk("TCS", 30)]
+        self.assertIsNone(measures(rows)[0]["rsi_14"])
+
+    def test_a_later_row_without_a_price_changes_nothing(self):
+        rows = [*walk("TCS", 30), *walk("INFY", 30)]
+        later = (START + timedelta(days=90)).isoformat()
+        for extra in (["TCS", "EQ", later, *[""] * 7], ["TCS", "GS", later, *walk("TCS", 1)[0][3:]]):
+            self.assertEqual(measures([*rows, extra]), measures(rows))
+
+    def test_decimals_of_the_prices_are_kept_next_to_the_measures(self):
+        rows = [[*r[:5], "98.8025", *r[6:]] for r in walk("TCS", 30)]
+        with Engine([table(rows, kinds=[*KINDS[:3], *["DECIMAL(38,4)"] * 4, *KINDS[7:]])]) as engine:
+            self.assertIn(["98.8025"], engine.show("SELECT close FROM prices UNION ALL SELECT close FROM stock_signals")["rows"])
+
+
+class ChosenTests(unittest.TestCase):
+    """Which table the measures are about, and which day."""
+
+    def signals(self, *tables):
+        with Engine(tables) as engine:
+            return engine.signals
+
+    def test_the_trading_day_is_not_just_any_date(self):
+        rows = [["2026-01-01", *r] for r in walk("TCS", 30)]
+        self.assertEqual(measures(rows, headers=["created_at", *SIMPLE], kinds=["DATE", *KINDS])[0]["day"], rows[-1][3])
+
+    def test_hourly_prices_and_contracts_are_not_daily_prices(self):
+        days = walk("TCS", 30)
+        hourly = [[*r[:2], f"{r[2]} {hour}:15:00", *r[3:5], f"{float(r[5]) + i:.2f}", *r[6:]] for r in days for i, hour in enumerate(("09", "10", "11"))]
+        kinds = [*KINDS[:2], "TIMESTAMP", *KINDS[3:]]
+        self.assertIsNone(self.signals(table(hourly, kinds=kinds)))
+        scattered = [[f"S{i}", *r[1:]] for i, r in enumerate(hourly)]  # A sample of a large table: no share is there twice.
+        self.assertIsNone(self.signals(table(scattered, kinds=kinds)))
+        midnight = [[*r[:2], f"{r[2]} 18:30:00", *r[3:]] for r in [*days, *walk("INFY", 30)]]
+        self.assertIsNotNone(self.signals(table(midnight, kinds=kinds)))
+        self.assertIsNotNone(self.signals(table([*days, *days])))  # Loaded twice by accident.
+        for expiry, found in (("2023-01-26", False), ("", True)):  # Files of the exchange have the column for shares too, without a value.
+            self.assertEqual(self.signals(table([[*r, expiry] for r in days], headers=[*SIMPLE, "XpryDt"], kinds=[*KINDS, "DATE"])) is not None, found)
+
+    def test_the_newest_prices_win(self):
+        old = [r for s in ("TCS", "INFY", "SBIN") for r in walk(s, 200)]
+        new = [r for s in ("TCS", "INFY", "SBIN") for r in walk(s, 260)[200:]]
+        few = walk("TCS", 300)[260:]
+        self.assertEqual(self.signals(table(old, name="old"), table(new, name="new")).source.name, "new")
+        self.assertEqual(self.signals(table([[f"{s}{r[0]}", *r[1:]] for s in "abcd" for r in new], name="all"), table(few, name="mine")).source.name, "all")
+
+    def test_names_of_tables_and_steps_do_not_collide(self):
+        for name in ("bounds", "typed", "ranked", "measured", "xlai_bounds"):
+            with self.subTest(name), self.assertNoLogs("xlai") if name != "xlai_bounds" else self.assertLogs("xlai"), Engine([table(walk("TCS", 30), name=name)]) as engine:
+                self.assertEqual(engine.show(f"SELECT count(*) AS n FROM {name}")["rows"], [[30]])
+                self.assertEqual(engine.signals is None, name == "xlai_bounds")
+
+    def test_the_file_of_the_exchange_is_read_as_it_is(self):
+        text = "SYMBOL, SERIES, DATE1, PREV_CLOSE, HIGH_PRICE, LOW_PRICE, CLOSE_PRICE\n" + "".join(
+            f"{s}, {k}, {day}-Dec-2026, 100.00, 105.00, 99.00, {c}\n" for day in ("30", "31") for s, k, c in (("TCS", "EQ", "104.00"), ("INFY", "EQ", "99.50"), ("TCS", "N1", "980.00")))
+        with Engine([read_table("sec_bhavdata_full.csv", text)]) as engine:
+            self.assertEqual(engine.show("SELECT symbol, day, moved FROM stock_signals ORDER BY 1")["rows"], [["INFY", "2026-12-31", "fell"], ["TCS", "2026-12-31", "rose"]])
+
+
 class RuleTests(unittest.TestCase):
     def examples(self, headers, kinds, rows):
         """The queries in the rules, which a model copies."""
@@ -168,6 +232,33 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(dict((r[0], r[1]) for r in period)["TCS"], rows[0][4])
         self.assertEqual(len(total), 2)
 
+    def test_the_example_queries_leave_out_the_bond_of_the_same_company(self):
+        order = [SIMPLE.index(h) for h in ("symbol", "series", "day", "high", "low", "close")]
+        rows = [[r[i] for i in order] for r in [*walk("TCS", 60), *walk("TCS", 60, "N1", start=980.0), *walk("INFY", 60)]]
+        *_, period, _ = self.examples([SIMPLE[i] for i in order], [KINDS[i] for i in order], rows)
+        self.assertEqual(dict((r[0], r[1]) for r in period)["TCS"], rows[0][5])
+
+    def test_groups_of_the_other_exchange_are_all_stocks(self):
+        rows = [*walk("TCS", 60, "A"), *walk("INFY", 60, "B")]
+        *_, period, total = self.examples(SIMPLE, KINDS, rows)
+        self.assertEqual((len(period), len(total)), (2, 2))
+        with Engine([table(rows)]) as engine:
+            self.assertIsNone(market.overlooked("SELECT max(close) FROM prices", engine.signals))
+
+    def test_turnover_is_in_crore_whatever_the_column_holds(self):
+        found = []
+        for name, size in (("turnover_lacs", 1), ("turnover", 1), ("turnover", 100000), ("turnover", 0.01)):
+            rows = [[*r[:8], f"{float(r[5]) * int(r[7]) / 100000 * size:.6f}", r[9]] for r in walk("TCS", 60)]
+            *_, total = self.examples([*SIMPLE[:8], name, SIMPLE[9]], [*KINDS[:8], "DECIMAL(38,6)", KINDS[9]], rows)
+            found.append(float(total[0][1]))
+        self.assertGreater(found[0], 0)
+        self.assertLess(max(found) - min(found), 0.02)
+
+    def test_columns_with_text_are_not_calculated_with(self):
+        rows = [[*r[:6], "-" if i == 0 else r[6], r[7], "-" if i == 0 else r[8], r[9]] for i, r in enumerate(walk("TCS", 60))]
+        *_, period, total = self.examples(SIMPLE, [*KINDS[:6], "VARCHAR", "BIGINT", "VARCHAR", KINDS[9]], rows)
+        self.assertEqual((len(period), len(total)), (1, 1))
+
     def test_bonds_are_not_forgotten(self):
         with Engine([table(walk("TCS", 30))]) as engine:
             self.assertIn("series IN ('EQ', 'BE', 'BZ')", market.overlooked("SELECT max(close) FROM prices", engine.signals))
@@ -184,7 +275,7 @@ class RuleTests(unittest.TestCase):
 class HuntTests(unittest.TestCase):
     def asked(self, days, headers=SIMPLE, kinds=KINDS, example="TCS"):
         rows = walk("TCS", days)
-        groups = market.hunts(table([[r[SIMPLE.index(h)] for h in headers] for r in rows], headers, kinds), example, days)
+        groups = market.hunts(market.signals_of([table([[r[SIMPLE.index(h)] for h in headers] for r in rows], headers, kinds)], set()), example, days)
         return [q for g in groups for q in g["questions"]]
 
     def test_questions_grow_with_the_history(self):
@@ -199,7 +290,10 @@ class HuntTests(unittest.TestCase):
         self.assertIn("3 years", years)
 
     def test_one_day_or_few_columns_ask_for_less(self):
-        self.assertFalse(any("gained" in q or "day by day" in q for q in self.asked(1)))
+        one = self.asked(1)  # The close of the day before is in the same row.
+        self.assertTrue(any("gained" in q for q in one))
+        self.assertFalse(any("day by day" in q or "RSI" in q for q in one))
+        self.assertFalse(any("gained" in q for q in self.asked(1, ["symbol", "day", "high", "low", "close"], [KINDS[0], *KINDS[2:6]])))
         few = self.asked(30, ["symbol", "day", "high", "low", "close"], [KINDS[0], *KINDS[2:6]], example=None)
         self.assertFalse([q for q in few if "turnover" in q or "volume" in q or "delivery" in q or "RELIANCE" in q or "None" in q])
 

@@ -1,6 +1,7 @@
 """Typed, isolated SQL over uploaded tables."""
 import csv
 import io
+import logging
 import math
 import re
 import tempfile
@@ -17,9 +18,11 @@ from . import market
 from .describe import column, sampled
 from .rounding import average_places, round_averages
 
+log = logging.getLogger("xlai")
 MAX_BYTES = 4 * 1024 * 1024
 MAX_ROWS = 100_000
 INTEGER = re.compile(r"-?(?:0|[1-9][0-9]{0,17})")
+NAMED_DAY = re.compile(r"\d{1,2}[- ][A-Za-z]{3}[- ]\d{4}")
 DECIMAL = re.compile(r"-?(?:0|[1-9][0-9]{0,19})(?:\.([0-9]{1,12}))?")
 
 
@@ -103,6 +106,16 @@ def _column_type(values):
     return "DATE" if all(map(_is_date, values)) else "VARCHAR"
 
 
+def _named_days(values):
+    """Dates such as 01-Dec-2026, as the stock exchange writes them, in the usual form. None if there are other values too."""
+    if not any(values) or not all(NAMED_DAY.fullmatch(v) for v in values if v):
+        return None
+    try:
+        return [v and datetime.strptime(v.replace(" ", "-"), "%d-%b-%Y").date().isoformat() for v in values]
+    except ValueError:
+        return None
+
+
 def table_name(filename):
     name = re.sub(r"[^a-z0-9]+", "_", Path(filename).stem.casefold()).strip("_") or "table"
     return f"t_{name}" if name[0].isdigit() else name
@@ -118,6 +131,10 @@ def _delimiter(filename, text):
 
 def read_table(filename, text, delimiter=None):
     headers, rows = parse(text, delimiter or _delimiter(filename, text))
+    for i in range(len(headers)):
+        if days := _named_days([row[i] for row in rows]):
+            for row, day in zip(rows, days):
+                row[i] = day
     types = [_column_type(row[i] for row in rows) for i in range(len(headers))]
     return Table(table_name(filename), filename, headers, types, rows)
 
@@ -224,7 +241,11 @@ class Engine:
             self._measure()
             if self.signals and not self.signals.source.remote:
                 source = self.signals.source
-                self.db.execute(f"CREATE VIEW {quote(self.signals.name)} AS {market.signals_sql(self.signals, quote(source.name), [quote(h) for h in source.headers])}")
+                try:
+                    self.db.execute(f"CREATE VIEW {quote(self.signals.name)} AS {market.signals_sql(self.signals, quote(source.name), [quote(h) for h in source.headers])}")
+                except duckdb.Error as error:  # Every other question still works without the measures.
+                    log.error("no measures: %s", type(error).__name__)
+                    self.signals = None
         for setting in ("enable_external_access=false", "lock_configuration=true"):
             self.db.execute(f"SET {setting}")
 
@@ -233,8 +254,9 @@ class Engine:
         inside = {id(t) for c in self.combined for t in c.parts}
         whole = [t for t in self.tables if id(t) not in inside]
         whole += [Table(c.name, c.name, c.parts[0].headers, c.types, [row for t in c.parts for row in t.rows], c.parts[0].file) for c in self.combined]
-        self.priced = market.price_tables(whole)
-        self.signals = market.signals_of(whole, {t.name for t in (*self.tables, *self.combined)})
+        priced = market.price_tables(whole)
+        self.priced = {t.name for t in priced}
+        self.signals = market.signals_of(priced, {t.name for t in (*self.tables, *self.combined)})
         if self.signals:
             kind = next((k for t in self.tables for k in t.types if k.startswith("DECIMAL")), "DECIMAL(22,2)")
             self.signals = replace(self.signals, columns=[(name, kind if own.startswith("DECIMAL") else own, *more) for name, own, *more in self.signals.columns])

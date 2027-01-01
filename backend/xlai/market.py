@@ -2,6 +2,7 @@
 import re
 from dataclasses import dataclass
 from datetime import date
+from statistics import median
 
 from .guard import tables_in
 
@@ -17,6 +18,8 @@ COLUMNS = {
     "value": {"turnover", "turnoverlacs", "tottrdval", "ttltrfval", "tradedvalue", "totaltradedvalue"},
     "delivery": {"delivper", "deliveryper", "deliverypercent", "deliverypercentage", "deliverypct"},
 }
+DAYS = {"day", "date", "tradedate", "tradingdate", "tradingday", "traddt", "bizdt", "pricedate", "quotedate", "timestamp", "datetime"}
+TERMS = {"expiry", "expirydate", "expirydt", "xprydt", "strike", "strikeprice", "strikepr", "strkpric", "optiontype", "optiontyp", "optntp"}  # Of futures and options.
 STOCKS = "('EQ', 'BE', 'BZ')"  # Series of shares at the NSE. Others are bonds, funds and the like.
 WELL_KNOWN = "RELIANCE"  # Most people know it, so it is the best example if the table has it.
 
@@ -79,7 +82,7 @@ CHANGE = re.compile(r"pct|percent|change|gain|return|growth|fall|drop|loss", re.
 def answer_rules(result):
     """What to keep in mind when writing about rows with share prices."""
     changes = [i for i, name in enumerate(result["columns"]) if CHANGE.search(name)]
-    halved = any(isinstance(row[i], (int, float)) and -100 <= row[i] <= -50 for row in result["rows"] for i in changes)
+    halved = any(-100 <= (_number(row[i]) or 0) <= -50 for row in result["rows"] for i in changes)
     jumped = [i for i, name in enumerate(result["columns"]) if name.casefold() == "possible_split"]
     days = {row[i] for row in result["rows"] for i, value in enumerate(row) if isinstance(value, str) and re.match(r"\d{4}-\d\d", value)}
     names = {value for row in result["rows"] for value in row if isinstance(value, str) and not re.match(r"[-\d]", value)}
@@ -87,11 +90,23 @@ def answer_rules(result):
     return ANSWER + (SERIES if series else "") + (SPLIT if halved or any(row[i] is not None for row in result["rows"] for i in jumped) else "")
 
 
+def _number(value):
+    """Decimals arrive as text."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _letters(header):
+    return re.sub(r"[^a-z]", "", header.casefold())
+
+
 def places(headers):
     """Where the known columns are."""
     found = {}
     for i, header in enumerate(headers):
-        plain = re.sub(r"[^a-z]", "", header.casefold())
+        plain = _letters(header)
         for part, names in COLUMNS.items():
             if plain in names:
                 found.setdefault(part, i)
@@ -99,7 +114,9 @@ def places(headers):
 
 
 def day_column(headers, types):
-    return next((h for h, kind in zip(headers, types) if kind in ("DATE", "TIMESTAMP")), None)
+    """The trading day. A table can have other dates too, such as the day on which a row was added."""
+    dates = [h for h, kind in zip(headers, types) if kind in ("DATE", "TIMESTAMP")]
+    return next((h for h in dates if _letters(h) in DAYS), dates[0] if dates else None)
 
 
 NUMBERS = ("BIGINT", "DECIMAL", "DOUBLE")
@@ -110,37 +127,81 @@ def has_prices(headers, types):
     return day_column(headers, types) is not None and "name" in known and all(part in known and types[known[part]].startswith(NUMBERS) for part in ("high", "low", "close"))
 
 
+def daily(table):
+    """Whether there is one price for each share and day. Hourly prices, futures and options have several. Judged by the rows that are known."""
+    headers, known = table.headers, places(table.headers)
+    day, name, close = headers.index(day_column(headers, table.types)), known["name"], known["close"]
+    terms = [i for i, header in enumerate(headers) if _letters(header) in TERMS]
+    prices, times, several, contracts = {}, {}, 0, 0
+    for row in table.rows:
+        contracts += any(row[i] and row[i].strip(" -0.") for i in terms)
+        if row[day] and row[close]:
+            share = (row[name], row[known["series"]] if "series" in known else "", row[day][:10])
+            several += prices.setdefault(share, row[close]) != row[close]
+            times.setdefault(row[day][:10], []).append(row[day][11:16])
+    compared = [set(found) for found in times.values() if len(found) > 1]
+    if compared and sum(len(found) > 1 for found in compared) > len(compared) / 2:
+        return False
+    return max(several, contracts) <= len(table.rows) / 20
+
+
+def _with_series(source):
+    """The position of the series if they are those of the NSE. The groups of the BSE, such as A and B, are all shares."""
+    at = places(source.headers).get("series")
+    return at if at is not None and any(row[at] and row[at].strip() == "EQ" for row in source.rows) else None
+
+
+def _only_stocks(source):
+    """The condition that leaves out bonds and funds, or nothing where it is not needed."""
+    at = _with_series(source)
+    if at is None:
+        return ""
+    series = _quoted(source.headers[at])
+    return f"{f'trim({series})' if any(row[at] != (row[at] or '').strip() for row in source.rows) else series} IN {STOCKS}"
+
+
+def _crore(source):
+    """How much of the turnover column is one crore. Price times volume is never far from the turnover, so it tells the unit."""
+    known = places(source.headers)
+    if "volume" in known:
+        cells = [[_number(row[known[part]]) for part in ("value", "close", "volume")] for row in source.rows[:2000]]
+        ratios = [value / (close * volume) for value, close, volume in cells if value and close and volume]
+        for size, rupees in ((10000000, 1), (100, 1e-5), (1, 1e-7)) if ratios else ():
+            if 0.3 * rupees <= median(ratios) <= 3 * rupees:
+                return size
+    return 100 if re.search("lac|lakh", source.headers[known["value"]], re.I) else 10000000
+
+
 def plan_rules(signals):
     """The rules with the names of the table they are about, so that the examples can be used as they are."""
     if not signals:
         return ""
-    headers, known = signals.source.headers, places(signals.source.headers)
+    headers, numbers = signals.source.headers, _numbers(signals.source)
+    known = {part: i for part, i in places(headers).items() if part in numbers or part == "name"}
+    stocks = _only_stocks(signals.source)
     name, close, high, low = (_quoted(headers[known[part]]) for part in ("name", "close", "high", "low"))
     day, prices = _quoted(day_column(headers, signals.source.types)), _quoted(signals.source.name)
     if "previous" in known:
         before, history = _quoted(headers[known["previous"]]), prices
     else:
-        before, history = "before", f"(SELECT *, coalesce(lag({close}) OVER (PARTITION BY {name} ORDER BY {day}), {close}) AS before FROM {prices})"
-    stocks = f" AND {_quoted(headers[known['series']])} IN {STOCKS}" if "series" in known else ""
+        before, history = "before", f"(SELECT *, coalesce(lag({close}) OVER (PARTITION BY {name} ORDER BY {day}), {close}) AS before FROM {prices}{' WHERE ' * bool(stocks)}{stocks})"
     total = "count(*) AS days"
     if "value" in known:
-        value = headers[known["value"]]
-        total = f"round(sum({_quoted(value)}) / {100 if re.search('lac|lakh', value, re.I) else 10000000}, 2) AS turnover_crore"
+        total = f"round(sum({_quoted(headers[known['value']])}) / {_crore(signals.source)}, 2) AS turnover_crore"
     elif "volume" in known:
         total = f"sum({_quoted(headers[known['volume']])}) AS volume"
     real = {"TOTAL": total, "SIGNALS": signals.name, "SYMBOL": name, "DAY": day, "CLOSE": close, "HIGH": high, "LOW": low, "PRICES": prices, "BEFORE": before, "HISTORY": history}
-    return re.sub(rf"\b({'|'.join(real)})\b", lambda found: real[found[0]], PLAN.replace("STOCKS", stocks))
+    return re.sub(rf"\b({'|'.join(real)})\b", lambda found: real[found[0]], PLAN.replace("STOCKS", " AND " * bool(stocks) + stocks))
 
 
 def overlooked(sql, signals):
     """A reminder for a query about the daily prices that would count bonds and funds as stocks. None if it is fine."""
-    known = places(signals.source.headers) if signals else {}
-    if "series" not in known or signals.source.name not in tables_in(sql):
+    if not signals or not (stocks := _only_stocks(signals.source)) or signals.source.name not in tables_in(sql):
         return None
-    series = signals.source.headers[known["series"]]
+    series = signals.source.headers[_with_series(signals.source)]
     if re.search(rf"(?<!\w){re.escape(series)}(?!\w)", sql, re.I):
         return None
-    return f"{signals.source.name} also has bonds and the like. Add {_quoted(series)} IN {STOCKS} to keep only stocks."
+    return f"{signals.source.name} also has bonds and the like. Add {stocks} to keep only stocks."
 
 
 def _quoted(name):
@@ -148,17 +209,16 @@ def _quoted(name):
 
 
 def price_tables(tables):
-    """Names of the tables with share prices, out of those of an engine."""
-    return {t.name for t in tables if has_prices(t.headers, t.types)}
+    """Those with one price for each share and day."""
+    return [t for t in tables if has_prices(t.headers, t.types) and daily(t)]
 
 
 DAYS_SHOWN = 50  # As many rows as the model gets to see of a result.
 
 
-def hunts(table, example=None, days=0):
-    """Questions for the daily stock hunt, in groups. Only those that the prices of `table` can answer. `days` is the number of trading days."""
-    signals = signals_of([table], set())
-    able = {name for name, *_ in signals.columns} if signals else set()
+def hunts(signals, example=None, days=0):
+    """Questions for the daily stock hunt, in groups. Only those that these measures can answer. `days` is the number of trading days, roughly."""
+    able = {name for name, *_ in signals.columns}
     groups = [("Last trading day", [
         ("change_pct", "Which 10 stocks gained the most in percent on the last day?"),
         ("change_pct", "Which 10 stocks fell the most in percent on the last day?"),
@@ -241,7 +301,7 @@ class Signals:
     missing: list
 
     def described(self):
-        found = {"table": self.name, "rows": "one for each share", "note": f"Calculated from {self.source.name}. One row for each share traded on the newest day.",
+        found = {"table": self.name, "rows": "one for each share", "note": f"Calculated from {self.source.name}. One row for each share traded on the newest day, without bonds, funds and the SME market.",
                  "columns": [{"name": name, "type": kind, "meaning": meaning} for name, kind, _, meaning in self.columns]}
         return found | ({"not_possible_yet": self.missing} if self.missing else {})
 
@@ -250,24 +310,51 @@ class Signals:
         return [(name, STORED.get(kind, "numeric")) for name, kind, *_ in self.columns]
 
 
+def _numbers(source):
+    """The known columns that hold numbers."""
+    return {part for part, i in places(source.headers).items() if source.types[i].startswith(NUMBERS)}
+
+
+def ends_of(table):
+    """The first and the newest day with prices, or None if that took too long to find out."""
+    headers, day = table.headers, day_column(table.headers, table.types)
+    if table.remote:
+        ends = table.remote["ranges"].get(day)
+    else:
+        at, close, series = headers.index(day), places(headers)["close"], _with_series(table)
+        days = [row[at] for row in table.rows if row[at] and row[close] and (series is None or f"'{(row[series] or '').strip()}'" in STOCKS)]
+        ends = days and [min(days), max(days)]
+    return [date.fromisoformat(end[:10]) for end in ends] if ends else None
+
+
+def trading_days(ends):
+    """About how many trading days that are. Five of seven days, without counting holidays."""
+    return round(((ends[1] - ends[0]).days + 1) * 5 / 7) or 1 if ends else 0
+
+
+def _main(tables):
+    """The table that questions about shares mean: the one that goes on until the newest day. A list of a few shares does not count next to a whole exchange."""
+    found = []
+    for table in tables:
+        rows, ends = table.remote["rows"] if table.remote else len(table.rows), ends_of(table)
+        found.append((ends[1] if ends else date.min, rows, rows / ((ends[1] - ends[0]).days + 1) if ends else 0, table))
+    most = max(shares for *_, shares, _ in found)
+    return max((f for f in found if f[2] * 3 >= most), key=lambda f: f[:2])[3]
+
+
 def signals_of(tables, taken):
-    """The measures that can be calculated, from the largest table with share prices. None if there is none."""
-    fitting = [t for t in tables if has_prices(t.headers, t.types)]
-    if not fitting:
+    """The measures that can be calculated from `tables`, which all have share prices. None if there is no table."""
+    if not tables:
         return None
     name = next(n for n in (NAME, *(f"{NAME}_{i}" for i in range(2, 99))) if n not in taken)
-    source = max(fitting, key=lambda t: t.remote["rows"] if t.remote else len(t.rows))
-    known, day = places(source.headers), day_column(source.headers, source.types)
-    numbers = {part for part, i in known.items() if source.types[i].startswith(NUMBERS)}
-    if source.remote:
-        ends = source.remote["ranges"].get(day)
-    else:
-        days = [row[source.headers.index(day)] for row in source.rows if row[source.headers.index(day)]]
-        ends = days and [min(days), max(days)]
-    span = (date.fromisoformat(ends[1][:10]) - date.fromisoformat(ends[0][:10])).days if ends else 10_000
+    source = _main(tables)
+    numbers, ends = _numbers(source), ends_of(source)
+    span = (ends[1] - ends[0]).days if ends else 10_000
+    given = {"previous_close", "change_pct", "moved"} if "previous" in numbers else set()  # Then one day is enough.
     needs = {"volume": "volume", "turnover_crore": "value", "delivery_pct": "delivery", "average_volume_20": "volume", "volume_ratio": "volume"}
     possible = [c for c in SIGNALS if needs.get(c[0]) is None or needs[c[0]] in numbers and (c[0] != "turnover_crore" or "volume" in numbers)]
-    return Signals(name, source, [c for c in possible if c[2] <= span], [c[0] for c in possible if c[2] > span])
+    able = [c for c in possible if c[2] <= span or c[0] in given]
+    return Signals(name, source, able, [c[0] for c in possible if c not in able])
 
 
 def signals_sql(signals, source, cells):
@@ -281,7 +368,7 @@ def signals_sql(signals, source, cells):
     # Bonds and the like have the same symbols in other series. An exchange with other names for its series keeps all of them.
     stocks = ""
     if "series" in known:
-        series = f"CAST({cells[known['series']]} AS VARCHAR)"
+        series = f"trim(CAST({cells[known['series']]} AS VARCHAR))"
         stocks = f" AND ({series} IN {STOCKS} OR NOT EXISTS (SELECT 1 FROM {source} WHERE {series} = 'EQ'))"
     window = "OVER (PARTITION BY symbol ORDER BY day DESC"
 
@@ -303,7 +390,7 @@ def signals_sql(signals, source, cells):
         "turnover_crore": "CASE WHEN value / nullif(close * volume, 0) BETWEEN 0.3 AND 3 THEN value / 10000000 WHEN value / nullif(close * volume, 0) BETWEEN 0.000003 AND 0.00003 "
                           "THEN value / 100 WHEN value / nullif(close * volume, 0) BETWEEN 0.00000003 AND 0.0000003 THEN value END",
         "delivery_pct": "delivery", "days_rising": "days_rising", "days_falling": "days_falling", "high_20": "high_20", "low_20": "low_20", "average_volume_20": "volume_20",
-        "volume_ratio": "volume / nullif(volume_20, 0)", "rsi_14": "CASE WHEN fall = 0 THEN 100 ELSE 100 - 100 / (1 + rise / fall) END",
+        "volume_ratio": "volume / nullif(volume_20, 0)", "rsi_14": "CASE WHEN rise + fall = 0 THEN NULL WHEN fall = 0 THEN 100 ELSE 100 - 100 / (1 + rise / fall) END",
         "avg_20": "a20", "avg_50": "a50", "avg_200": "a200", "days_above_avg_50": "days_50", "days_avg_50_above_200": "days_200", "high_52w": "high_year", "low_52w": "low_year",
         "below_high_52w_pct": "(1 - close / nullif(high_year, 0)) * 100", "change_5d_pct": change("close_5"), "change_1m_pct": change("close_1m"), "change_3m_pct": change("close_3m"),
         "change_6m_pct": change("close_6m"), "change_1y_pct": change("close_1y"), "growth_3y_pct": growth("close_3y", 3), "growth_5y_pct": growth("close_5y", 5),
@@ -313,22 +400,22 @@ def signals_sql(signals, source, cells):
     def shown(name, kind):
         value = values[name]
         if kind.startswith("DECIMAL"):
-            return f"CAST(round(CAST({value} AS NUMERIC(30,8)), 2) AS NUMERIC(38,2)) AS {name}"
+            return f"CAST(round(CAST({value} AS NUMERIC(30,8)), 2) AS {kind}) AS {name}"
         return f"CAST({f'round(CAST({value} AS NUMERIC(30,8)))' if kind == 'BIGINT' else value} AS {kind}) AS {name}"
 
     def full(rows, first, value):
         """Only if the share has all the days that the measure is about."""
         return f"CASE WHEN count(*) FILTER (WHERE r BETWEEN {first} AND {first + rows - 1} AND fresh) = {rows} THEN {value} FILTER (WHERE r BETWEEN {first} AND {first + rows - 1}) END"
-    return f"""WITH bounds AS (SELECT min({day}) AS oldest, max({day}) AS newest FROM {source}),
-typed AS (SELECT CAST({cells[known["name"]]} AS VARCHAR) AS symbol, {day} AS day, {number("high")} AS high, {number("low")} AS low, {number("close")} AS close,
+    return f"""WITH xlai_bounds AS (SELECT min({day}) AS oldest, max({day}) AS newest FROM {source} WHERE {number("close")} > 0{stocks}),
+xlai_typed AS (SELECT CAST({cells[known["name"]]} AS VARCHAR) AS symbol, {day} AS day, {number("high")} AS high, {number("low")} AS low, {number("close")} AS close,
   {number("previous")} AS previous, {number("volume")} AS volume, {number("value")} AS value, {number("delivery")} AS delivery FROM {source} WHERE {day} IS NOT NULL{stocks}),
-prices AS (SELECT DISTINCT ON (symbol, day) typed.*, oldest, newest FROM typed CROSS JOIN bounds
+xlai_prices AS (SELECT DISTINCT ON (symbol, day) xlai_typed.*, oldest, newest FROM xlai_typed CROSS JOIN xlai_bounds
   WHERE symbol IS NOT NULL AND close > 0 AND (day > newest - INTERVAL '{RECENT} days' OR day = oldest OR {older}) ORDER BY symbol, day, volume DESC NULLS LAST),
-ranked AS (SELECT prices.*, day > newest - INTERVAL '{RECENT} days' AS fresh, row_number() {window}) AS r,
+xlai_ranked AS (SELECT xlai_prices.*, day > newest - INTERVAL '{RECENT} days' AS fresh, row_number() {window}) AS r,
   CASE WHEN lead(day) {window}) > newest - INTERVAL '{RECENT} days' THEN lead(close) {window}) END AS before,
-  CASE WHEN lead(day, 49) {window}) > newest - INTERVAL '{RECENT} days' THEN avg(CAST(close AS NUMERIC(20,6))) {window} ROWS BETWEEN CURRENT ROW AND 49 FOLLOWING) END AS a50,
-  CASE WHEN lead(day, 199) {window}) > newest - INTERVAL '{RECENT} days' THEN avg(CAST(close AS NUMERIC(20,6))) {window} ROWS BETWEEN CURRENT ROW AND 199 FOLLOWING) END AS a200 FROM prices),
-measured AS (SELECT symbol, max(newest) AS newest, max(oldest) AS oldest, max(close) FILTER (WHERE r = 1) AS close, coalesce(max(previous) FILTER (WHERE r = 1), max(before) FILTER (WHERE r = 1)) AS previous,
+  CASE WHEN lead(day, 49) {window}) > newest - INTERVAL '{RECENT} days' THEN avg(CAST(close AS NUMERIC(30,6))) {window} ROWS BETWEEN CURRENT ROW AND 49 FOLLOWING) END AS a50,
+  CASE WHEN lead(day, 199) {window}) > newest - INTERVAL '{RECENT} days' THEN avg(CAST(close AS NUMERIC(30,6))) {window} ROWS BETWEEN CURRENT ROW AND 199 FOLLOWING) END AS a200 FROM xlai_prices),
+xlai_measured AS (SELECT symbol, max(newest) AS newest, max(oldest) AS oldest, max(close) FILTER (WHERE r = 1) AS close, coalesce(max(previous) FILTER (WHERE r = 1), max(before) FILTER (WHERE r = 1)) AS previous,
   max(volume) FILTER (WHERE r = 1) AS volume, max(value) FILTER (WHERE r = 1) AS value, max(delivery) FILTER (WHERE r = 1) AS delivery,
   min(r) FILTER (WHERE before IS NULL OR close <= before) - 1 AS days_rising, min(r) FILTER (WHERE before IS NULL OR close >= before) - 1 AS days_falling,
   {full(20, 2, "max(high)")} AS high_20, {full(20, 2, "min(low)")} AS low_20, {full(20, 2, "avg(volume)")} AS volume_20, {full(20, 1, "avg(close)")} AS a20,
@@ -340,5 +427,5 @@ measured AS (SELECT symbol, max(newest) AS newest, max(oldest) AS oldest, max(cl
   max(high) FILTER (WHERE day > newest - INTERVAL '365 days') AS high_year, min(low) FILTER (WHERE day > newest - INTERVAL '365 days') AS low_year,
   max(close) FILTER (WHERE r = 6 AND fresh) AS close_5, {back(1)} AS close_1m, {back(3)} AS close_3m, {back(6)} AS close_6m, {back(12)} AS close_1y, {back(36)} AS close_3y, {back(60)} AS close_5y,
   max(close) FILTER (WHERE day = oldest) AS close_first, max(day) FILTER (WHERE close < before * 0.6) AS possible_split
-  FROM ranked GROUP BY symbol HAVING max(day) = max(newest))
-SELECT {", ".join(shown(name, kind) for name, kind, *_ in signals.columns)} FROM measured"""
+  FROM xlai_ranked GROUP BY symbol HAVING max(day) = max(newest))
+SELECT {", ".join(shown(name, kind) for name, kind, *_ in signals.columns)} FROM xlai_measured"""

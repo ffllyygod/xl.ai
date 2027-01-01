@@ -40,6 +40,12 @@ class AnswerTests(unittest.TestCase):
         self.assertIn("cites none", check_answer("It is 382.40.", "How much?", RESULT, PAGES, joined, [1])[0])
         self.assertEqual(check_answer("It is 382.40.", "How much?", RESULT, PAGES, "SELECT total FROM t"), [])
 
+    def test_dates_inside_longer_cells_and_ends_of_a_period_are_known(self):
+        rows = {"rows": [["2023-04-05", "Delivery by 28 April 2023", "FY 2023-07-01 to 2024-06-30", "2023-05-02T00:00:00"]]}
+        for day in ("28 April 2023", "2024-06-30", "2 May 2023", "31 March 2024"):
+            self.assertEqual(check_answer(f"It was on {day}.", "When?", rows, [], "SELECT a FROM t WHERE day < '2024-04-01'"), [], day)
+        self.assertTrue(check_answer("It was on 28 April 2024.", "When?", rows, [], "SELECT a FROM t WHERE day < '2024-04-01'"))
+
     def test_only_pages_behind_the_query_may_be_cited(self):
         pages = [*PAGES, {"name": "policy.pdf", "page": 2, "text": "Dispute more than 5%. Above EUR 20,000 ask the director."}]
         rates = "WITH r(p) AS (VALUES (CAST(23.90 AS DECIMAL(18, 2)))) SELECT ROUND(p, 5) FROM r LIMIT 5"

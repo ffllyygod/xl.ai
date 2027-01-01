@@ -1,5 +1,6 @@
 """Check an answer against its evidence. Plain code decides here, never the model."""
 import re
+from datetime import date, timedelta
 from decimal import Decimal
 
 import sqlglot
@@ -8,7 +9,7 @@ from sqlglot import exp
 NUMBER = re.compile(r"(?<![\w.,-])-?\d+(?:,\d{3})*(?:\.\d+)?(?![\w-]|[.,]\d)")
 CITATION = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 ORDINAL = re.compile(r"\b(?:top|first|leading|last|next)\s+\d+\b", re.I)
-DATE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+DATE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})(?!\d)")  # A time may follow without a space.
 
 # "Fell 2.8 percent" is how people say -2.8. What counts is the last such word before the figure, in the same sentence.
 FALL = r"f[ae]ll(?:s|en|ing)?|drop(?:s|ped)?|declin(?:e|es|ed)|decreas(?:e|es|ed)|lost|loss(?:es)?|losers?|losing|shrank"
@@ -98,8 +99,18 @@ def days(text):
 
 def _wrong_days(answer, sources, result):
     """Dates that are in no row. Their parts may well be: with 28 April 2023 and 1 May 2024 there, 28 April 2024 is still wrong."""
-    known = {day for cell in _cells(result) for day in days(cell[:10])}
-    return sorted(days(answer) - known - {day for source in sources for day in days(source)}) if known else []
+    known = {day for cell in _cells(result) for day in days(cell)}
+    asked = {day for source in sources for day in days(source)}
+    return sorted(days(answer) - known - asked - set(map(_day_before, asked))) if known else []
+
+
+def _day_before(day):
+    """A query for March often ends with "before 1 April"."""
+    try:
+        before = date(*day) - timedelta(days=1)
+    except (ValueError, OverflowError):
+        return day
+    return before.year, before.month, before.day
 
 
 def numbers(text):
@@ -154,7 +165,7 @@ def check_answer(answer, question, result, passages, sql="", behind=()):
 
     text = ORDINAL.sub(" ", CITATION.sub(" ", answer))
     sources = [question, sql, *(p["text"] for p in passages)]
-    evidence = {n for source in sources for n in numbers(source)}
+    evidence = {n for source in sources for n in numbers(source)} | {Decimal(part) for day in days(sql) for part in _day_before(day)}
     for cell in _cells(result):
         found = numbers(cell)
         evidence.update(found)

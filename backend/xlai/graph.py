@@ -149,7 +149,8 @@ async def run_sql(state: State, runtime: Runtime[Context]):
         wrong = check_copied_values(sql, state["passages"], _asked(state))
         if wrong:
             raise SqlRejected(f"These values are in no passage: {', '.join(map(str, wrong))}. Copy them exactly.")
-        mixed = crossed(sql) or first_of_all(sql) or market.overlooked(sql, engine.signals)
+        prices = engine.signals and engine.signals.source.name in tables_in(sql)
+        mixed = state["action"] and (crossed(sql) or prices and first_of_all(sql) or market.overlooked(sql, engine.signals))  # A saved report was checked before.
         if mixed and not any(mixed == failure["error"] for failure in state["failures"]):  # Said once, because it can be meant.
             raise SqlRejected(mixed)
         if engine.large(tables_in(sql)):
