@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { ArrowUp, Check, Square } from 'lucide-react'
+import { ArrowUp, Check, Database, Plus, Square } from 'lucide-react'
 import Answer from './Answer'
 import Brand from './Brand'
 import Pick from './Pick'
@@ -30,6 +30,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
   const [view, setView] = useState({ turn: null, tab: '', marked: null, page: null })
   const [question, setQuestion] = useState('')
   const [left, setLeft] = useState(() => new Set()) // Sources the next question leaves out.
+  const [wanted, setWanted] = useState(null) // What a button outside "Your data" asked for there: { what: 'files' or 'database' }.
   const [pane, setPane] = useState('talk') // Small screens show either the conversation or its sources.
   const running = useRef(null)
   const count = useRef(0)
@@ -137,7 +138,13 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
     setView({ turn: null, tab: ':files', marked: null, page: null })
     return outcome
   }
+  const openData = what => {
+    setView(v => ({ ...v, tab: ':files', marked: null, page: null }))
+    setPane('sources')
+    setWanted({ what })
+  }
   const manage = files && data && {
+    wanted, onShown: () => setWanted(null),
     files: data.files, limits: data.limits, admin: data.admin, agreed: files.agreed, onAgree: files.onAgree,
     onAdd: file => changed(() => files.add(file), data.files.some(f => f.name === file.name)),
     onRemove: id => changed(() => files.remove(id), true),
@@ -183,6 +190,7 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
 
   return <div className={`desk show-${pane}`}>
     <header><Brand href="/"/>{note && <p>{note}</p>}
+      {manage && <button className="fresh add-data" onClick={() => openData('files')}><Plus size={16} aria-hidden="true"/>Add data</button>}
       {turns.length > 0 && <button className="fresh" onClick={restart}>New conversation</button>}{account}</header>
     <nav className="panes" aria-label="View">{[['talk', 'Conversation'], ['sources', 'Sources']].map(([id, label]) =>
       <button key={id} aria-pressed={pane === id} onClick={() => setPane(id)}>{label}</button>)}</nav>
@@ -192,8 +200,10 @@ export default function Workspace({ load, path, token, pdf, files, heading, note
         <div ref={log} className="log" onWheel={release} onTouchMove={release} onKeyDown={release} tabIndex={0} role="region" aria-label="Questions and answers">
           {!turns.length && <div className="start">
             <h2>{heading}</h2>
-            <p>{files && !data && !failed ? 'Opening your workspace…' : empty ? 'Add a file or connect a database to begin.' : 'Every answer comes with the rows and pages behind it.'}</p>
+            <p>{files && !data && !failed ? 'Opening your workspace…' : empty ? data.limits.connections ? 'Add a file or connect a database to begin.' : 'Add a file to begin.' : 'Every answer comes with the rows and pages behind it.'}</p>
             {failed && <p role="alert">The workspace could not be loaded. Refresh the page to try again.</p>}
+            {manage && data.admin && data.limits.connections > 0 && !data.connections?.length &&
+              <button className="link-database" onClick={() => openData('database')}><Database size={18} aria-hidden="true"/>Connect a database</button>}
             {narrowed ? <p>Your question will use only {used.length ? used.map(s => s.name).join(', ') : 'the sources you choose below'}.</p> : <ul>{data?.questions.map(q => <li key={q}><button onClick={() => send(q)}>{q}</button></li>)}</ul>}
           </div>}
           {turns.map(turn => <article key={turn.id} className={shown?.id === turn.id ? 'current' : ''}>

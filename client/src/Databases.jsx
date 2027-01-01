@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Database } from 'lucide-react'
 import Copy from './Copy'
 import Remove from './Remove'
-import { about, addressOf, fullName, placeKey, READER } from './lib/sources'
+import { about, addressOf, fullName, placeKey, READER, recentRows } from './lib/sources'
 
 const EMPTY = { host: '', port: '5432', database: '', user: '', password: '' }
 const count = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`
@@ -57,6 +57,7 @@ function Tables({ seen, first, name: given, most, busy, onSave, onCancel }) {
   const shown = seen.tables.filter(t => fullName(t).toLowerCase().includes(words.trim().toLowerCase()))
     .sort((a, b) => first.includes(placeKey(b)) - first.includes(placeKey(a))) // Tables already in use come first.
   const large = t => (t.rows ?? 0) > 100000
+  const largest = seen.tables.find(large)
   const toggle = key => setPicked(old => { const next = new Set(old); if (!next.delete(key)) next.add(key); return next })
   const free = shown.filter(t => !large(t)).map(placeKey)
   const wanted = seen.tables.filter(t => picked.has(placeKey(t)))
@@ -71,6 +72,9 @@ function Tables({ seen, first, name: given, most, busy, onSave, onCancel }) {
       <p className="care">This login cannot read any table. Give it access first, then try again.</p>}
     {free.length > 1 && free.length <= most && <button type="button" className="quiet" onClick={() => setPicked(new Set(free.every(key => picked.has(key)) ? [] : [...picked, ...free]))}>
       {free.every(key => picked.has(key)) ? 'Choose none' : 'Choose all shown'}</button>}
+    {largest && <details><summary>Use part of a table that is too large</summary>
+      <p>A table may have up to 100,000 rows. Save the rows you need as a view in your database, then connect again and choose the view. Put the name of your own date column in place of <code>day</code>. A login that can only read needs <code>GRANT SELECT</code> on the view too.</p>
+      <Copy label="Run this in your database" text={recentRows(largest)}/></details>}
     {wanted.length > most && <p className="refused">Choose at most {most} tables.</p>}
     {first.length > 0 && <p>Saving deletes the conversations of this workspace, because they may quote tables that you leave out.</p>}
     <div className="row"><button className="add" disabled={busy || !wanted.length || wanted.length > most || !name.trim()}>{busy ? 'Reading them once…' : `${first.length ? 'Use' : 'Connect'} ${count(wanted.length, 'table')}`}</button>
@@ -78,12 +82,18 @@ function Tables({ seen, first, name: given, most, busy, onSave, onCancel }) {
   </Form>
 }
 
-export default function Databases({ connections, limits, admin, agreed, actions }) {
+export default function Databases({ connections, limits, admin, agreed, actions, opened, onShown }) {
   const [step, setStep] = useState(null) // null, or the form that is open: { seen, address, name } while choosing tables.
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
   const [done, setDone] = useState('')
-  if (!limits.connections && !connections.length) return null
+  const possible = admin && connections.length < limits.connections
+  useEffect(() => {
+    if (!opened) return
+    if (possible) setStep(old => old ?? {})
+    onShown()
+  }, [opened, possible, onShown])
+  if (!limits.connections && !connections.length) return <p className="databases">Connecting a database is switched off on this server.</p>
   const run = async action => {
     setBusy(true)
     setProblem('')
@@ -113,7 +123,7 @@ export default function Databases({ connections, limits, admin, agreed, actions 
       step?.unproven ? <Trust host={step.unproven} busy={busy} onTrust={() => look(step.address, step.name, true)} onCancel={cancel}/> :
         step ? <Login onLook={look} busy={busy} onCancel={cancel}/> :
         !admin ? <p>Only an admin of your organization can connect a database.</p> :
-          connections.length < limits.connections && <div className="offer"><button className="add" disabled={!agreed || busy} onClick={() => setStep({})}><Database size={18} aria-hidden="true"/>Connect a database</button>
+          possible && <div className="offer"><button className="add" disabled={!agreed || busy} onClick={() => setStep({})}><Database size={18} aria-hidden="true"/>Connect a database</button>
             <p>{agreed ? 'Postgres. ' : 'Tick the box above first. '}xl.ai only reads the tables you choose and never changes anything.</p></div>}
   </section>
 }

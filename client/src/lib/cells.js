@@ -44,7 +44,8 @@ export function linkCells(text, result, limit = 50) {
   let last = 0
   for (const match of text.matchAll(pattern)) {
     const token = match[0].replace(/,$/, '')
-    const cell = labels.get(token) ?? numbers.get(normal(token.replace('%', '')))
+    const cell = labels.get(token) ?? numbers.get(normal(token.replace('%', ''))) ??
+      numbers.get(`-${normal(token.replace('%', ''))}`) // "Fell 2.8 percent" stands for -2.8 in the rows.
     if (!cell) continue
     if (match.index > last) parts.push(text.slice(last, match.index))
     parts.push({ text: token, ...cell })

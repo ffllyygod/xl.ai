@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Check, RotateCcw } from 'lucide-react'
 import Brand from '../Brand'
+import { signedInBefore } from '../lib/visit'
 import { still } from './useSeen'
 
 // Rows 75 to 81 of the sample file. Row 78 is the finding.
@@ -18,6 +19,7 @@ const FINISHED = 3
 const BEATS = [500, 1250, 1900] // The sources fold in, the figures light up, the answer is there.
 
 export default function Opening() {
+  const [known] = useState(() => signedInBefore())
   const [beat, setBeat] = useState(() => still() ? FINISHED : 0)
   const [run, setRun] = useState(0)
   const [pointed, setPointed] = useState(null)
@@ -93,7 +95,8 @@ export default function Opening() {
     <header>
       <Brand href="#top"/>
       <nav aria-label="Page"><a href="#examples">Examples</a><a href="#check">The check</a><a href="#measured">Accuracy</a><a href="#questions">Questions</a></nav>
-      <div className="doors"><Link to="/workspace">Sign in</Link><Link className="solid" to="/demo">Open the demo</Link></div>
+      <div className="doors">{known ? <><Link to="/demo">See the demo</Link><Link className="solid" to="/workspace">Your workspace</Link></> :
+        <><Link to="/workspace">Sign in</Link><Link className="solid" to="/demo">Open the demo</Link></>}</div>
     </header>
     <div className="words">
       <h1>Ask across your spreadsheets and contracts</h1>

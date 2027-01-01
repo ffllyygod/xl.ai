@@ -21,6 +21,17 @@ class AnswerTests(unittest.TestCase):
             with self.subTest(answer):
                 self.assertTrue(check_answer(answer, "How much?", RESULT, PAGES))
 
+    def test_a_fall_may_be_told_without_a_minus(self):
+        result = {"rows": [["STK2012", "-2.81", "834.05", "810.62"], ["STK7", "3.10", "100", "103.10"]]}
+        for answer in ("STK2012 fell 2.81 percent, from 834.05 to 810.62.", "STK2012 dropped from 834.05 to 810.62, or 2.8%.", "It closed 2.81% lower.",
+                       "STK7 rose 3.10 percent, while STK2012 was down 2.81 percent.", "A loss of 2.81 percent.", "Change: -2.81%."):
+            with self.subTest(answer):
+                self.assertEqual(check_answer(answer, "Which fell?", result, []), [])
+        for answer in ("STK2012 rose 2.81 percent.", "STK2012 gained 2.81%.", "STK2012 fell 2.91 percent.", "STK7 fell. STK2012: 2.81.", "STK2012 did not fall but rose 2.81.",
+                       "STK7 rose -3.10 percent.", "Its change was 2.81."):
+            with self.subTest(answer):
+                self.assertTrue(check_answer(answer, "Which fell?", result, []))
+
     def test_citations_must_exist(self):
         self.assertIn("[4]", check_answer("Notice is 90 days [1, 4].", "Notice?", None, PAGES)[0])
         self.assertIn("cites none", check_answer("Notice is 90 days.", "Notice?", None, PAGES)[0])

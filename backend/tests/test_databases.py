@@ -175,6 +175,22 @@ class AddressTests(unittest.TestCase):
             server.close()
         asyncio.run(scene())
 
+    def test_text_that_holds_numbers_or_dates_is_read_as_such(self):
+        for values, kind, cells in (
+                ([" 9.50", "10", ""], "DECIMAL(38,2)", ["9.50", "10", ""]), (["12", " -", "7"], "BIGINT", ["12", "", "7"]),
+                ([" 01-Dec-2026", "", "31 JAN 2026"], "DATE", ["2026-12-01", "", "2026-01-31"]), (["2026-12-01"], "DATE", ["2026-12-01"]),
+                (["007", "12"], "VARCHAR", ["007", "12"]), ([" EQ", "BE"], "VARCHAR", ["EQ", "BE"]), (["01/02/2026"], "VARCHAR", ["01/02/2026"]),
+                (["31-Feb-2026"], "VARCHAR", ["31-Feb-2026"]), (["01-Foo-2026"], "VARCHAR", ["01-Foo-2026"]), (["-", "-"], "VARCHAR", ["-", "-"]), (["", ""], "VARCHAR", ["", ""])):
+            with self.subTest(values):
+                self.assertEqual(databases._typed("text", values), (kind, cells))
+        self.assertEqual(databases._typed("uuid", [" 5"]), ("VARCHAR", [" 5"]))
+
+    def test_a_day_in_india_stays_that_day(self):
+        self.assertEqual(databases._typed("timestamptz", ["2026-11-30 18:30:00", "", "2026-12-31 18:30:00"]), ("DATE", ["2026-12-01", "", "2027-01-01"]))
+        for values in (["2026-11-30 18:30:00", "2026-11-30 18:31:00"], ["2026-11-30 18:30:00.5"], ["2026-11-30 00:00:00"]):
+            self.assertEqual(databases._typed("timestamptz", values), ("TIMESTAMP", values))
+        self.assertEqual(databases._typed("timestamp", ["2026-11-30 18:30:00"])[0], "TIMESTAMP")
+
     def test_numbers_fit(self):
         for given, kept in (("12.50", "12.50"), ("NaN", ""), ("-Infinity", ""), (None, ""), ("0.33333333333333333333", "0.333333333333"),
                             ("1.00000000000000000000", "1"), ("12345678901234567890.12345678901234567", "12345678901234567890.123456789012")):
@@ -426,6 +442,19 @@ class ConnectedTests(Accounts):
         self.addCleanup(self._undo, 'DROP TABLE " lead"; DROP DOMAIN money2')
         self.assertEqual(self.connect(self.a, " lead").status_code, 201)
         self.assertEqual(self.call(self.a, "GET").json()["tables"][0]["columns"], [{"name": "cost", "type": "DECIMAL(38,2)"}])
+
+    def test_an_imported_csv_file_can_be_calculated_with(self):
+        """Exchanges put a space before names and values. Half the columns are empty, which must not count as used memory."""
+        empty = ", ".join(f"NULL::text AS e{i}" for i in range(60))
+        self._undo(sql.SQL("CREATE TABLE prices AS SELECT 'S' || g AS \"SYMBOL\", ' 0' || 1 + g % 9 || '-Dec-2026' AS \" DATE1\", ' ' || g || '.50' AS \" CLOSE\", " + empty
+                           + " FROM generate_series(1, 30000) g; GRANT SELECT ON prices TO {}").format(sql.Identifier(self.shop)))
+        self.addCleanup(self._undo, "DROP TABLE prices")
+        with patch.object(databases, "MAX_SIZE", 40_000_000):
+            self.assertEqual(self.connect(self.a, "prices").status_code, 201)
+            [table] = self.call(self.a, "GET").json()["tables"]
+            self.assertEqual([(c["name"], c["type"]) for c in table["columns"][:3]], [("SYMBOL", "VARCHAR"), ("DATE1", "DATE"), ("CLOSE", "DECIMAL(38,2)")])
+            events = self.ask_about(self.a, None, [query("SELECT MAX(CLOSE) AS top, MAX(DATE1) AS day FROM prices")], ("30000.50 on 2026-12-09.",))
+        self.assertEqual(next(e for e in events if e["type"] == "rows")["rows"], [["30000.50", "2026-12-09"]])
 
     def test_a_file_cannot_take_the_name_of_a_database(self):
         self.connect(self.a, "orders", name="Orders.csv")

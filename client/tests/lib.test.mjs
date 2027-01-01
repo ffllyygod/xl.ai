@@ -6,9 +6,10 @@ import { chartOf, compact, ticks } from '../src/lib/chart.js'
 import { summary } from '../src/lib/sent.js'
 import { ask, createEventParser } from '../src/lib/events.js'
 import { setup } from '../src/lib/connect.js'
-import { about, addressOf, carry, chosen, groups, summary as sourcesUsed, without } from '../src/lib/sources.js'
+import { about, addressOf, carry, chosen, groups, recentRows, summary as sourcesUsed, without } from '../src/lib/sources.js'
 import { described, seconds, timeline } from '../src/lib/trace.js'
 import { apply, begin } from '../src/lib/turn.js'
+import { remember, signedInBefore } from '../src/lib/visit.js'
 import { address, citedPages, columnLetter, formatNumber, grouped, linkCells, markFigures, splitCitations, unwrap } from '../src/lib/cells.js'
 
 test('events survive any chunk boundary', () => {
@@ -48,6 +49,12 @@ test('answer values link to the one cell they came from', () => {
 test('a percent sign stays with its figure', () => {
   const shares = { numeric: [true], rows: [['54.24']] }
   assert.deepEqual(linkCells('or 54.24% of it', shares), ['or ', { text: '54.24%', row: 0, column: 0 }, ' of it'])
+})
+
+test('a fall leads to its negative cell', () => {
+  const change = { columns: ['change'], numeric: [true], rows: [['-2.81'], ['3.10']] }
+  assert.deepEqual(linkCells('fell 2.81 percent', change)[1], { text: '2.81', row: 0, column: 0 })
+  assert.deepEqual(linkCells('fell 3.1 percent', change)[1], { text: '3.1', row: 1, column: 0 })
 })
 
 test('uncertain matches stay plain text', () => {
@@ -220,4 +227,21 @@ test('a database address survives any password', () => {
   assert.equal(about({ rows: null }), '')
   assert.equal(about({ rows: null, view: true }), 'view')
   assert.match(about({ rows: 200000 }), /too many/)
+})
+
+test('a view for a large table quotes every name', () => {
+  assert.match(recentRows({ schema: 'public', name: 'NSE "ticks"' }), /^CREATE VIEW "public"\."NSE ""ticks""_recent" AS\nSELECT \* FROM "public"\."NSE ""ticks"""\n/)
+})
+
+test('the home page knows a signed-in visitor, and works without storage', () => {
+  const held = new Map()
+  const store = { getItem: k => held.get(k) ?? null, setItem: (k, v) => held.set(k, v), removeItem: k => held.delete(k) }
+  assert.equal(signedInBefore(store), false)
+  remember(true, store)
+  assert.equal(signedInBefore(store), true)
+  remember(false, store)
+  assert.equal(signedInBefore(store), false)
+  const closed = { getItem() { throw new Error('denied') }, setItem() { throw new Error('denied') } }
+  remember(true, closed)
+  assert.equal(signedInBefore(closed), false)
 })

@@ -109,7 +109,8 @@ Paste the address, or enter host, user and password one by one, then tick the ta
 - **Read-only:** every connection opens a read-only transaction. A login that could write gets a warning, and the page shows the commands that create one that can only read.
 - **The login** is encrypted with AES-256-GCM. The key is in the server's settings, not in the database, and it opens a login only for the workspace that saved it. It is never shown again.
 - **The connection** needs TLS and a public address. Private networks are refused. If a server cannot prove its name with a public certificate, an admin has to decide before the password is sent.
-- **Not possible yet:** tables above 100,000 rows, databases behind a firewall that allows only fixed addresses, and databases other than Postgres.
+- **Imported CSV files:** text columns that hold only numbers or dates such as `01-Dec-2026` are read as numbers and dates, spaces around names and values are dropped, and a day stored as midnight in India stays that day.
+- **Not possible yet:** tables above 100,000 rows (the page shows the commands for a view of the last 30 days), databases behind a firewall that allows only fixed addresses, and databases other than Postgres.
 
 A server offers this once `CONNECTIONS_KEY` is set. Losing the key means that every database has to be connected again.
 
