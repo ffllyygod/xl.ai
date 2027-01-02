@@ -498,6 +498,26 @@ async def _mark(target, verified, local=False):
     return {"mark": None if elsewhere or standby else mark}
 
 
+async def _price_mark(target, verified, tables, local=False):
+    """What changes when prices arrive, or None if that cannot be told: the newest day, how many rows it has, and the size of the table.
+
+    Some hosts, such as Neon, write to their servers themselves, so the list of transactions changes there every few minutes. This
+    does not see a correction of an older day that fits into free space. So it is only for prices that everybody may ask about.
+    """
+    said = []
+    async with Reading(target, verified, local) as db:
+        for t in tables:
+            place, day = sql.Identifier(t["schema"], t["table"]), sql.Identifier(t["day"])
+            name = sql.Literal(place.as_string(db))
+            found = await (await db.execute(sql.SQL(
+                "SELECT d::text, (SELECT count(*) FROM {place} WHERE {day} = d), pg_relation_filenode({name}::regclass), pg_relation_size({name}::regclass) "
+                "FROM (SELECT max({day}) AS d FROM {place}) AS newest").format(place=place, day=day, name=name))).fetchone()
+            if None in found:  # A view has no size, and an empty table no day.
+                return {"mark": None}
+            said.append([str(value) for value in found])
+    return {"mark": json.dumps(said)}
+
+
 # ---- The process that connects ----
 
 async def _order(order):
@@ -536,15 +556,18 @@ async def read(connections):
 
 
 async def marks(connections):
-    """For each database what shows whether anything was written since. None if that cannot be told for all of them."""
-    found = await _order({"mark": [{"target": asdict(c["target"]), "verified": c["verified"]} for c in connections]})
+    """For each database what shows whether anything was written since. None if that cannot be told for all of them.
+
+    With `tables`, each with the column of its days, only whether new prices have arrived there.
+    """
+    found = await _order({"mark": [{**c, "target": asdict(c["target"])} for c in connections]})
     said = [part.get("mark") for part in found["parts"]]
     return said if all(said) else None
 
 
 async def _obey(order):
     if "mark" in order:
-        work = [_mark(Target(**c["target"]), c["verified"], order["local"]) for c in order["mark"]]
+        work = [_price_mark(Target(**c["target"]), c["verified"], c["tables"], order["local"]) if c.get("tables") else _mark(Target(**c["target"]), c["verified"], order["local"]) for c in order["mark"]]
     elif "look" in order:
         work = [_look(Target(**order["look"]), order["verified"], order["local"])]
     else:

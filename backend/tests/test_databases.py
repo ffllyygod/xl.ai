@@ -563,8 +563,10 @@ class ConnectedTests(Accounts):
         return client
 
     def ask_open(self, client, plans=(), words=("Done.",), **more):
+        with psycopg.connect(DATABASE) as db:
+            db.execute("DELETE FROM usage")
         self.model.plans, self.model.words, self.model.calls = list(plans), words, []
-        response = client.post("/api/stocks/ask", json={"question": "How many shares rose?", **more})
+        response = client.post("/api/stocks/ask", json={"question": "How many shares rose?"} | more)
         return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")] if response.status_code == 200 else response
 
     def test_everybody_can_ask_about_the_shared_prices(self):
@@ -576,14 +578,36 @@ class ConnectedTests(Accounts):
         self.assertEqual(client.post("/api/stocks/explore", json={"table": "shares", "view": {}}).status_code, 200)
         count = query("SELECT count(*) AS n FROM stock_signals WHERE days_rising > 0")
 
-        async def marks(_):  # Here both databases are on one server, where every question of this app counts as a change.
-            return ["1:1:"]
-        with patch.object(databases, "marks", marks):
-            first = self.ask_open(client, [count])
-            self.assertGreater(self._result(first)[0][0], 10)
+        first = self.ask_open(client, [count])
+        self.assertGreater(self._result(first)[0][0], 10)
+        with patch.object(databases, "read", side_effect=AssertionError("The prices are the same, so nothing is read.")):
             again = self.ask_open(client)
         self.assertEqual((again[0]["type"], self.model.calls, self._result(again)), ("saved", [], self._result(first)))  # Whoever asks the same gets it at once.
         self.assertTrue(client.get("/api/demo").json()["stocks"] and not self.client.get("/api/demo").json()["stocks"])
+
+    def test_shared_answers_last_until_prices_arrive_or_the_owner_syncs(self):
+        """Both databases are on one server here, so everything this app writes is like what a host such as Neon writes by itself."""
+        id = self.connect(self.a, "shares").json()["id"]
+        client = self.open_to_all()
+        count = query("SELECT count(*) AS n FROM stock_signals")
+
+        def asked():
+            events = self.ask_open(client, [count])
+            return events[0]["type"] == "saved", self._result(events)[0][0]
+        self.assertEqual([asked()[0], asked()[0]], [False, True])
+        with patch.object(databases, "read", wraps=databases.read) as read:
+            self.ask_open(client, [query("SELECT max(close) AS m FROM stock_signals")], question="What is the highest close?")
+            self.assertEqual(read.call_count, 0)  # A new question does not count all rows again.
+        before = asked()[1]
+        self._undo("""INSERT INTO shares SELECT "SYMBOL", "SERIES", "DATE1" + interval '1 day', "HIGH", "LOW", "CLOSE", "VOLUME", "DELIV_PER" FROM shares WHERE "DATE1" = '2026-02-03 18:30:00+00' AND "SYMBOL" < 'S1'""")
+        self.addCleanup(self._undo, """DELETE FROM shares WHERE "DATE1" > '2026-02-03 18:30:00+00'""")
+        saved, after = asked()
+        self.assertFalse(saved)
+        self.assertLess(after, before)  # Only some shares were traded on the new day.
+        self.assertEqual(client.get("/api/stocks").json()["hunt"]["last"], "2026-02-05")
+        self.assertTrue(asked()[0])
+        self.assertEqual(self.call(self.a, "POST", f"/connections/{id}/sync").status_code, 200)
+        self.assertFalse(asked()[0])
 
     def test_nothing_else_of_that_workspace_is_shared(self):
         self.connect(self.a, "orders", "shares")

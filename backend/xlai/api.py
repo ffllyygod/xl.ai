@@ -1,5 +1,6 @@
 """HTTP API. Everything lives under /api."""
 import asyncio
+import json
 import logging
 import os
 import re
@@ -467,16 +468,27 @@ def create_app(model=None, counter=None, database=None, login=None, stocks=None)
         found = await (await store()).connections(stocks)
         return [t for c in found for t in c["tables"] if market.has_prices(t["headers"], t["types"])]
 
-    opened_hunt = {"until": 0, "of": None, "hunt": None}
+    async def prices_now(tables):
+        """What shows whether anybody has to read these prices again: what the database says, and when its owner last pressed "Sync now"."""
+        days = {t["id"]: market.day_column(t["headers"], t["types"]) for t in tables}
+        wanted = [{**c, "tables": left} for c in await (await store()).to_read(stocks) if (left := [{**t, "day": days[t["id"]]} for t in c["tables"] if t["id"] in days])]
+        try:
+            said = await databases.marks([{"target": databases.unseal(c["secret"], stocks), "verified": c["verified"], "tables": c["tables"]} for c in wanted])
+        except ConnectionFailed:  # Reading the prices then says what is wrong.
+            return None
+        return said and json.dumps([said, sorted([t["id"], t["name"], t["read_at"].isoformat()] for t in tables)])
+
+    opened_hunt = {"now": None, "hunt": None}
+    described = {}  # The large tables as they were described last, as long as no new prices arrive. Without it, every question would count all rows first.
 
     @app.get("/api/stocks")
     async def shared_stocks(request: Request):
         tables = await shared_prices()
         await within(view_rules(visitor=visitor(request)))
-        ids = [t["id"] for t in tables]
-        if opened_hunt["until"] < time.monotonic() or opened_hunt["of"] != ids:  # Finding out how far the prices go back takes the database a while.
-            hunt = await hunting(stocks, shared=True)
-            opened_hunt.update(until=time.monotonic() + (0 if "problem" in hunt else 60), of=ids, hunt=hunt)
+        now = tables and await prices_now(tables)
+        if not now or opened_hunt["now"] != now:  # Finding out how far the prices go back takes the database a while.
+            hunt = await hunting(stocks, shared=True, now=now)
+            opened_hunt.update(now=None if "problem" in hunt else now, hunt=hunt)
         return {"tables": [_described(t["name"], t["label"], t["row_count"], t["headers"], t["types"], t["preview"], source=t["id"], database="the shared database", read_at=t["read_at"])
                            for t in ({**t, "label": databases.full_name(t["schema"], t["table"])} for t in tables)],
                 "documents": [], "questions": [], "sources": [_source(t["id"], databases.full_name(t["schema"], t["table"]), "table", "Share prices") for t in tables],
@@ -491,15 +503,15 @@ def create_app(model=None, counter=None, database=None, login=None, stocks=None)
         return await look_through(stocks, body.table, body.view)
 
     async def stock_question(request: Request, body: Question):
-        ids = [t["id"] for t in await shared_prices()]
-        if not ids or body.sources and set(body.sources) - set(ids):
-            raise HTTPException(422, GONE if ids else UNREAD)
-        await within(question_rules(visitor=visitor(request)))
-        return body.sources or ids
+        tables = await shared_prices()
+        if not tables or body.sources and set(body.sources) - {t["id"] for t in tables}:
+            raise HTTPException(422, GONE if tables else UNREAD)
+        await within(question_rules(visitor=visitor(request), stocks=True))
+        return [t for t in tables if not body.sources or t["id"] in body.sources]
 
     @app.post("/api/stocks/ask", response_class=EventSourceResponse)
-    async def ask_shared(body: Question, chosen: Annotated[list, Depends(stock_question)]):
-        async for event in from_workspace(stocks, body.thread, body.question.strip(), chosen=chosen, shared=True):
+    async def ask_shared(body: Question, tables: Annotated[list, Depends(stock_question)]):
+        async for event in from_workspace(stocks, body.thread, body.question.strip(), chosen=[t["id"] for t in tables], shared=True, now=await prices_now(tables)):
             yield _sse(event)
 
     # ---- Private workspaces. Every route on this router requires a login. ----
@@ -549,7 +561,7 @@ def create_app(model=None, counter=None, database=None, login=None, stocks=None)
         await within(view_rules(member=member))
         return await hunting(member.workspace)
 
-    async def hunting(workspace, shared=False):
+    async def hunting(workspace, shared=False, now=None):
         """What the stock page needs to know. With `shared` only about connected databases, and without the reason when one cannot be read."""
         saved = await store()
         await saved.used(workspace)
@@ -565,7 +577,7 @@ def create_app(model=None, counter=None, database=None, login=None, stocks=None)
         if not (wanted or sources):
             return {"table": None, "groups": []}
         try:
-            async with live_tables(workspace, wanted) as (found, failed, _):
+            async with live_tables(workspace, wanted, now) as (found, failed, _):
                 tables = [*(await saved.tables(workspace, sources) if sources else []), *found]
                 if failed and not tables:
                     raise ConnectionFailed(" ".join(failed))
@@ -720,8 +732,11 @@ def create_app(model=None, counter=None, database=None, login=None, stocks=None)
             raise HTTPException(404, "This connection was already removed.")
 
     @asynccontextmanager
-    async def live_tables(workspace, wanted):
-        """The rows of connected tables as they are now, what went wrong, and the addresses by name. `wanted` comes from the store."""
+    async def live_tables(workspace, wanted, now=None):
+        """The rows of connected tables as they are now, what went wrong, and the addresses by name. `wanted` comes from the store.
+
+        `now` stands for the state of shared prices. In the same state, large tables are not described again.
+        """
         failed, ready_to_read = [], []
         for c in wanted:
             try:
@@ -731,10 +746,18 @@ def create_app(model=None, counter=None, database=None, login=None, stocks=None)
         if not ready_to_read:
             yield [], failed, {}
             return
+        addresses = {c["name"]: c for c in ready_to_read}
+        if now and now in described:
+            yield described[now], failed, addresses
+            return
         async with memory.reading(workspace) as used:
             found, problems, size = await databases.read(ready_to_read)
             used(size)
-            yield found, [*failed, *(f"{name}: {problem}" for name, problem in problems.items())], {c["name"]: c for c in ready_to_read}
+            failed += [f"{name}: {problem}" for name, problem in problems.items()]
+            if now and found and not failed and all(t.remote for t in found):
+                described.clear()
+                described[now] = found
+            yield found, failed, addresses
 
     @private.post("/definitions", status_code=204)
     async def define(body: Definition, member: SignedIn):
@@ -848,7 +871,7 @@ def create_app(model=None, counter=None, database=None, login=None, stocks=None)
         async for event in from_workspace(member.workspace, body.thread, report=id):
             yield _sse(event)
 
-    async def from_workspace(workspace, thread, question="", report=None, chosen=None, otherwise="You can leave it out under “Answer from”.", shared=False):
+    async def from_workspace(workspace, thread, question="", report=None, chosen=None, otherwise="You can leave it out under “Answer from”.", shared=False, now=None):
         try:
             saved = await store()
             files, tables, documents, definitions, wanted = await asyncio.gather(
@@ -879,7 +902,7 @@ def create_app(model=None, counter=None, database=None, login=None, stocks=None)
             report = {"searches": report["searches"], "sql": report["sql"] if same else "", "used": report["definitions"] if same else []}
         @asynccontextmanager
         async def live():
-            async with live_tables(workspace, wanted) as (found, failed, addresses):
+            async with live_tables(workspace, wanted, now) as (found, failed, addresses):
                 if failed and shared:
                     raise ConnectionFailed(UNREAD)
                 if failed:
@@ -888,17 +911,21 @@ def create_app(model=None, counter=None, database=None, login=None, stocks=None)
                 yield found, addresses
 
         asked = Asked(question, _conversation(str(thread), chosen), workspace, tables, documents, definitions, report, chosen is not None, live if wanted else None)
-        if not report and (version := await as_it_is(asked, files, wanted)):
+        if not report and (version := await as_it_is(asked, files, wanted, shared, now)):
             await recall(asked, version)
         async for event in told(asked):
             yield event
 
-    async def as_it_is(asked, files, wanted):
+    async def as_it_is(asked, files, wanted, shared=False, now=None):
         """What an answer depends on, or None if nobody can tell whether a database has changed. Taken before anything is read, so a change in between is never missed."""
         marks = None
         if not await is_new((await services.ready()).graph, asked.thread):  # Saved answers are only for the first question.
             return None
-        if wanted:
+        if shared:
+            if not now:
+                return None
+            marks = [now] * len(wanted)
+        elif wanted:
             try:
                 marks = await databases.marks([{"target": databases.unseal(c["secret"], asked.workspace), "verified": c["verified"]} for c in wanted])
             except ConnectionFailed:  # The question itself then says what is wrong.
