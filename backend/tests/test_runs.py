@@ -57,7 +57,7 @@ class CallTests(unittest.TestCase):
         self.assertEqual(asyncio.run(collect(Chat(), Chat())), ["ValueError", "ValueError"])
 
     def test_reported_tokens_reach_the_running_call(self):
-        message = SimpleNamespace(response_metadata={"token_usage": {"cost": 0.0003}}, usage_metadata={"input_tokens": 812, "output_tokens": 33, "total_tokens": 845})
+        message = SimpleNamespace(response_metadata={"token_usage": {"cost": 0.0003, "market_cost": 0.0045}}, usage_metadata={"input_tokens": 812, "output_tokens": 33, "total_tokens": 845})
         response = SimpleNamespace(generations=[[SimpleNamespace(message=message)]])
 
         async def finish():
@@ -65,7 +65,7 @@ class CallTests(unittest.TestCase):
                 calls.append({"input": None, "output": None})
                 await asyncio.create_task(Tokens().on_llm_end(response))  # The provider library reports from its own task.
                 return calls
-        self.assertEqual(asyncio.run(finish()), [{"input": 812, "output": 33, "cached": None, "cost": 0.0003}])
+        self.assertEqual(asyncio.run(finish()), [{"input": 812, "output": 33, "cached": None, "cost": 0.0003, "list": 0.0045}])
         self.assertIsNone(CALLS.get())
 
     def test_only_the_rules_that_never_change_are_marked_for_the_cache(self):
@@ -80,7 +80,7 @@ class CallTests(unittest.TestCase):
     def test_the_price_of_a_streamed_answer_is_kept(self):
         async def send(request):
             pieces = [{"choices": [{"index": 0, "delta": {"role": "assistant", "content": text}, "finish_reason": None}]} for text in ("It ", "is 7.")]
-            pieces.append({"choices": [], "usage": {"prompt_tokens": 90, "completion_tokens": 5, "total_tokens": 95, "cost": 3.2e-06, "prompt_tokens_details": {"cached_tokens": 64}}})
+            pieces.append({"choices": [], "usage": {"prompt_tokens": 90, "completion_tokens": 5, "total_tokens": 95, "cost": 3.2e-06, "market_cost": 4.8e-05, "prompt_tokens_details": {"cached_tokens": 64}}})
             body = "".join(f"data: {json.dumps({'id': 'x', 'object': 'chat.completion.chunk', 'created': 1, 'model': 'm', **piece})}\n\n" for piece in pieces)
             return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=body + "data: [DONE]\n\n")
 
@@ -91,7 +91,7 @@ class CallTests(unittest.TestCase):
                     text = "".join([piece async for piece in Model(chat).answer("?", {})])
                     return text, calls
         text, [call] = asyncio.run(stream())
-        self.assertEqual((text, call["input"], call["output"], call["cached"], call["cost"]), ("It is 7.", 90, 5, 64, 3.2e-06))
+        self.assertEqual((text, call["input"], call["output"], call["cached"], call["cost"], call["list"]), ("It is 7.", 90, 5, 64, 3.2e-06, 4.8e-05))
 
 
 class SavedTests(unittest.TestCase):

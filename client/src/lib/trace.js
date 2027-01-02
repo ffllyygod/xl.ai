@@ -17,6 +17,9 @@ export function timeline({ seconds: total, spans, calls }) {
   })
 }
 
+// A monthly plan can make a call cheaper than its list price. Small differences between providers are not worth a word.
+export const cheaper = ({ cost, list }) => cost != null && list != null && cost < list * .9
+
 // The models that answered, without the name of their maker.
 export const called = ({ calls }) => [...new Set(calls.filter(c => !c.error).map(c => c.model.split('/').pop()))]
 

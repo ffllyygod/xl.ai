@@ -45,9 +45,13 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual([chat.openai_api_base for chat in model.chats], [GATEWAY] * 2)
         self.assertEqual(len({chat.model_name for chat in model.chats}), 2)
         for chat in model.chats:
-            self.assertEqual(set(chat.extra_body), {"providerOptions"})
+            self.assertEqual(chat.extra_body["reasoning"], {"enabled": False})
             asked = chat.extra_body["providerOptions"]["gateway"]
             self.assertTrue(asked["zeroDataRetention"] and asked["disallowPromptTraining"])
+
+    def test_another_model_of_the_gateway_is_not_told_how_to_think(self):
+        model = self.made(VERCEL="1", LLM_MODEL="anthropic/claude-haiku-5.5")
+        self.assertEqual([(chat.model_name, set(chat.extra_body)) for chat in model.chats], [("anthropic/claude-haiku-5.5", {"providerOptions"}), ("zai/glm-5.3", {"providerOptions", "reasoning"})])
 
     def test_another_provider_gets_its_own_key_and_nothing_of_the_gateway(self):
         model = self.made(VERCEL="1", LLM_BASE_URL="https://models.example/v1", LLM_API_KEY="k", LLM_MODEL="m", LLM_EXTRA_BODY='{"theirs": 1}')
@@ -101,6 +105,15 @@ class DeadlineTests(unittest.TestCase):
         self.assertIs(asyncio.run(Quick(Chat(), Chat(plan=plan)).plan("?", [], [])), plan)
         with self.assertRaises(ModelUnavailable):
             asyncio.run(Quick(Chat(), Chat()).plan("?", [], []))
+
+    def test_the_last_attempt_may_take_longer_than_the_first(self):
+        class Patient(Model):
+            FIRST_WORDS_SECONDS, PATIENCE = .5, .2
+
+        async def collect(*chats):
+            return [piece async for piece in Patient(*chats).answer("?", {})]
+        self.assertEqual(asyncio.run(collect(Chat(.25, "slow"), Chat("other"))), ["other"])
+        self.assertEqual(asyncio.run(collect(Chat(60), Chat(.25, "slow"))), ["slow"])
 
     def test_it_is_not_there_needs_a_reason(self):
         silent, said, sent = Plan(action="cannot_answer"), Plan(action="cannot_answer", message="No such column."), []

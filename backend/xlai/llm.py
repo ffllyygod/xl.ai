@@ -23,6 +23,10 @@ CALLS = ContextVar("calls", default=None)
 GATEWAY = "https://ai-gateway.vercel.sh/v1"
 # Only providers that neither keep the text nor train on it.
 GATEWAY_OPTIONS = {"providerOptions": {"gateway": {"zeroDataRetention": True, "disallowPromptTraining": True}}}
+# Both are paid by Vercel's Token Pass while it lasts, and by the normal credit after that.
+GATEWAY_MODELS = ("zai/glm-5.4", "zai/glm-5.3")
+# GLM thinks before it writes unless it is told not to. The rules are precise enough without it.
+WITHOUT_THINKING = {"reasoning": {"enabled": False}}
 VERCEL_TOKEN = ContextVar("vercel_token", default=None)
 
 
@@ -55,7 +59,7 @@ def recorded():
 
 @contextmanager
 def _call(purpose, chat):
-    call = {"purpose": purpose, "model": chat.model_name, "at": time.monotonic(), "seconds": None, "input": None, "output": None, "cached": None, "cost": None, "error": None}
+    call = {"purpose": purpose, "model": chat.model_name, "at": time.monotonic(), "seconds": None, "input": None, "output": None, "cached": None, "cost": None, "list": None, "error": None}
     if (calls := CALLS.get()) is not None:
         calls.append(call)
     try:
@@ -68,8 +72,9 @@ class Chat(ChatOpenAI):
     """Makes the rules cheaper that are the same for every question, and keeps the price of a call."""
 
     def _get_request_payload(self, *given, **more):
-        """Mark where the unchanging part ends, so that the next question pays a tenth for it. Marking all of it, as the gateway
-        would do on its own, costs more than it saves, because the question at the end is always another one."""
+        """Mark where the unchanging part ends, so that the next question pays much less for it. GLM also finds on its own what is
+        the same as before, such as the description of a table. Claude needs the mark. Marking everything would cost it more than it
+        saves, because the question at the end is always another one."""
         payload = super()._get_request_payload(*given, **more)
         first = payload["messages"][0]
         if self.openai_api_base == GATEWAY and payload.get("tools") and first["role"] == "system":  # Only plans. The rules for writing are too short for it.
@@ -80,7 +85,8 @@ class Chat(ChatOpenAI):
         """The gateway reports the price with the tokens, but it gets lost when an answer is streamed."""
         made = super()._convert_chunk_to_generation_chunk(chunk, *rest)
         if made and (price := (chunk.get("usage") or {}).get("cost")) is not None:
-            made.message.response_metadata["token_usage"] = {"cost": str(price)}  # As text, because numbers of several pieces would be added up.
+            # As text, because numbers of several pieces would be added up.
+            made.message.response_metadata["token_usage"] = {name: str(value) for name, value in (("cost", price), ("market_cost", chunk["usage"].get("market_cost"))) if value is not None}
         return made
 
 
@@ -91,8 +97,9 @@ class Tokens(AsyncCallbackHandler):
         message = getattr(response.generations[0][0], "message", None)
         if (calls := CALLS.get()) and (used := getattr(message, "usage_metadata", None)):
             calls[-1].update(input=used["input_tokens"], output=used["output_tokens"], cached=(used.get("input_token_details") or {}).get("cache_read"))
-            price = (message.response_metadata.get("token_usage") or {}).get("cost")
-            calls[-1]["cost"] = float(price) if price is not None else None
+            prices = message.response_metadata.get("token_usage") or {}
+            # What was charged, and what the same call costs without a Token Pass.
+            calls[-1].update({key: float(prices[name]) if prices.get(name) is not None else None for key, name in (("cost", "cost"), ("list", "market_cost"))})
 
 
 class ModelUnavailable(Exception):
@@ -206,6 +213,7 @@ class Model:
 
     PLAN_SECONDS = 25
     FIRST_WORDS_SECONDS = 12
+    PATIENCE = .4  # The share of these two that an attempt gets while another model can still take over.
     NEXT_WORDS_SECONDS = 8
 
     def __init__(self, *chats):
@@ -224,15 +232,18 @@ class Model:
             if not any(map(os.getenv, ("AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN", "VERCEL"))):
                 return None
             url, key, extra = GATEWAY, gateway_key, GATEWAY_OPTIONS
-            names = [name or "anthropic/claude-haiku-5.5", second or "anthropic/claude-sonnet-5.6"]
+            names = [name or GATEWAY_MODELS[0], second or GATEWAY_MODELS[1]]
         return cls(*(Chat(
             api_key=key,
             base_url=url,
             model=name,
-            extra_body=extra,
+            extra_body={**extra, **WITHOUT_THINKING} if url == GATEWAY and name.startswith("zai/") else extra,
             temperature=0, timeout=30, max_retries=0, use_responses_api=False,
             stream_usage=True, callbacks=[Tokens()],
         ) for name in names))
+
+    def _wait(self, seconds, chat):
+        return seconds if chat is self.chats[-1] else seconds * self.PATIENCE
 
     async def plan(self, question, schema, failures, documents=(), passages=(), earlier=(), searched=(),
                    can_search=True, can_clarify=True, definitions=(), rules="", hint="", sent=None):
@@ -256,7 +267,7 @@ class Model:
         for chat in self.chats:
             with _call("plan", chat) as call:
                 try:
-                    async with asyncio.timeout(self.PLAN_SECONDS):
+                    async with asyncio.timeout(self._wait(self.PLAN_SECONDS, chat)):
                         plan = await chat.with_structured_output(
                             offered(can_search, can_clarify), method="function_calling").ainvoke(messages)
                     if plan is not None and (plan.action != "cannot_answer" or plan.message.strip()):
@@ -289,7 +300,7 @@ class Model:
             with _call("answer", chat) as call:
                 try:
                     while True:
-                        async with asyncio.timeout(self.NEXT_WORDS_SECONDS if begun else self.FIRST_WORDS_SECONDS):
+                        async with asyncio.timeout(self.NEXT_WORDS_SECONDS if begun else self._wait(self.FIRST_WORDS_SECONDS, chat)):
                             chunk = await anext(stream, None)
                         if chunk is None:
                             break

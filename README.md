@@ -21,7 +21,7 @@ The contract prices are in PDFs and the charges are in a spreadsheet. xl.ai read
 - **Shows its work.** Every answer lists the exact text that the model received, the query with the columns it read, and the time, tokens and price of each step. [Live numbers](https://xl-ai.vercel.app/system) cover all demo questions.
 - **Keeps company knowledge.** Signed-in teams add their own files, define their terms and save questions as reports.
 
-In the latest full test, 98% of 135 answers were right, and 96% also cited the right pages. The same model without the app got 71%, and 51% on questions about tables. [Every failure is listed](docs/EVALS.md).
+In the latest full test, 98% of 135 answers were right, and 95% also cited the right pages. The same model without the app got 73%, and 55% on questions about tables. [Every failure is listed](docs/EVALS.md).
 
 ## Engineering in short
 
@@ -100,7 +100,7 @@ Sign in at `/workspace` and add CSV, TSV, XLSX, PDF, TXT or MD files: 4 MB each,
 - **Deletion:** removing a file deletes its rows, its pages, the reports that use it and all conversations of the workspace, because conversations quote them. Replacing a file keeps the reports. Workspaces unused for 30 days become eligible for automatic deletion, or after 180 days if a database is connected.
 - **Limits:** counted in Postgres, so they hold across server instances. The numbers are at the top of `backend/xlai/limits.py`.
 
-- **Model:** Claude Haiku 5.5 through [Vercel AI Gateway](https://vercel.com/docs/ai-gateway), with Claude Sonnet 5.6 for the second attempt. Every request asks for providers that [do not keep](https://vercel.com/docs/ai-gateway/security-and-compliance/zdr) the text and [do not train](https://vercel.com/docs/ai-gateway/security-and-compliance/disallow-prompt-training) on it. On Vercel no key is stored: the token that Vercel adds to each request is the key.
+- **Model:** GLM 5.4 through [Vercel AI Gateway](https://vercel.com/docs/ai-gateway), with GLM 5.3 for the second attempt. Both have open weights, and Vercel's [Token Pass](https://vercel.com/docs/ai-gateway/token-pass) pays for them at a fixed monthly price. Any other model of the gateway is one setting away. Every request asks for providers that [do not keep](https://vercel.com/docs/ai-gateway/security-and-compliance/zdr) the text and [do not train](https://vercel.com/docs/ai-gateway/security-and-compliance/disallow-prompt-training) on it. On Vercel no key is stored: the token that Vercel adds to each request is the key.
 
 **Use invented or public data only.** This is a demo on development accounts. The [architecture page](docs/ARCHITECTURE.md#before-real-company-data) lists what has to come before real company data.
 
@@ -133,9 +133,9 @@ A server offers this once `CONNECTIONS_KEY` is set. Losing the key means that ev
 
 ## What to know
 
-**What the check does not prove.** It finds invented or miscopied figures. It cannot tell whether the query asked the right thing, so the query is always shown. In the latest eval run 6 of 135 answers were wrong or cited a wrong page, and none of them carried a warning.
+**What the check does not prove.** It finds invented or miscopied figures. It cannot tell whether the query asked the right thing, so the query is always shown. In the latest eval run 7 of 135 answers were wrong or cited a wrong page, and only one of them carried a warning.
 
-**How often it is right.** 45 questions over two invented companies, asked three times each: 98% right answers, and 96% when the cited pages must be right too. The same model with all files pasted into its prompt got 71%. The first run, with another model and before any changes that its failures led to, got 95% and 93%, and that model alone 43%. The [results](docs/EVALS.md) list every failure and what the numbers do not show.
+**How often it is right.** 45 questions over two invented companies, asked three times each: 98% right answers, and 95% when the cited pages must be right too. The same model with all files pasted into its prompt got 73%. The first run, with another model and before any changes that its failures led to, got 95% and 93%, and that model alone 43%. The [results](docs/EVALS.md) list every failure and what the numbers do not show.
 
 **Known limits.** Document search matches words, not meaning. That is enough for a few short documents, and vector search has to prove itself on a larger set first. Queries written by the model run inside the server in a locked DuckDB, which is not a full sandbox, so they need one before real company data.
 

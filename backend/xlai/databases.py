@@ -421,7 +421,8 @@ async def _sample(db, item, columns, connection, label, room):
     countable, about = await (await db.execute(PLACE, (item["schema"], item["table"]))).fetchone()
     rows = []
     if countable and about > 2 * SAMPLE:  # From pages all over the table. The first rows may all be about one day.
-        query = sql.SQL("SELECT {} FROM {} TABLESAMPLE SYSTEM ({}) LIMIT {}").format(shown, place, sql.Literal(round(min(100, 150 * SAMPLE / about), 6)), sql.Literal(SAMPLE))
+        # The same sample every time. Otherwise the examples shown to the model change, and it cannot reuse what it has read before.
+        query = sql.SQL("SELECT {} FROM {} TABLESAMPLE SYSTEM ({}) REPEATABLE (0) LIMIT {}").format(shown, place, sql.Literal(round(min(100, 150 * SAMPLE / about), 6)), sql.Literal(SAMPLE))
         rows = await _rows(db, query, room)
     if not rows:
         rows = await _rows(db, sql.SQL("SELECT {} FROM {} LIMIT {}").format(shown, place, sql.Literal(SAMPLE)), room)

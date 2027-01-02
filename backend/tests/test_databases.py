@@ -388,6 +388,16 @@ class ConnectedTests(Accounts):
         prices = next(t for t in self.model.calls[0]["schema"] if t["table"] == "prices")
         self.assertEqual((prices["rows"], prices["columns"][1]["range"], prices["columns"][2]["range"]), (120000, ["2025-01-01", "2026-02-04"], ["2025-01-01", "2026-02-04"]))
 
+    def test_a_large_table_is_described_the_same_way_every_time(self):
+        self.connect(self.a, "prices")
+        seen = []
+        for question in ("How many rows?", "How many days?"):
+            self.ask(self.a, question, plans=[query("SELECT COUNT(*) AS n FROM prices")])
+            seen.append(json.dumps(self.model.calls[0]["schema"]))
+        first, second = seen
+        self.assertEqual(first, second)  # The model provider only reuses what is exactly the same as before.
+        self.assertIn("some_values", first)
+
     def test_a_value_that_the_sample_did_not_show_is_never_dropped(self):
         self.connect(self.a, "prices")
         events = self.ask(self.a, "How many lots?", plans=[query("SELECT SUM(lots) AS n FROM prices"), query("SELECT SUM(TRY_CAST(lots AS BIGINT)) AS n FROM prices")])
