@@ -7,7 +7,7 @@ import { summary } from '../src/lib/sent.js'
 import { ask, createEventParser } from '../src/lib/events.js'
 import { setup } from '../src/lib/connect.js'
 import { about, addressOf, carry, chosen, groups, summary as sourcesUsed, synced, without } from '../src/lib/sources.js'
-import { called, described, money, seconds, timeline } from '../src/lib/trace.js'
+import { called, cheaper, described, money, seconds, timeline } from '../src/lib/trace.js'
 import { apply, begin } from '../src/lib/turn.js'
 import { asked, drawing, firstMeasure, groupings, open as openGroup, position, sortBy, start, untouched } from '../src/lib/view.js'
 import { remember, signedInBefore } from '../src/lib/visit.js'
@@ -200,6 +200,7 @@ test('a trace adds up what each step cost', () => {
   const trace = { seconds: 2, spans: [{ id: 'plan', start: 0, seconds: 1 }, { id: 'query', start: 1, seconds: 1 }], calls: [{ ...call, model: 'maker/large', input: null, output: null, cached: null, cost: null, error: 'TimeoutError' }, call] }
   assert.deepEqual(timeline(trace).map(s => [s.cost, s.cached]), [[.0003, 800], [null, null]])
   assert.deepEqual(called(trace), ['small'])
+  assert.deepEqual([{ cost: .0003, list: .0045 }, { cost: .0003, list: .0003 }, { cost: .0003 }, { cost: null, list: null }].map(cheaper), [true, false, false, false])
   assert.deepEqual([0, .0000032, .00114, .0999, 1.139, 25].map(money), ['$0', '$0.0000032', '$0.0011', '$0.10', '$1.14', '$25.00'])
 })
 

@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { called, described, money, seconds, timeline, whole, WORKER } from './lib/trace'
+import { called, cheaper, described, money, seconds, timeline, whole, WORKER } from './lib/trace'
 
 // What one table gave to the query: how many of its rows left the database, and from which columns.
 function Fetched({ table, columns, rows, of, measures }) {
@@ -29,9 +29,10 @@ export default function Trace({ trace, saved, sql, result }) {
     <dl className="bill">
       <div><dt>Time</dt><dd>{seconds(trace.seconds)}</dd></div>
       {trace.cost != null && <div><dt>Price</dt><dd>{money(trace.cost)}</dd></div>}
+      {cheaper(trace) && <div><dt>List price</dt><dd>{money(trace.list)}</dd></div>}
       {trace.calls.length > 0 && <div><dt>Model</dt><dd>{called(trace).join(', ')}</dd></div>}
     </dl>
-    <p>{described(trace)}{trace.cost > 0 && ` 1,000 answers like this one cost ${money(trace.cost * 1000)}.`}</p>
+    <p>{described(trace)}{trace.cost > 0 && ` 1,000 answers like this one cost ${money(trace.cost * 1000)}${cheaper(trace) ? `, or ${money(trace.list * 1000)} at the list price` : ''}.`}</p>
     <ol>{steps.map((step, i) => <li key={i}>
       <p><b>{step.label}</b><span>{i === last && result?.seconds?.database !== undefined ? 'Your database, then DuckDB' : WORKER[step.id]}</span><em>{step.cost !== null && `${money(step.cost)}, `}{seconds(step.seconds)}</em></p>
       <div className="axis" aria-hidden="true"><i className={WORKER[step.id] === 'Model' ? 'model' : ''} style={{ left: `${Math.min(99.4, step.left)}%`, width: `${step.width}%` }}/></div>
@@ -39,6 +40,6 @@ export default function Trace({ trace, saved, sql, result }) {
         step.failed > 0 && `${step.failed} ${step.failed === 1 ? 'attempt' : 'attempts'} failed`].filter(Boolean).join('. ')}</small>}
       {i === last && sql && result && <Ran sql={sql} result={result}/>}
     </li>)}</ol>
-    <p className="fine">{trace.cost != null && 'The price is what the model gateway charged for these calls. Servers and databases are not in it. '}The server keeps times, tokens and prices for 30 days, without the question or the answer. <Link to="/system">See how all demo questions went</Link></p>
+    <p className="fine">{trace.cost != null && 'The price is what the model gateway charged for these calls. Servers and databases are not in it. '}{cheaper(trace) && 'It is below the list price because a monthly plan, the Vercel Token Pass, pays for the model. '}The server keeps times, tokens and prices for 30 days, without the question or the answer. <Link to="/system">See how all demo questions went</Link></p>
   </div>
 }
