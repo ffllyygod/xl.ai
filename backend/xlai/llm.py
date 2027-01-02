@@ -24,7 +24,7 @@ GATEWAY = "https://ai-gateway.vercel.sh/v1"
 # Only providers that neither keep the text nor train on it.
 GATEWAY_OPTIONS = {"providerOptions": {"gateway": {"zeroDataRetention": True, "disallowPromptTraining": True}}}
 # Both are paid by Vercel's Token Pass while it lasts, and by the normal credit after that.
-GATEWAY_MODELS = ("zai/glm-5.3", "zai/glm-5.4")
+GATEWAY_MODELS = ("zai/glm-5.4", "zai/glm-5.3")
 # GLM thinks before it writes unless it is told not to. The rules are precise enough without it.
 WITHOUT_THINKING = {"reasoning": {"enabled": False}}
 VERCEL_TOKEN = ContextVar("vercel_token", default=None)
