@@ -25,7 +25,7 @@ const scopeOf = scope => (scope ?? NONE).map(s => s.id).join()
 const firstTab = data => data.first ?? data.tables[0]?.name ?? data.documents[0]?.name ?? ':files'
 
 // `load` returns tables, documents and suggested questions, for one subject also `groups` of questions, what it is `about` and the `first` tab to open. `files` is present when the visitor may change them.
-export default function Workspace({ load, path, token, pdf, explore, files, heading, note, account }) {
+export default function Workspace({ load, path, token, pdf, explore, files, heading, note, account, opening }) {
   const [data, setData] = useState(null)
   const [failed, setFailed] = useState(false)
   const [turns, setTurns] = useState([])
@@ -148,7 +148,7 @@ export default function Workspace({ load, path, token, pdf, explore, files, head
   }
   const manage = files && data && {
     wanted, onShown,
-    files: data.files, limits: data.limits, admin: data.admin, agreed: files.agreed, onAgree: files.onAgree,
+    id: data.id, files: data.files, limits: data.limits, admin: data.admin, agreed: files.agreed, onAgree: files.onAgree,
     onAdd: file => changed(() => files.add(file), data.files.some(f => f.name === file.name)),
     onRemove: id => changed(() => files.remove(id), true),
     onRemoveAll: () => changed(files.removeAll, true),
@@ -163,18 +163,19 @@ export default function Workspace({ load, path, token, pdf, explore, files, head
     reports: data.reports, busy: Boolean(busy), onRemove: id => changed(() => files.removeReport(id)),
     onRun: report => send(report.title, `/api/workspace/reports/${report.id}/ask`),
   }
-  const connect = data && {
+  const connect = data && (files || !data.groups) && { // The shared share prices have no address for assistants.
     keys: data.keys ?? [], admin: data.admin, onCreate: files && (async name => {
       const made = await files.addKey(name)
       load().then(arrived, () => {}) // The key is shown only once, so it must not wait for the list or get lost with it.
       return made
     }), onRemove: id => changed(() => files.removeKey(id)),
   }
-  const definitions = data && {
+  const definitions = data?.definitions && {
     definitions: data.definitions, onDefine: files && (d => changed(() => files.define(d))), onRemove: id => changed(() => files.removeDefinition(id)),
   }
   const save = files && ((title, { question, sql, searches, definitions, files: names }) =>
     changed(() => files.save({ title, question, sql, searches, definitions, files: names })))
+  const hunt = !data || data.groups ? null : files && data.tables.some(t => t.daily) ? '/workspace/stocks' : data.stocks ? '/stocks' : null
   const empty = Boolean(manage) && !sources.length
   const closed = Boolean(files) && (!data || empty)
   // Pointing at a figure marks its cell. Choosing it also opens the sources on a small screen.
@@ -204,13 +205,13 @@ export default function Workspace({ load, path, token, pdf, explore, files, head
         <div ref={log} className="log" onWheel={release} onTouchMove={release} onKeyDown={release} tabIndex={0} role="region" aria-label="Questions and answers">
           {!turns.length && <div className="start">
             <h2>{heading}</h2>
-            <p>{files && !data && !failed ? 'Opening your workspace…' : empty ? data.limits.connections ? 'Add a file or connect a database to begin.' : 'Add a file to begin.' : data?.about ?? 'Every answer comes with the rows and pages behind it.'}</p>
+            <p>{!data && !failed && (files || opening) ? opening ?? 'Opening your workspace…' : empty ? data.limits.connections ? 'Add a file or connect a database to begin.' : 'Add a file to begin.' : data?.about ?? 'Every answer comes with the rows and pages behind it.'}</p>
             {failed && <p role="alert">The workspace could not be loaded. Refresh the page to try again.</p>}
             {manage && data.admin && data.limits.connections > 0 && !data.connections?.length &&
               <button className="link-database" onClick={() => openData('database')}><Database size={18} aria-hidden="true"/>Connect a database</button>}
             {narrowed ? <p>Your question will use only {used.length ? used.map(s => s.name).join(', ') : 'the sources you choose below'}.</p> : data?.groups ? data.groups.map(g => <section key={g.title} className="group"><h3>{g.title}</h3><Suggested questions={g.questions} onAsk={send}/></section>) :
               <Suggested questions={data?.questions ?? NONE} onAsk={send}/>}
-            {files && !data?.groups && data?.tables.some(t => t.daily) && <p className="more"><Link to="/stocks">Open the daily stock hunt</Link></p>}
+            {hunt && <p className="more"><Link to={hunt}>{hunt === '/stocks' ? 'Ask about Indian share prices in the daily stock hunt' : 'Open the daily stock hunt'}</Link></p>}
           </div>}
           {turns.map(turn => <article key={turn.id} className={shown?.id === turn.id ? 'current' : ''}>
             <h2>{turn.question}</h2>

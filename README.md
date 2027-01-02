@@ -106,7 +106,12 @@ Sign in at `/workspace` and add CSV, TSV, XLSX, PDF, TXT or MD files: 4 MB each,
 
 ### Daily stock hunt
 
-`/stocks` is a page for daily share prices from Indian exchanges (NSE and BSE). Connect the database that has them, or add a file of the exchange, and sign in. Nobody else sees it.
+`/stocks` is a page for daily share prices from Indian exchanges (NSE and BSE). There are two ways to use it:
+
+- **Shared:** set `STOCKS_WORKSPACE` to the ID of one workspace (shown at the end of “Your data”). Then everybody can ask about the daily prices in its connected databases at `/stocks`, without an account and within the limits of the demo. Only tables with daily share prices are shared, never the files, other tables, definitions, conversations or the address. Everybody shares the saved answers, so a repeated question costs nothing.
+- **Your own:** sign in, connect the database that has them or add a file of the exchange, and open `/workspace/stocks`. Nobody else sees it.
+
+How it works:
 
 - **Which table:** it is recognised by its columns: symbol, date, high, low and close. With several, the one with the newest prices is used. Hourly prices, futures and options are left out.
 - **Measures in code, not by the model:** `stock_signals` has one row for each share with up to 35 measures, such as the change of the day, RSI, averages of 20, 50 and 200 days, breakouts, volume against the usual, 52-week high and growth per year. `backend/xlai/market.py` calculates them in DuckDB, or inside your Postgres for a large table. Tests compare them with a calculation by hand.

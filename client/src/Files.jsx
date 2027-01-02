@@ -12,7 +12,7 @@ function Notes({ notes }) {
   return <details><summary>{notes.length} notes about its sheets</summary>{notes.map(note => <p key={note}>{note}</p>)}</details>
 }
 
-export default function Files({ files, limits, admin, agreed, onAgree, onAdd, onRemove, onRemoveAll, connections, databases, wanted, onShown }) {
+export default function Files({ id, files, limits, admin, agreed, onAgree, onAdd, onRemove, onRemoveAll, connections, databases, wanted, onShown }) {
   const [status, setStatus] = useState({ reading: null, problems: [], added: [] })
   const [over, setOver] = useState(false)
   const picker = useRef(null)
@@ -75,5 +75,6 @@ export default function Files({ files, limits, admin, agreed, onAgree, onAdd, on
         {admin && <Remove label="Remove everything" question="Delete all files, connections, conversations, reports and definitions?" onYes={() => run(onRemoveAll)}/>}</div>
     </>}
     <Databases connections={connections} limits={limits} admin={admin} agreed={agreed} actions={databases} opened={connecting && agreed} onShown={onShown}/>
+    <p className="id">Workspace ID <code>{id}</code></p>
   </div>
 }

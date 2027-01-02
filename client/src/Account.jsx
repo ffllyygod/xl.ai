@@ -55,7 +55,7 @@ function Mine({ stocks }) {
   const pdf = useCallback((document, page) => mine.openPdf(getToken, document.id, page), [getToken])
   const explore = useCallback((table, view, signal) => mine.explore(getToken, table, view, signal), [getToken])
   return <Workspace load={load} path="/api/workspace/ask" token={getToken} pdf={pdf} explore={explore} files={files} heading={stocks ? 'Daily stock hunt' : 'Ask about your data'}
-    account={<div className="account">{stocks ? <Link to="/workspace">All your data</Link> : <Link to="/demo">See the demo</Link>}<Teams here={stocks ? '/stocks' : '/workspace'}/><UserButton/></div>}/>
+    account={<div className="account">{stocks ? <Link to="/workspace">All your data</Link> : <Link to="/demo">See the demo</Link>}<Teams here={stocks ? '/workspace/stocks' : '/workspace'}/><UserButton/></div>}/>
 }
 
 // Appears once somebody belongs to an organization. Its members share one workspace.
@@ -83,7 +83,7 @@ function Door({ children }) {
 }
 
 export default function Account({ stocks = false }) {
-  const here = stocks ? '/stocks' : '/workspace'
+  const here = stocks ? '/workspace/stocks' : '/workspace'
   const navigate = useNavigate()
   useEffect(() => { document.title = stocks ? 'Daily stock hunt, xl.ai' : 'Your workspace, xl.ai'; return () => { document.title = 'xl.ai' } }, [stocks])
   if (!KEY) return <Door><p role="alert">Accounts are not set up on this server.</p></Door>
