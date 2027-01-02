@@ -108,7 +108,7 @@ Sign in at `/workspace` and add CSV, TSV, XLSX, PDF, TXT or MD files: 4 MB each,
 
 `/stocks` is a page for daily share prices from Indian exchanges (NSE and BSE). There are two ways to use it:
 
-- **Shared:** set `STOCKS_WORKSPACE` to the ID of one workspace (shown at the end of “Your data”). Then everybody can ask about the daily prices in its connected databases at `/stocks`, without an account and within the limits of the demo. Only tables with daily share prices are shared, never the files, other tables, definitions, conversations or the address. Everybody shares the saved answers, so a repeated question costs nothing.
+- **Shared:** set `STOCKS_WORKSPACE` to the ID of one workspace (shown at the end of “Your data”). Then everybody can ask about the daily prices in its connected databases at `/stocks`, without an account. Only tables with daily share prices are shared, never the files, other tables, definitions, conversations or the address. Everybody shares the saved answers, so a repeated question costs nothing until new prices arrive. That is seen by the newest day, its number of rows and the size of the table, because some hosts write to the database by themselves. After correcting older days, press “Sync now”. Each visitor may ask 100 questions a day, all together 200.
 - **Your own:** sign in, connect the database that has them or add a file of the exchange, and open `/workspace/stocks`. Nobody else sees it.
 
 How it works:
