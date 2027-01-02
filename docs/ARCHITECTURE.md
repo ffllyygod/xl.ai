@@ -1,6 +1,6 @@
 # Architecture
 
-One Vercel project with two services: a React client (Vite) and a FastAPI backend that owns `/api`. Neon Postgres holds everything that must survive a restart. Clerk handles login. The language model is Claude through Vercel AI Gateway. Environment variables can choose any other OpenAI-compatible provider.
+One Vercel project with two services: a React client (Vite) and a FastAPI backend that owns `/api`. Neon Postgres holds everything that must survive a restart. Clerk handles login. The language model is GLM through Vercel AI Gateway. Environment variables can choose any other OpenAI-compatible provider.
 
 ```mermaid
 flowchart LR

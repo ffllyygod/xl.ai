@@ -29,7 +29,7 @@ flowchart LR
     A --> P[(Postgres on Neon<br>files, passages, conversations,<br>limits, saved answers, records)]
     G --> P
     X[(Customer's Postgres<br>read-only)] -->|chosen tables, live| A
-    G -->|column names, up to 50 rows,<br>matching passages| L[Claude through<br>Vercel AI Gateway]
+    G -->|column names, up to 50 rows,<br>matching passages| L[GLM through<br>Vercel AI Gateway]
 ```
 
 The server keeps nothing between requests that it cannot rebuild. Any instance can answer any question, and a conversation can move
@@ -102,7 +102,7 @@ So the first money goes to the model, not to more servers.
 - Clerk production keys, a separate database for previews, alerts on failures and on the slowest 5% from the run records.
 
 **Stage 2: tens of companies, hundreds of questions a minute.**
-- Higher limits at the gateway. It already moves a call to another provider of the same model, and each call has its own deadline and a second attempt with a larger model.
+- Higher limits at the gateway. It already moves a call to another provider of the same model, and each call has its own deadline and a second attempt with another model.
 - Limits per company by plan, counted in Redis, because Postgres then handles a write for every limit of every question.
 - The measures of a share table calculated once after each trading day instead of for each question. They are the same for everybody until the next day.
 - Table files as Parquet in object storage, kept on the instance's disk by version. That removes loading CSV on every question.
@@ -123,8 +123,10 @@ So the first money goes to the model, not to more servers.
                       + 0.1 s processor + a few small database writes
 
 The model dominates. Three things keep it small: whole files are never sent, large schemas are cut to the columns that may matter, and
-checked answers are used again. The rules that are the same for every question are cached by the provider and then cost a tenth. The gateway
-reports the price of every call, so each answer shows what it really cost. The average price and number of tokens are on the [live page](https://xl-ai.vercel.app/system).
+checked answers are used again. A fourth is the prompt cache of the provider: what is the same as in an earlier request costs much less. So the
+rules come first, then the tables, and the question last, and a large table is described with the same sample every time. The gateway reports the
+price of every call, so each answer shows what it really cost. With a [Token Pass](https://vercel.com/docs/ai-gateway/token-pass) that is only a
+part of the list price, so the list price is shown next to it. Once the monthly allowance is used up, calls cost the list price. The average price and number of tokens are on the [live page](https://xl-ai.vercel.app/system).
 
 ## When something fails
 
