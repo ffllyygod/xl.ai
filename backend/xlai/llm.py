@@ -213,6 +213,7 @@ class Model:
 
     PLAN_SECONDS = 25
     FIRST_WORDS_SECONDS = 12
+    PATIENCE = .4  # The share of these two that an attempt gets while another model can still take over.
     NEXT_WORDS_SECONDS = 8
 
     def __init__(self, *chats):
@@ -241,6 +242,9 @@ class Model:
             stream_usage=True, callbacks=[Tokens()],
         ) for name in names))
 
+    def _wait(self, seconds, chat):
+        return seconds if chat is self.chats[-1] else seconds * self.PATIENCE
+
     async def plan(self, question, schema, failures, documents=(), passages=(), earlier=(), searched=(),
                    can_search=True, can_clarify=True, definitions=(), rules="", hint="", sent=None):
         """`rules` are added for tables of a known kind, `hint` is about this question. `sent` is called with the exact messages, so that the reader can see what left the workspace."""
@@ -263,7 +267,7 @@ class Model:
         for chat in self.chats:
             with _call("plan", chat) as call:
                 try:
-                    async with asyncio.timeout(self.PLAN_SECONDS):
+                    async with asyncio.timeout(self._wait(self.PLAN_SECONDS, chat)):
                         plan = await chat.with_structured_output(
                             offered(can_search, can_clarify), method="function_calling").ainvoke(messages)
                     if plan is not None and (plan.action != "cannot_answer" or plan.message.strip()):
@@ -296,7 +300,7 @@ class Model:
             with _call("answer", chat) as call:
                 try:
                     while True:
-                        async with asyncio.timeout(self.NEXT_WORDS_SECONDS if begun else self.FIRST_WORDS_SECONDS):
+                        async with asyncio.timeout(self.NEXT_WORDS_SECONDS if begun else self._wait(self.FIRST_WORDS_SECONDS, chat)):
                             chunk = await anext(stream, None)
                         if chunk is None:
                             break

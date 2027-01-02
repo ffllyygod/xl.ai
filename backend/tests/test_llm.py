@@ -106,6 +106,15 @@ class DeadlineTests(unittest.TestCase):
         with self.assertRaises(ModelUnavailable):
             asyncio.run(Quick(Chat(), Chat()).plan("?", [], []))
 
+    def test_the_last_attempt_may_take_longer_than_the_first(self):
+        class Patient(Model):
+            FIRST_WORDS_SECONDS, PATIENCE = .5, .2
+
+        async def collect(*chats):
+            return [piece async for piece in Patient(*chats).answer("?", {})]
+        self.assertEqual(asyncio.run(collect(Chat(.25, "slow"), Chat("other"))), ["other"])
+        self.assertEqual(asyncio.run(collect(Chat(60), Chat(.25, "slow"))), ["slow"])
+
     def test_it_is_not_there_needs_a_reason(self):
         silent, said, sent = Plan(action="cannot_answer"), Plan(action="cannot_answer", message="No such column."), []
         for second, expected in ((Plan(action="query", sql="SELECT 1"), "query"), (said, "cannot_answer")):
