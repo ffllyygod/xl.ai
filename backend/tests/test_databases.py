@@ -13,11 +13,13 @@ from unittest.mock import patch
 from urllib.parse import quote, urlsplit
 
 import psycopg
+from fastapi.testclient import TestClient
 from psycopg import sql
 
-from test_accounts import DATABASE, WorkspaceTests as Accounts, token
+from test_accounts import DATABASE, WorkspaceTests as Accounts, login, token
 from test_api import query, search_for
 from xlai import databases, large, store
+from xlai.api import create_app
 from xlai.databases import ConnectionFailed, Memory, Target, _number, parse, seal, unseal
 from xlai.llm import Plan
 from xlai.tables import Engine, QueryFailed, Table
@@ -552,6 +554,68 @@ class ConnectedTests(Accounts):
         self.addCleanup(self._undo, f"GRANT SELECT ON shares TO {self.shop}")
         down = self.call(self.a, "GET", "/stocks").json()
         self.assertTrue(down["problem"] and down["groups"])
+
+    def open_to_all(self):
+        """The same site with the prices of the first account shared. Nobody is signed in there."""
+        client = TestClient(create_app(self.model, database=DATABASE, login=login(), stocks=self.a))
+        client.__enter__()
+        self.addCleanup(client.__exit__, None, None, None)
+        return client
+
+    def ask_open(self, client, plans=(), words=("Done.",), **more):
+        self.model.plans, self.model.words, self.model.calls = list(plans), words, []
+        response = client.post("/api/stocks/ask", json={"question": "How many shares rose?", **more})
+        return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")] if response.status_code == 200 else response
+
+    def test_everybody_can_ask_about_the_shared_prices(self):
+        self.connect(self.a, "orders", "shares")
+        client = self.open_to_all()
+        found = client.get("/api/stocks").json()
+        self.assertEqual(([t["name"] for t in found["tables"]], found["hunt"]["table"], found["hunt"]["last"]), (["shares"], "shares", "2026-02-04"))
+        self.assertTrue(found["hunt"]["groups"])
+        self.assertEqual(client.post("/api/stocks/explore", json={"table": "shares", "view": {}}).status_code, 200)
+        count = query("SELECT count(*) AS n FROM stock_signals WHERE days_rising > 0")
+
+        async def marks(_):  # Here both databases are on one server, where every question of this app counts as a change.
+            return ["1:1:"]
+        with patch.object(databases, "marks", marks):
+            first = self.ask_open(client, [count])
+            self.assertGreater(self._result(first)[0][0], 10)
+            again = self.ask_open(client)
+        self.assertEqual((again[0]["type"], self.model.calls, self._result(again)), ("saved", [], self._result(first)))  # Whoever asks the same gets it at once.
+        self.assertTrue(client.get("/api/demo").json()["stocks"] and not self.client.get("/api/demo").json()["stocks"])
+
+    def test_nothing_else_of_that_workspace_is_shared(self):
+        self.connect(self.a, "orders", "shares")
+        self.add(self.a, "salary.csv", b"name,pay\nZoe,4242\n")
+        self.add(self.a, "bhav.csv", b"symbol,date,high,low,close\nHIDDEN,2026-02-05,2,1,2\n")
+        self.call(self.a, "POST", "/definitions", json={"term": "secret word", "meaning": "ours"})
+        client = self.open_to_all()
+        ids = self.source_ids(self.a)
+        text = client.get("/api/stocks").text
+        for hidden in ("orders", "salary", "bhav", "HIDDEN", "secret word", "Shop", self.a, urlsplit(DATABASE).hostname, self.shop):
+            self.assertNotIn(hidden, text)
+        for table in ("orders", "salary", "bhav"):
+            self.assertEqual(client.post("/api/stocks/explore", json={"table": table, "view": {}}).status_code, 404)
+        for name in ("orders", "salary.csv", "bhav.csv"):
+            self.assertEqual(self.ask_open(client, sources=[ids[name], ids["shares"]]).status_code, 422)
+        events = self.ask_open(client, [query("SELECT pay FROM salary"), query("SELECT * FROM orders"), query("SELECT * FROM bhav")])
+        for hidden in ("4242", "Customer", "HIDDEN", "secret word"):
+            self.assertNotIn(hidden, json.dumps([events, self.model.calls], default=str))
+        self.assertEqual(client.get("/api/workspace").status_code, 401)
+        thread = str(uuid.uuid4())  # Not even with the number of a conversation of the owner.
+        self.ask(self.a, "Pay?", thread, [query("SELECT pay FROM salary")], ("4242",))
+        self.assertNotIn("4242", json.dumps([self.ask_open(client, [Plan(action="cannot_answer", message="No.")], thread=thread), self.model.calls], default=str))
+
+    def test_shared_prices_that_cannot_be_read_say_nothing_about_the_server(self):
+        self.assertEqual(self.client.get("/api/stocks").status_code, 404)
+        client = self.open_to_all()
+        self.assertEqual((client.get("/api/stocks").json()["tables"], self.ask_open(client).status_code), ([], 422))
+        self.connect(self.a, "shares")
+        self._undo(sql.SQL("ALTER ROLE {} NOLOGIN").format(sql.Identifier(self.shop)))
+        self.addCleanup(self._undo, f"ALTER ROLE {self.shop} LOGIN")
+        said = client.get("/api/stocks").json()["hunt"]["problem"], self.ask_open(client)[-1]["message"]
+        self.assertEqual(said, ("The share prices cannot be read right now. Please try again in a moment.",) * 2)
 
     def test_a_connected_workspace_is_kept_longer(self):
         self.connect(self.a, "orders")

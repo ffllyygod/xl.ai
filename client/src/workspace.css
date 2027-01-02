@@ -157,6 +157,8 @@ height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);background:var(
 .files.sent li{display:list-item;border:0;padding:3px 0;margin-left:18px;list-style:disc;overflow-wrap:anywhere}
 .sent pre{margin-top:10px;max-height:50vh;overflow:auto;background:var(--band);border-radius:8px;padding:14px;font:12.5px/1.55 ui-monospace,"SF Mono",Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 .files .size,.files .total{color:var(--quiet);font-size:14px;font-variant-numeric:tabular-nums}
+.files .id{color:var(--quiet);font-size:14px}
+.files .id code{user-select:all;overflow-wrap:anywhere}
 .files .total{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 16px;margin-top:-8px}
 .files .quiet{color:var(--quiet);font-size:14px;text-decoration:underline;text-underline-offset:3px}
 .files .quiet:hover{color:var(--find-ink)}

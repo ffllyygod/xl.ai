@@ -23,3 +23,10 @@ test('without prices the stock page says what is missing', () => {
   assert.match(huntOf({ table: 'p', groups: [] }).about, /no prices yet/)
   assert.match(huntOf({ table: 'p', problem: 'The database took too long.', groups }).about, /could not be read\. The database took too long\./)
 })
+
+test('shared prices never ask the reader to connect something', () => {
+  assert.match(huntOf({ table: null, groups: [] }, true).about, /no share prices here/)
+  assert.match(huntOf({ table: null, unfit: true, groups: [] }, true).about, /no share prices here/)
+  assert.equal(huntOf({ table: 'p', problem: 'Try again.', groups }, true).about, 'Try again.')
+  assert.match(huntOf({ table: 'p', first: '2026-12-31', last: '2026-12-31', groups }, true).about, /^Daily prices of 31 December 2026\./)
+})
