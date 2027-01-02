@@ -51,7 +51,7 @@ class SettingsTests(unittest.TestCase):
 
     def test_another_model_of_the_gateway_is_not_told_how_to_think(self):
         model = self.made(VERCEL="1", LLM_MODEL="anthropic/claude-haiku-5.5")
-        self.assertEqual([(chat.model_name, set(chat.extra_body)) for chat in model.chats], [("anthropic/claude-haiku-5.5", {"providerOptions"}), ("zai/glm-5.3", {"providerOptions", "reasoning"})])
+        self.assertEqual([(chat.model_name, set(chat.extra_body)) for chat in model.chats], [("anthropic/claude-haiku-5.5", {"providerOptions"}), ("zai/glm-5.4", {"providerOptions", "reasoning"})])
 
     def test_another_provider_gets_its_own_key_and_nothing_of_the_gateway(self):
         model = self.made(VERCEL="1", LLM_BASE_URL="https://models.example/v1", LLM_API_KEY="k", LLM_MODEL="m", LLM_EXTRA_BODY='{"theirs": 1}')
